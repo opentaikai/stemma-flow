@@ -640,8 +640,9 @@ views (the app always launches on Graph View):
   name and GEDCOM output keep the canonical order. Coordinates round-trip through
   `MAP`/`LATI`/`LONG`; place notes open in the shared notes dialog and
   remain local to the tree.
-- **Media** — a filterable media list with cached image thumbnails and
-  format/path fallbacks, a missing-file marker and link counts. The editor
+- **Media** — a filterable media list with background-decoded image
+  thumbnails (128 px, decoded off the UI thread) and a bounded LRU texture
+  cache, plus format/path fallbacks, a missing-file marker and link counts. The editor
   stores an external file path, format, caption and notes; **Browse…**
   fills path/format/caption from a chosen file. Media files under the tree
   folder are stored relative to the database and resolved when opened, so
