@@ -25,6 +25,7 @@ use egui::Rect;
 use egui::Sense;
 use egui::Ui;
 use egui::Vec2;
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -42,20 +43,19 @@ struct LoadedData {
     settings: TreeSettings,
 }
 
-fn load_scene_data(path: &Path) -> Result<LoadedData, String> {
-    let conn = db::open_connection(path).map_err(|error| error.to_string())?;
-    let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
-    let dates = db::people::load_vital_dates(&conn).map_err(|error| error.to_string())?;
-    let marriages = db::load_marriage_details(&conn).map_err(|error| error.to_string())?;
-    let mut settings = db::settings::load_tree_settings(&conn)?;
+fn load_scene_data(conn: &Connection) -> Result<LoadedData, String> {
+    let tree = db::load_family_tree(conn).map_err(|error| error.to_string())?;
+    let dates = db::people::load_vital_dates(conn).map_err(|error| error.to_string())?;
+    let marriages = db::load_marriage_details(conn).map_err(|error| error.to_string())?;
+    let mut settings = db::settings::load_tree_settings(conn)?;
     if let Some(root) = settings.root_person_id.as_deref()
         && !tree.people.iter().any(|person| person.id == root)
     {
-        let _ = db::settings::set_root_person(&conn, None);
+        let _ = db::settings::set_root_person(conn, None);
         settings.root_person_id = None;
     }
-    let extras = db::people::load_person_extras(&conn)?;
-    let facts = db::facts::load_person_facts(&conn, settings.surname_first)?;
+    let extras = db::people::load_person_extras(conn)?;
+    let facts = db::facts::load_person_facts(conn, settings.surname_first)?;
     Ok(LoadedData {
         tree,
         dates,
@@ -118,7 +118,7 @@ impl TreeWindow {
         let active = self.app.active_db().map(Path::to_path_buf);
         let switched = self.seen_db != active;
         let data = match active.as_deref() {
-            Some(path) => match load_scene_data(path) {
+            Some(path) => match self.app.with_conn(load_scene_data) {
                 Ok(data) => data,
                 Err(message) => {
                     self.app.set_status(UiStatus::Error(format!(
