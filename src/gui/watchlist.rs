@@ -1,6 +1,7 @@
 //! Configurable, sortable, filterable People grid.
 
-use std::cmp::Ordering;
+use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use egui::{Color32, Layout, RichText, Sense, Ui};
@@ -38,6 +39,8 @@ pub struct PersonRow {
     pub notes_preview: String,
     pub notes_text: String,
     pub alternate_names: String,
+    /// Primary name pieces plus alternate names, pre-joined for search.
+    pub name_search: String,
     pub birth_year: Option<i32>,
     pub death_year: Option<i32>,
     pub places: String,
@@ -60,29 +63,16 @@ impl PersonRow {
         self.display_name.clone()
     }
 
-    pub fn search_document(&self) -> PersonSearchDocument {
+    pub fn search_document(&self) -> PersonSearchDocument<'_> {
         PersonSearchDocument {
-            names: [
-                &self.prefix,
-                &self.given_name,
-                &self.middle_name,
-                &self.surname,
-                &self.suffix,
-                &self.nickname,
-            ]
-            .into_iter()
-            .filter(|part| !part.trim().is_empty())
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" "),
-            alternate_names: self.alternate_names.clone(),
-            gender: self.gender.clone(),
+            names: &self.name_search,
+            gender: &self.gender,
             birth_year: self.birth_year,
             death_year: self.death_year,
-            places: self.places.clone(),
-            fact_types: self.fact_types.clone(),
-            fact_text: self.fact_text.clone(),
-            notes: self.notes_text.clone(),
+            places: &self.places,
+            fact_types: &self.fact_types,
+            fact_text: &self.fact_text,
+            notes: &self.notes_text,
         }
     }
 }
@@ -163,6 +153,21 @@ pub fn rows(
                 append_part(&mut fact_text, &participant.role_label);
             }
         }
+        let alternate_names = extra
+            .map(|extra| extra.alternate_names.clone())
+            .unwrap_or_default();
+        let mut name_search = String::new();
+        for part in [
+            &person.name_prefix,
+            &person.given_name,
+            &person.middle_name,
+            &person.surname,
+            &person.name_suffix,
+            &person.nickname,
+        ] {
+            append_part(&mut name_search, part);
+        }
+        append_part(&mut name_search, &alternate_names);
         rows.push(PersonRow {
             id: person.id.clone(),
             prefix: person.name_prefix.clone(),
@@ -185,9 +190,8 @@ pub fn rows(
             notes_text: extra
                 .map(|extra| extra.notes_text.clone())
                 .unwrap_or_default(),
-            alternate_names: extra
-                .map(|extra| extra.alternate_names.clone())
-                .unwrap_or_default(),
+            alternate_names,
+            name_search,
             birth_year: year_of(vitals.and_then(|vitals| vitals.birth.as_deref())),
             death_year: year_of(vitals.and_then(|vitals| vitals.death.as_deref())),
             places,
@@ -284,31 +288,26 @@ impl WatchState {
     }
 
     fn rebuild(&mut self, rows: &[PersonRow]) {
-        let mut view: Vec<usize> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| self.matches(row))
-            .map(|(index, _)| index)
-            .collect();
+        let needle = self.filter.to_lowercase();
+        let mut scratch = String::new();
+        let mut view = std::mem::take(&mut self.view);
+        view.clear();
+        view.extend(
+            rows.iter()
+                .enumerate()
+                .filter(|(_, row)| self.matches(row, &needle, &mut scratch))
+                .map(|(index, _)| index),
+        );
         if let Some((column, ascending)) = self.sort {
-            view.sort_by(|&left, &right| {
-                let (Some(left_row), Some(right_row)) = (rows.get(left), rows.get(right)) else {
-                    return Ordering::Equal;
-                };
-                let order = compare(left_row, right_row, column);
-                if ascending { order } else { order.reverse() }
-            });
+            sort_view(&mut view, rows, column, ascending);
         }
         self.view = view;
         self.dirty = false;
     }
 
-    fn matches(&self, row: &PersonRow) -> bool {
-        let simple = if self.filter.is_empty() {
-            true
-        } else {
-            let needle = self.filter.to_lowercase();
-            [
+    fn matches(&self, row: &PersonRow, needle: &str, scratch: &mut String) -> bool {
+        let simple = needle.is_empty()
+            || [
                 &row.prefix,
                 &row.given_name,
                 &row.middle_name,
@@ -318,8 +317,11 @@ impl WatchState {
                 &row.notes_preview,
             ]
             .into_iter()
-            .any(|value| value.to_lowercase().contains(&needle))
-        };
+            .any(|value| {
+                lowercase_into(scratch, value);
+                scratch.contains(needle)
+            });
+
         simple
             && self
                 .advanced
@@ -346,37 +348,37 @@ impl WatchState {
     }
 }
 
-fn compare(left: &PersonRow, right: &PersonRow, column: PeopleColumn) -> Ordering {
-    match column {
+fn sort_view(view: &mut [usize], rows: &[PersonRow], column: PeopleColumn, ascending: bool) {
+    if numeric_column(column) {
+        if ascending {
+            view.sort_by_key(|&index| numeric_value(&rows[index], column));
+        } else {
+            view.sort_by_key(|&index| Reverse(numeric_value(&rows[index], column)));
+        }
+    } else if ascending {
+        view.sort_by_cached_key(|&index| text_key(&rows[index], column));
+    } else {
+        view.sort_by_cached_key(|&index| Reverse(text_key(&rows[index], column)));
+    }
+}
+
+fn text_key(row: &PersonRow, column: PeopleColumn) -> (bool, String) {
+    match text_value(row, column) {
+        Some(value) => (false, value.to_lowercase()),
+        None => (true, String::new()),
+    }
+}
+
+fn numeric_column(column: PeopleColumn) -> bool {
+    matches!(
+        column,
         PeopleColumn::Events
-        | PeopleColumn::Citations
-        | PeopleColumn::Media
-        | PeopleColumn::Tasks
-        | PeopleColumn::Groups
-        | PeopleColumn::Associations => numeric(
-            Some(numeric_value(left, column)),
-            Some(numeric_value(right, column)),
-        ),
-        _ => text(text_value(left, column), text_value(right, column)),
-    }
-}
-
-fn text(left: Option<String>, right: Option<String>) -> Ordering {
-    match (left, right) {
-        (Some(left), Some(right)) => left.to_lowercase().cmp(&right.to_lowercase()),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
-}
-
-fn numeric(left: Option<i64>, right: Option<i64>) -> Ordering {
-    match (left, right) {
-        (Some(left), Some(right)) => left.cmp(&right),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
+            | PeopleColumn::Citations
+            | PeopleColumn::Media
+            | PeopleColumn::Tasks
+            | PeopleColumn::Groups
+            | PeopleColumn::Associations
+    )
 }
 
 fn numeric_value(row: &PersonRow, column: PeopleColumn) -> i64 {
@@ -391,32 +393,48 @@ fn numeric_value(row: &PersonRow, column: PeopleColumn) -> i64 {
     }
 }
 
-fn text_value(row: &PersonRow, column: PeopleColumn) -> Option<String> {
-    let value = match column {
-        PeopleColumn::Prefix => row.prefix.clone(),
-        PeopleColumn::GivenName => row.given_name.clone(),
-        PeopleColumn::MiddleName => row.middle_name.clone(),
-        PeopleColumn::Surname => row.surname.clone(),
-        PeopleColumn::RelationshipToRoot => row.relationship_to_root.clone(),
-        PeopleColumn::Suffix => row.suffix.clone(),
-        PeopleColumn::Nickname => row.nickname.clone(),
-        PeopleColumn::Gender => display_gender(&row.gender).to_string(),
-        PeopleColumn::BirthDate => row.birth.clone().unwrap_or_default(),
-        PeopleColumn::BirthPlace => row.birth_place.clone().unwrap_or_default(),
-        PeopleColumn::DeathDate => row.death.clone().unwrap_or_default(),
-        PeopleColumn::DeathPlace => row.death_place.clone().unwrap_or_default(),
-        PeopleColumn::AgeAtDeath => row.age_at_death.clone().unwrap_or_default(),
-        PeopleColumn::Notes => row.notes_preview.clone(),
-        PeopleColumn::Labels => row
-            .badges
-            .iter()
-            .map(|badge| badge.name.clone())
-            .collect::<Vec<_>>()
-            .join(", "),
-        PeopleColumn::UpdatedAt => row.updated_at.clone(),
+fn lowercase_into(buffer: &mut String, value: &str) {
+    buffer.clear();
+    if value.is_ascii() {
+        buffer.push_str(value);
+        buffer.make_ascii_lowercase();
+    } else {
+        buffer.extend(value.chars().flat_map(char::to_lowercase));
+    }
+}
+
+fn text_value<'a>(row: &'a PersonRow, column: PeopleColumn) -> Option<Cow<'a, str>> {
+    let value: Cow<'a, str> = match column {
+        PeopleColumn::Prefix => Cow::Borrowed(&row.prefix),
+        PeopleColumn::GivenName => Cow::Borrowed(&row.given_name),
+        PeopleColumn::MiddleName => Cow::Borrowed(&row.middle_name),
+        PeopleColumn::Surname => Cow::Borrowed(&row.surname),
+        PeopleColumn::RelationshipToRoot => Cow::Borrowed(&row.relationship_to_root),
+        PeopleColumn::Suffix => Cow::Borrowed(&row.suffix),
+        PeopleColumn::Nickname => Cow::Borrowed(&row.nickname),
+        PeopleColumn::Gender => Cow::Borrowed(display_gender(&row.gender)),
+        PeopleColumn::BirthDate => Cow::Borrowed(row.birth.as_deref().unwrap_or_default()),
+        PeopleColumn::BirthPlace => Cow::Borrowed(row.birth_place.as_deref().unwrap_or_default()),
+        PeopleColumn::DeathDate => Cow::Borrowed(row.death.as_deref().unwrap_or_default()),
+        PeopleColumn::DeathPlace => Cow::Borrowed(row.death_place.as_deref().unwrap_or_default()),
+        PeopleColumn::AgeAtDeath => Cow::Borrowed(row.age_at_death.as_deref().unwrap_or_default()),
+        PeopleColumn::Notes => Cow::Borrowed(&row.notes_preview),
+        PeopleColumn::Labels => Cow::Owned(join_badge_names(row)),
+        PeopleColumn::UpdatedAt => Cow::Borrowed(&row.updated_at),
         _ => return None,
     };
     (!value.is_empty()).then_some(value)
+}
+
+fn join_badge_names(row: &PersonRow) -> String {
+    let mut names = String::new();
+    for badge in &row.badges {
+        if !names.is_empty() {
+            names.push_str(", ");
+        }
+        names.push_str(&badge.name);
+    }
+    names
 }
 
 pub(crate) fn cell_value(row: &PersonRow, column: PeopleColumn) -> String {
@@ -427,7 +445,9 @@ pub(crate) fn cell_value(row: &PersonRow, column: PeopleColumn) -> String {
         | PeopleColumn::Tasks
         | PeopleColumn::Groups
         | PeopleColumn::Associations => numeric_value(row, column).to_string(),
-        _ => text_value(row, column).unwrap_or_default(),
+        _ => text_value(row, column)
+            .map(Cow::into_owned)
+            .unwrap_or_default(),
     }
 }
 
@@ -919,6 +939,16 @@ mod tests {
         state.toggle_sort(PeopleColumn::Events);
         state.rebuild(&rows);
         assert_eq!(state.view, vec![0, 2, 1]);
+    }
+
+    #[test]
+    fn descending_sort_keeps_equal_values_in_original_order() {
+        let rows = rows_for(&[("Bo", "Same"), ("Ada", "Same"), ("Carl", "Same")]);
+        let mut state = WatchState::default();
+        state.toggle_sort(PeopleColumn::Surname);
+        state.toggle_sort(PeopleColumn::Surname);
+        state.rebuild(&rows);
+        assert_eq!(state.view, vec![0, 1, 2], "equal surnames keep row order");
     }
 
     #[test]
