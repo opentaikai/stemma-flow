@@ -144,31 +144,26 @@ fn same_name(left: &str, right: &str) -> bool {
     left.trim().to_lowercase() == right.trim().to_lowercase()
 }
 
-/// Searchable text and years for one person.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PersonSearchDocument {
-    pub names: String,
-    pub alternate_names: String,
-    pub gender: String,
+/// Searchable text and years for one person, borrowed from the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersonSearchDocument<'a> {
+    /// Primary name pieces followed by alternate names.
+    pub names: &'a str,
+    pub gender: &'a str,
     pub birth_year: Option<i32>,
     pub death_year: Option<i32>,
-    pub places: String,
-    pub fact_types: String,
-    pub fact_text: String,
-    pub notes: String,
+    pub places: &'a str,
+    pub fact_types: &'a str,
+    pub fact_text: &'a str,
+    pub notes: &'a str,
 }
 
-impl PersonSearchDocument {
+impl PersonSearchDocument<'_> {
     pub fn matches(&self, criteria: &PersonSearchCriteria) -> bool {
-        if !criteria.name.trim().is_empty()
-            && !contains_ci(
-                &format!("{} {}", self.names, self.alternate_names),
-                &criteria.name,
-            )
-        {
+        if !criteria.name.trim().is_empty() && !contains_ci(self.names, &criteria.name) {
             return false;
         }
-        if !criteria.gender.accepts(&self.gender) {
+        if !criteria.gender.accepts(self.gender) {
             return false;
         }
         if !criteria.birth.accepts(self.birth_year) {
@@ -177,20 +172,20 @@ impl PersonSearchDocument {
         if !criteria.death.accepts(self.death_year) {
             return false;
         }
-        if !criteria.place.trim().is_empty() && !contains_ci(&self.places, &criteria.place) {
+        if !criteria.place.trim().is_empty() && !contains_ci(self.places, &criteria.place) {
             return false;
         }
         if !criteria.fact_type.trim().is_empty()
-            && !contains_ci(&self.fact_types, &criteria.fact_type)
+            && !contains_ci(self.fact_types, &criteria.fact_type)
         {
             return false;
         }
         if !criteria.fact_text.trim().is_empty()
-            && !contains_ci(&self.fact_text, &criteria.fact_text)
+            && !contains_ci(self.fact_text, &criteria.fact_text)
         {
             return false;
         }
-        if !criteria.notes.trim().is_empty() && !contains_ci(&self.notes, &criteria.notes) {
+        if !criteria.notes.trim().is_empty() && !contains_ci(self.notes, &criteria.notes) {
             return false;
         }
         true
@@ -210,9 +205,18 @@ pub fn year_of(value: Option<&str>) -> Option<i32> {
 }
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {
-    haystack
-        .to_lowercase()
-        .contains(&needle.trim().to_lowercase())
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+    } else {
+        haystack.to_lowercase().contains(&needle.to_lowercase())
+    }
 }
 
 /// Human-readable non-empty criteria, one line per active restriction.
@@ -289,17 +293,16 @@ fn gender_label(gender: GenderFilter) -> &'static str {
 mod tests {
     use super::*;
 
-    fn document() -> PersonSearchDocument {
+    fn document() -> PersonSearchDocument<'static> {
         PersonSearchDocument {
-            names: "Ada Lynn King".to_string(),
-            alternate_names: "Augusta King".to_string(),
-            gender: "F".to_string(),
+            names: "Ada Lynn King Augusta King",
+            gender: "F",
             birth_year: Some(1815),
             death_year: Some(1852),
-            places: "London, England".to_string(),
-            fact_types: "OCCUPATION BIRTH".to_string(),
-            fact_text: "Teacher at Cambridge".to_string(),
-            notes: "First line\nSecond line about the parish register".to_string(),
+            places: "London, England",
+            fact_types: "OCCUPATION BIRTH",
+            fact_text: "Teacher at Cambridge",
+            notes: "First line\nSecond line about the parish register",
         }
     }
 

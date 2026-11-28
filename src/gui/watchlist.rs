@@ -39,6 +39,8 @@ pub struct PersonRow {
     pub notes_preview: String,
     pub notes_text: String,
     pub alternate_names: String,
+    /// Primary name pieces plus alternate names, pre-joined for search.
+    pub name_search: String,
     pub birth_year: Option<i32>,
     pub death_year: Option<i32>,
     pub places: String,
@@ -61,29 +63,16 @@ impl PersonRow {
         self.display_name.clone()
     }
 
-    pub fn search_document(&self) -> PersonSearchDocument {
+    pub fn search_document(&self) -> PersonSearchDocument<'_> {
         PersonSearchDocument {
-            names: [
-                &self.prefix,
-                &self.given_name,
-                &self.middle_name,
-                &self.surname,
-                &self.suffix,
-                &self.nickname,
-            ]
-            .into_iter()
-            .filter(|part| !part.trim().is_empty())
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" "),
-            alternate_names: self.alternate_names.clone(),
-            gender: self.gender.clone(),
+            names: &self.name_search,
+            gender: &self.gender,
             birth_year: self.birth_year,
             death_year: self.death_year,
-            places: self.places.clone(),
-            fact_types: self.fact_types.clone(),
-            fact_text: self.fact_text.clone(),
-            notes: self.notes_text.clone(),
+            places: &self.places,
+            fact_types: &self.fact_types,
+            fact_text: &self.fact_text,
+            notes: &self.notes_text,
         }
     }
 }
@@ -164,6 +153,21 @@ pub fn rows(
                 append_part(&mut fact_text, &participant.role_label);
             }
         }
+        let alternate_names = extra
+            .map(|extra| extra.alternate_names.clone())
+            .unwrap_or_default();
+        let mut name_search = String::new();
+        for part in [
+            &person.name_prefix,
+            &person.given_name,
+            &person.middle_name,
+            &person.surname,
+            &person.name_suffix,
+            &person.nickname,
+        ] {
+            append_part(&mut name_search, part);
+        }
+        append_part(&mut name_search, &alternate_names);
         rows.push(PersonRow {
             id: person.id.clone(),
             prefix: person.name_prefix.clone(),
@@ -186,9 +190,8 @@ pub fn rows(
             notes_text: extra
                 .map(|extra| extra.notes_text.clone())
                 .unwrap_or_default(),
-            alternate_names: extra
-                .map(|extra| extra.alternate_names.clone())
-                .unwrap_or_default(),
+            alternate_names,
+            name_search,
             birth_year: year_of(vitals.and_then(|vitals| vitals.birth.as_deref())),
             death_year: year_of(vitals.and_then(|vitals| vitals.death.as_deref())),
             places,
