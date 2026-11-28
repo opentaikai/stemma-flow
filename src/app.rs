@@ -593,6 +593,12 @@ impl StemmaApp {
         }
     }
 
+    fn mark_people_changed(&mut self, person_ids: impl IntoIterator<Item = String>) {
+        if !self.changes.tree && !self.changes.rows {
+            self.changes.people.extend(person_ids);
+        }
+    }
+
     /// Streams the chosen file into the active tree on a worker thread.
     pub fn begin_import(&mut self) {
         if self.active_db.is_none() {
@@ -951,7 +957,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         people::update_person(&mut conn, person_id, details)?;
         drop(conn);
-        self.mark_rows_changed();
+        self.mark_people_changed([person_id.to_string()]);
         self.set_status(UiStatus::success_args(
             "status.person_saved",
             &[("name", details.display_name())],

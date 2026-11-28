@@ -77,7 +77,7 @@ use crate::db::MarriageInfo;
 use crate::db::associations::AssociationRecord;
 use crate::db::bookmarks::BookmarkPerson;
 use crate::db::facts::PersonFact;
-use crate::db::people::VitalDates;
+use crate::db::people::{PersonExtras, VitalDates};
 use crate::db::privacy::PersonPrivacy;
 use crate::db::settings::TreeSettings;
 use crate::gedcom::ImportReport;
@@ -173,6 +173,7 @@ pub struct TreeWindow {
     pub(super) tree: FamilyTree,
     pub(super) relationship_cache: RefCell<Option<RelationshipCache>>,
     pub(super) dates: HashMap<String, VitalDates>,
+    pub(super) extras: HashMap<String, PersonExtras>,
     pub(super) marriages: HashMap<String, MarriageInfo>,
     pub(super) person_facts: HashMap<String, Vec<PersonFact>>,
     pub(super) associations: Vec<AssociationRecord>,
@@ -275,6 +276,7 @@ impl TreeWindow {
             tree: FamilyTree::default(),
             relationship_cache: RefCell::new(None),
             dates: HashMap::new(),
+            extras: HashMap::new(),
             marriages: HashMap::new(),
             person_facts: HashMap::new(),
             associations: Vec::new(),
@@ -4675,6 +4677,7 @@ mod tests {
         let mut window = TreeWindow::new(app, None);
         let id = window.rows.first().expect("row").id.clone();
         window.app.set_selected_person(Some(id.clone()));
+        let other = window.rows.iter().find(|row| row.id != id).cloned();
         let before: Vec<(String, egui::Rect)> = window
             .scene
             .nodes
@@ -4682,9 +4685,14 @@ mod tests {
             .map(|node| (node.person_id.clone(), node.bounds))
             .collect();
 
+        window.media.albums_loaded = true;
         let details = PersonDetails::new("Renamed", "", "Person", "", "U", None, None);
         window.edit_person(&details);
 
+        assert!(
+            window.media.albums_loaded,
+            "a person edit must not invalidate the media tab"
+        );
         let after: Vec<(String, egui::Rect)> = window
             .scene
             .nodes
@@ -4694,6 +4702,11 @@ mod tests {
         assert_eq!(before, after, "editing a profile must not move the canvas");
         let row = window.rows.iter().find(|row| row.id == id).expect("row");
         assert_eq!(row.given_name, "Renamed");
+        assert_eq!(
+            other.as_ref(),
+            window.rows.iter().find(|row| row.id != id),
+            "other rows are left untouched"
+        );
         assert!(!window.app.has_pending_changes());
 
         let _ = std::fs::remove_file(&db_file);

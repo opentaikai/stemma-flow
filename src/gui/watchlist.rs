@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use egui::{Color32, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
-use crate::db::FamilyTree;
 use crate::db::facts::PersonFact;
 use crate::db::people::{PersonExtras, VitalDates};
+use crate::db::{FamilyTree, Person};
 use crate::i18n::tr;
 use crate::model::people_columns::{
     PeopleColumn, PeopleColumnConfig, default_columns, sanitize_columns,
@@ -103,122 +103,141 @@ pub fn rows(
     root_id: Option<&str>,
     surname_first: bool,
 ) -> Vec<PersonRow> {
-    let mut rows = Vec::with_capacity(tree.people.len());
-    for person in &tree.people {
-        let vitals = dates.get(&person.id);
-        let extra = extras.get(&person.id);
-        let display_name = crate::model::name::format_name(
-            &person.name_prefix,
-            &person.given_name,
-            &person.middle_name,
-            &person.surname,
-            &person.name_suffix,
-            surname_first,
-        );
-        let notes_preview = extra
-            .and_then(|extra| extra.notes_preview.as_deref())
-            .and_then(|notes| notes.lines().next())
-            .unwrap_or_default()
-            .to_string();
-        let person_facts = facts.get(&person.id).map(Vec::as_slice).unwrap_or(&[]);
-        let mut places = String::new();
-        append_optional(
-            &mut places,
-            vitals.and_then(|vitals| vitals.birth_place.as_deref()),
-        );
-        append_optional(
-            &mut places,
-            vitals.and_then(|vitals| vitals.death_place.as_deref()),
-        );
-        let mut fact_types = String::new();
-        if vitals.is_some_and(|vitals| vitals.birth_events > 0) {
-            append_part(&mut fact_types, "BIRTH");
-        }
-        if vitals.is_some_and(|vitals| vitals.death_events > 0) {
-            append_part(&mut fact_types, "DEATH");
-        }
-        let mut fact_text = String::new();
-        for fact in person_facts {
-            append_part(&mut places, fact.place.as_deref().unwrap_or_default());
-            append_part(&mut fact_types, &fact.event_type);
-            append_part(&mut fact_types, &fact.label);
-            append_part(&mut fact_text, &fact.label);
-            append_optional(&mut fact_text, fact.date.as_deref());
-            append_optional(&mut fact_text, fact.place.as_deref());
-            append_optional(&mut fact_text, fact.value.as_deref());
-            append_optional(&mut fact_text, fact.role.as_deref());
-            append_optional(&mut fact_text, fact.principal.as_deref());
-            for participant in &fact.participants {
-                append_part(&mut fact_text, &participant.person_name);
-                append_part(&mut fact_text, &participant.role_label);
-            }
-        }
-        let alternate_names = extra
-            .map(|extra| extra.alternate_names.clone())
-            .unwrap_or_default();
-        let mut name_search = String::new();
-        for part in [
-            &person.name_prefix,
-            &person.given_name,
-            &person.middle_name,
-            &person.surname,
-            &person.name_suffix,
-            &person.nickname,
-        ] {
-            append_part(&mut name_search, part);
-        }
-        append_part(&mut name_search, &alternate_names);
-        rows.push(PersonRow {
-            id: person.id.clone(),
-            prefix: person.name_prefix.clone(),
-            given_name: person.given_name.clone(),
-            middle_name: person.middle_name.clone(),
-            surname: person.surname.clone(),
-            suffix: person.name_suffix.clone(),
-            nickname: person.nickname.clone(),
-            gender: person.gender.clone(),
-            birth: vitals.and_then(|vitals| vitals.birth.clone()),
-            birth_place: vitals.and_then(|vitals| vitals.birth_place.clone()),
-            death: vitals.and_then(|vitals| vitals.death.clone()),
-            death_place: vitals.and_then(|vitals| vitals.death_place.clone()),
-            age_at_death: crate::model::age::age_at(
-                vitals.and_then(|vitals| vitals.birth.as_deref()),
-                vitals.and_then(|vitals| vitals.death.as_deref()),
+    tree.people
+        .iter()
+        .map(|person| {
+            person_row(
+                tree,
+                person,
+                dates.get(&person.id),
+                extras.get(&person.id),
+                facts.get(&person.id).map(Vec::as_slice).unwrap_or(&[]),
+                root_id,
+                surname_first,
             )
-            .map(|age| age.to_string()),
-            notes_preview,
-            notes_text: extra
-                .map(|extra| extra.notes_text.clone())
-                .unwrap_or_default(),
-            alternate_names,
-            name_search,
-            birth_year: year_of(vitals.and_then(|vitals| vitals.birth.as_deref())),
-            death_year: year_of(vitals.and_then(|vitals| vitals.death.as_deref())),
-            places,
-            fact_types,
-            fact_text,
-            event_count: extra.map_or(0, |extra| extra.event_count),
-            citation_count: extra.map_or(0, |extra| extra.citation_count),
-            media_count: extra.map_or(0, |extra| extra.media_count),
-            task_count: extra.map_or(0, |extra| extra.task_count),
-            group_count: extra.map_or(0, |extra| extra.group_count),
-            badges: Vec::new(),
-            association_count: extra.map_or(0, |extra| extra.association_count),
-            updated_at: person.updated_at.clone(),
-            relationship_to_root: root_id
-                .and_then(|root| {
-                    crate::model::relationship::relationship_to_root(tree, root, &person.id)
-                })
-                .map(|relationship| relationship.label())
-                .unwrap_or_default(),
-            display_name: if display_name.is_empty() {
-                "(unnamed)".to_string()
-            } else {
-                display_name
-            },
-        });
+        })
+        .collect()
+}
+
+/// Builds one grid row from a person and the data already loaded for them.
+pub(crate) fn person_row(
+    tree: &FamilyTree,
+    person: &Person,
+    vitals: Option<&VitalDates>,
+    extra: Option<&PersonExtras>,
+    person_facts: &[PersonFact],
+    root_id: Option<&str>,
+    surname_first: bool,
+) -> PersonRow {
+    let display_name = crate::model::name::format_name(
+        &person.name_prefix,
+        &person.given_name,
+        &person.middle_name,
+        &person.surname,
+        &person.name_suffix,
+        surname_first,
+    );
+    let notes_preview = extra
+        .and_then(|extra| extra.notes_preview.as_deref())
+        .and_then(|notes| notes.lines().next())
+        .unwrap_or_default()
+        .to_string();
+    let mut places = String::new();
+    append_optional(
+        &mut places,
+        vitals.and_then(|vitals| vitals.birth_place.as_deref()),
+    );
+    append_optional(
+        &mut places,
+        vitals.and_then(|vitals| vitals.death_place.as_deref()),
+    );
+    let mut fact_types = String::new();
+    if vitals.is_some_and(|vitals| vitals.birth_events > 0) {
+        append_part(&mut fact_types, "BIRTH");
     }
-    rows
+    if vitals.is_some_and(|vitals| vitals.death_events > 0) {
+        append_part(&mut fact_types, "DEATH");
+    }
+    let mut fact_text = String::new();
+    for fact in person_facts {
+        append_part(&mut places, fact.place.as_deref().unwrap_or_default());
+        append_part(&mut fact_types, &fact.event_type);
+        append_part(&mut fact_types, &fact.label);
+        append_part(&mut fact_text, &fact.label);
+        append_optional(&mut fact_text, fact.date.as_deref());
+        append_optional(&mut fact_text, fact.place.as_deref());
+        append_optional(&mut fact_text, fact.value.as_deref());
+        append_optional(&mut fact_text, fact.role.as_deref());
+        append_optional(&mut fact_text, fact.principal.as_deref());
+        for participant in &fact.participants {
+            append_part(&mut fact_text, &participant.person_name);
+            append_part(&mut fact_text, &participant.role_label);
+        }
+    }
+    let alternate_names = extra
+        .map(|extra| extra.alternate_names.clone())
+        .unwrap_or_default();
+    let mut name_search = String::new();
+    for part in [
+        &person.name_prefix,
+        &person.given_name,
+        &person.middle_name,
+        &person.surname,
+        &person.name_suffix,
+        &person.nickname,
+    ] {
+        append_part(&mut name_search, part);
+    }
+    append_part(&mut name_search, &alternate_names);
+    PersonRow {
+        id: person.id.clone(),
+        prefix: person.name_prefix.clone(),
+        given_name: person.given_name.clone(),
+        middle_name: person.middle_name.clone(),
+        surname: person.surname.clone(),
+        suffix: person.name_suffix.clone(),
+        nickname: person.nickname.clone(),
+        gender: person.gender.clone(),
+        birth: vitals.and_then(|vitals| vitals.birth.clone()),
+        birth_place: vitals.and_then(|vitals| vitals.birth_place.clone()),
+        death: vitals.and_then(|vitals| vitals.death.clone()),
+        death_place: vitals.and_then(|vitals| vitals.death_place.clone()),
+        age_at_death: crate::model::age::age_at(
+            vitals.and_then(|vitals| vitals.birth.as_deref()),
+            vitals.and_then(|vitals| vitals.death.as_deref()),
+        )
+        .map(|age| age.to_string()),
+        notes_preview,
+        notes_text: extra
+            .map(|extra| extra.notes_text.clone())
+            .unwrap_or_default(),
+        alternate_names,
+        name_search,
+        birth_year: year_of(vitals.and_then(|vitals| vitals.birth.as_deref())),
+        death_year: year_of(vitals.and_then(|vitals| vitals.death.as_deref())),
+        places,
+        fact_types,
+        fact_text,
+        event_count: extra.map_or(0, |extra| extra.event_count),
+        citation_count: extra.map_or(0, |extra| extra.citation_count),
+        media_count: extra.map_or(0, |extra| extra.media_count),
+        task_count: extra.map_or(0, |extra| extra.task_count),
+        group_count: extra.map_or(0, |extra| extra.group_count),
+        badges: Vec::new(),
+        association_count: extra.map_or(0, |extra| extra.association_count),
+        updated_at: person.updated_at.clone(),
+        relationship_to_root: root_id
+            .and_then(|root| {
+                crate::model::relationship::relationship_to_root(tree, root, &person.id)
+            })
+            .map(|relationship| relationship.label())
+            .unwrap_or_default(),
+        display_name: if display_name.is_empty() {
+            "(unnamed)".to_string()
+        } else {
+            display_name
+        },
+    }
 }
 
 /// Human-readable gender for the grid and inspector.

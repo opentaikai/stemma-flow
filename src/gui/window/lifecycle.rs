@@ -103,8 +103,7 @@ impl TreeWindow {
         } else if changes.rows {
             self.reload_rows();
         } else if !changes.people.is_empty() {
-            // Phase 3 replaces this with a per-person refresh.
-            self.reload_rows();
+            self.refresh_people(changes.people);
         }
     }
 
@@ -125,6 +124,92 @@ impl TreeWindow {
     /// Reloads row data without rebuilding the canvas layout.
     pub(super) fn reload_rows(&mut self) {
         self.reload_data(false);
+    }
+
+    /// Refreshes only the changed people, leaving the canvas geometry intact.
+    pub(super) fn refresh_people(&mut self, ids: std::collections::BTreeSet<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let loaded = self.app.with_conn(|conn| {
+            ids.iter()
+                .map(|id| {
+                    let person = crate::db::people::load_person(conn, id)
+                        .map_err(|error| error.to_string())?
+                        .ok_or_else(|| format!("no person with id {id}"))?;
+                    let vitals = crate::db::people::load_vital_dates_for(conn, id)
+                        .map_err(|error| error.to_string())?;
+                    Ok((person, vitals))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        });
+        let loaded = match loaded {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                self.app.set_status(UiStatus::Error(message));
+                self.reload_rows();
+                return;
+            }
+        };
+        let root_id = self.tree_settings.root_person_id.clone();
+        let surname_first = self.tree_settings.surname_first;
+        let mut refreshed = Vec::with_capacity(loaded.len());
+        for (person, vitals) in loaded {
+            if let Some(slot) = self
+                .tree
+                .people
+                .iter_mut()
+                .find(|slot| slot.id == person.id)
+            {
+                *slot = person.clone();
+            }
+            self.dates.insert(person.id.clone(), vitals);
+            refreshed.push(watchlist::person_row(
+                &self.tree,
+                &person,
+                self.dates.get(&person.id),
+                self.extras.get(&person.id),
+                self.person_facts
+                    .get(&person.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                root_id.as_deref(),
+                surname_first,
+            ));
+        }
+        for row in refreshed {
+            if let Some(slot) = self.rows.iter_mut().find(|existing| existing.id == row.id) {
+                *slot = row;
+            } else {
+                self.rows.push(row);
+            }
+        }
+        self.couple_rows =
+            crate::model::couples::couples(&self.tree, &self.marriages, surname_first);
+        self.couples.mark_dirty();
+        self.watch.mark_dirty();
+        self.refresh_person_badges();
+        self.reload_bookmarks();
+        self.refresh_group_member_counts();
+        self.research.problems.loaded = false;
+        self.places.loaded = false;
+        self.map.loaded = false;
+        self.reload_person_privacy();
+        self.tree_revision = self.tree_revision.wrapping_add(1);
+        *self.relationship_cache.borrow_mut() = None;
+        layout::relabel_scene(&mut self.scene, &self.tree, surname_first);
+    }
+
+    fn refresh_group_member_counts(&mut self) {
+        if self.research.groups.loaded {
+            for group in &mut self.research.groups.groups {
+                if let Some(rule) = &group.rule {
+                    group.member_count =
+                        crate::gui::groups::rule_members(&self.rows, rule).len() as i64;
+                }
+            }
+            self.research.groups.rule_signature = None;
+        }
     }
 
     /// Loads people, families, vitals and dates from the active database,
@@ -160,22 +245,26 @@ impl TreeWindow {
             facts,
             settings,
         } = data;
-        self.rows = watchlist::rows(
-            &tree,
-            &dates,
-            &extras,
-            &facts,
-            settings.root_person_id.as_deref(),
-            settings.surname_first,
-        );
-        self.couple_rows =
-            crate::model::couples::couples(&tree, &marriages, settings.surname_first);
-        self.couples.mark_dirty();
         self.tree = tree;
         self.dates = dates;
+        self.extras = extras;
         self.marriages = marriages;
         self.person_facts = facts;
         self.tree_settings = settings;
+        self.rows = watchlist::rows(
+            &self.tree,
+            &self.dates,
+            &self.extras,
+            &self.person_facts,
+            self.tree_settings.root_person_id.as_deref(),
+            self.tree_settings.surname_first,
+        );
+        self.couple_rows = crate::model::couples::couples(
+            &self.tree,
+            &self.marriages,
+            self.tree_settings.surname_first,
+        );
+        self.couples.mark_dirty();
         self.map.loaded = false;
         self.media.albums_loaded = false;
         self.refresh_person_badges();
@@ -190,15 +279,7 @@ impl TreeWindow {
             .retain_existing(|person_id| ids.contains(person_id));
         self.watch.mark_dirty();
         self.research.problems.loaded = false;
-        if self.research.groups.loaded {
-            for group in &mut self.research.groups.groups {
-                if let Some(rule) = &group.rule {
-                    group.member_count =
-                        crate::gui::groups::rule_members(&self.rows, rule).len() as i64;
-                }
-            }
-            self.research.groups.rule_signature = None;
-        }
+        self.refresh_group_member_counts();
         self.seen_db = self.app.active_db().map(Path::to_path_buf);
         if switched {
             self.places = crate::gui::places::PlacesState::default();
