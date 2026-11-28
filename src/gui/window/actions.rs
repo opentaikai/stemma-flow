@@ -303,7 +303,7 @@ impl TreeWindow {
                         self.media_attach = None;
                         self.notes = crate::gui::notes::NotesState::default();
                         self.watch.mark_dirty();
-                        self.reload_scene_quiet();
+                        self.apply_pending_changes();
                         if let Some(id) = editor_id {
                             self.person_editor = self.build_person_editor(&id);
                         }
@@ -2002,7 +2002,7 @@ impl TreeWindow {
         let details = editor.form.to_details();
         self.app.edit_person(&editor.person_id, &details)?;
         editor.saved_form = editor.form.clone();
-        self.reload_scene_quiet();
+        self.apply_pending_changes();
         self.refresh_editor_privacy(editor);
         Ok(())
     }
@@ -2034,7 +2034,7 @@ impl TreeWindow {
             InspectorAction::Save(details) => match self.app.edit_person(&person_id, &details) {
                 Ok(()) => {
                     editor.saved_form = editor.form.clone();
-                    self.reload_scene_quiet();
+                    self.apply_pending_changes();
                     self.refresh_editor_privacy(editor);
                 }
                 Err(message) => self.app.set_status(UiStatus::Error(message)),
@@ -2342,7 +2342,7 @@ impl TreeWindow {
         match self.app.set_root_person(person_id) {
             Ok(()) => {
                 self.tree_settings.root_person_id = person_id.map(str::to_string);
-                self.reload_data();
+                self.reload_rows();
             }
             Err(message) => self.app.set_status(UiStatus::Error(message)),
         }
@@ -2748,7 +2748,7 @@ impl TreeWindow {
                     self.places.loaded = false;
                     self.names = crate::gui::names::NamesState::default();
                     self.watch.mark_dirty();
-                    self.reload_scene_quiet();
+                    self.apply_pending_changes();
                     if let Some(id) = editor_id {
                         let next = self.build_person_editor(&id);
                         self.person_editor = next;
@@ -2794,7 +2794,7 @@ impl TreeWindow {
                 self.places.loaded = false;
                 self.inspected = None;
                 self.reload_places();
-                self.reload_scene_quiet();
+                self.apply_pending_changes();
                 self.refresh_clean_person_editor();
             }
             Err(message) => {
@@ -5829,7 +5829,7 @@ impl TreeWindow {
                 self.research.groups.loaded = false;
                 self.names = crate::gui::names::NamesState::default();
                 self.citations = crate::gui::citations::CitationsState::default();
-                self.reload_scene_quiet();
+                self.apply_pending_changes();
                 if editor_needs_reload {
                     let next = self.build_person_editor(&keep_id);
                     self.person_editor = next;
@@ -5878,7 +5878,7 @@ impl TreeWindow {
         match self.app.add_person(details) {
             Ok(person_id) => {
                 self.app.set_selected_person(Some(person_id));
-                self.reload_scene();
+                self.apply_pending_changes();
             }
             Err(message) => self.app.set_status(UiStatus::Error(message)),
         }
@@ -5889,7 +5889,7 @@ impl TreeWindow {
         match self.app.add_person(&PersonDetails::unnamed()) {
             Ok(person_id) => {
                 self.app.set_selected_person(Some(person_id));
-                self.reload_scene();
+                self.apply_pending_changes();
             }
             Err(message) => self.app.set_status(UiStatus::Error(message)),
         }
@@ -5901,7 +5901,7 @@ impl TreeWindow {
                 self.places.loaded = false;
                 self.research.tasks.loaded = false;
                 self.research.groups.loaded = false;
-                self.reload_scene();
+                self.apply_pending_changes();
             }
             Err(message) => self.app.set_status(UiStatus::Error(message)),
         }
@@ -6386,7 +6386,7 @@ impl TreeWindow {
         match self.app.edit_person(&person_id, details) {
             Ok(()) => {
                 self.places.loaded = false;
-                self.reload_scene_quiet();
+                self.apply_pending_changes();
                 self.reload_person_privacy();
             }
             Err(message) => self.app.set_status(UiStatus::Error(message)),
@@ -6470,7 +6470,7 @@ impl TreeWindow {
             RelationKind::Child => self.app.add_child(&form.target, &details),
         };
         match result {
-            Ok(_) => self.reload_scene(),
+            Ok(_) => self.apply_pending_changes(),
             Err(message) => self.app.set_status(UiStatus::Error(message)),
         }
     }
@@ -6489,7 +6489,7 @@ impl TreeWindow {
             RelationKind::Child => self.app.link_existing_child(target, person_id),
         };
         match result {
-            Ok(()) => self.reload_scene(),
+            Ok(()) => self.apply_pending_changes(),
             Err(message) => self.app.set_status(UiStatus::Error(message)),
         }
     }

@@ -84,12 +84,27 @@ fn canvas_click_action(
 }
 
 impl TreeWindow {
-    /// Rebuilds the scene when a background import bumped the generation
-    /// or the active tree switched to another database.
+    /// Applies pending tree changes and reloads when the active tree switches.
     pub(super) fn sync_scene(&mut self) {
         let active = self.app.active_db().map(Path::to_path_buf);
-        if active != self.seen_db || self.app.import_generation() != self.seen_generation {
+        if active != self.seen_db {
             self.reload_scene();
+            let _ = self.app.take_changes();
+            return;
+        }
+        self.apply_pending_changes();
+    }
+
+    /// Drains the app's change set and refreshes only what changed.
+    pub(super) fn apply_pending_changes(&mut self) {
+        let changes = self.app.take_changes();
+        if changes.tree {
+            self.reload_scene();
+        } else if changes.rows {
+            self.reload_rows();
+        } else if !changes.people.is_empty() {
+            // Phase 3 replaces this with a per-person refresh.
+            self.reload_rows();
         }
     }
 
@@ -104,17 +119,22 @@ impl TreeWindow {
     /// Reloads the scene without re-centring the viewport, so edits keep
     /// the user's current pan and zoom.
     pub(super) fn reload_scene_quiet(&mut self) {
-        self.reload_data();
+        self.reload_rows();
+    }
+
+    /// Reloads row data without rebuilding the canvas layout.
+    pub(super) fn reload_rows(&mut self) {
+        self.reload_data(false);
     }
 
     /// Loads people, families, vitals and dates from the active database,
     /// refreshes the watch-list rows and queues a re-centre of the viewport.
     pub(super) fn reload_scene(&mut self) {
-        self.reload_data();
+        self.reload_data(true);
         self.pending_framing = true;
     }
 
-    pub(super) fn reload_data(&mut self) {
+    fn reload_data(&mut self, layout_changed: bool) {
         let active = self.app.active_db().map(Path::to_path_buf);
         let switched = self.seen_db != active;
         let data = match active.as_deref() {
@@ -126,7 +146,6 @@ impl TreeWindow {
                         path.display()
                     )));
                     self.seen_db = active;
-                    self.seen_generation = self.app.import_generation();
                     return;
                 }
             },
@@ -181,9 +200,6 @@ impl TreeWindow {
             self.research.groups.rule_signature = None;
         }
         self.seen_db = self.app.active_db().map(Path::to_path_buf);
-        let generation = self.app.import_generation();
-        let generation_changed = self.seen_generation != generation;
-        self.seen_generation = generation;
         if switched {
             self.places = crate::gui::places::PlacesState::default();
             self.map = crate::gui::map::MapState::default();
@@ -239,13 +255,21 @@ impl TreeWindow {
             self.media_attach = None;
             self.research = crate::gui::research::ResearchState::default();
             self.task_attach = None;
-        } else if generation_changed {
+        } else {
             self.places.loaded = false;
             self.fact_types.loaded = false;
             self.repositories.loaded = false;
             self.reload_person_privacy();
         }
-        self.rebuild_scene_layout();
+        if layout_changed || switched {
+            self.rebuild_scene_layout();
+        } else {
+            layout::relabel_scene(
+                &mut self.scene,
+                &self.tree,
+                self.tree_settings.surname_first,
+            );
+        }
     }
 
     /// Rebuilds the canvas scene for the active All or Pedigree mode.

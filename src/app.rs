@@ -5,6 +5,7 @@
 //! `mpsc` channel that [`StemmaApp::poll`] drains every frame.
 
 use std::cell::{Ref, RefCell, RefMut};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -429,6 +430,23 @@ enum Job {
     },
 }
 
+/// The tree data that changed since the UI last refreshed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Changes {
+    /// People, families or links changed; the canvas must re-lay out.
+    pub tree: bool,
+    /// Row data changed without moving the canvas.
+    pub rows: bool,
+    /// Individual people whose detail data changed.
+    pub people: BTreeSet<String>,
+}
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        !self.tree && !self.rows && self.people.is_empty()
+    }
+}
+
 /// Application state shared between the UI shell and job workers.
 pub struct StemmaApp {
     active_db: Option<PathBuf>,
@@ -438,7 +456,7 @@ pub struct StemmaApp {
     status: UiStatus,
     rx: Option<Receiver<JobEvent>>,
     selected_person_id: Option<String>,
-    import_generation: u64,
+    changes: Changes,
     /// Last import's report waiting for the UI layer to consume it once.
     new_import_report: Option<ImportReport>,
     /// Restored tree waiting for the UI to add it to the recent list.
@@ -465,7 +483,7 @@ impl StemmaApp {
             status: UiStatus::Idle,
             rx: None,
             selected_person_id: None,
-            import_generation: 0,
+            changes: Changes::default(),
             new_import_report: None,
             restored_path: None,
             maintenance: false,
@@ -529,6 +547,7 @@ impl StemmaApp {
         }
         self.active_db = Some(path);
         self.selected_person_id = None;
+        self.changes = Changes::default();
     }
 
     /// Unloads the active tree so the welcome dashboard takes over.
@@ -537,6 +556,7 @@ impl StemmaApp {
         self.conn_error = None;
         self.active_db = None;
         self.selected_person_id = None;
+        self.changes = Changes::default();
     }
 
     /// Person under the most recent canvas click, if any.
@@ -549,10 +569,28 @@ impl StemmaApp {
         self.selected_person_id = person_id;
     }
 
-    /// Incremented on every successful import or person mutation so the
-    /// canvas knows when to rebuild its scene.
-    pub fn import_generation(&self) -> u64 {
-        self.import_generation
+    /// Drains the changes accumulated since the last UI refresh.
+    pub fn take_changes(&mut self) -> Changes {
+        std::mem::take(&mut self.changes)
+    }
+
+    /// Whether any tree or row data changed since the last refresh.
+    pub fn has_pending_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
+    fn mark_tree_changed(&mut self) {
+        self.changes = Changes {
+            tree: true,
+            ..Changes::default()
+        };
+    }
+
+    fn mark_rows_changed(&mut self) {
+        if !self.changes.tree {
+            self.changes.rows = true;
+            self.changes.people.clear();
+        }
     }
 
     /// Streams the chosen file into the active tree on a worker thread.
@@ -828,7 +866,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         let person_id = people::insert_person(&mut conn, details)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -854,7 +892,7 @@ impl StemmaApp {
         if self.selected_person_id.as_deref() == Some(draft.merge_id.as_str()) {
             self.selected_person_id = Some(draft.keep_id.clone());
         }
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_merged",
             &[("name", draft.details.display_name())],
@@ -870,7 +908,7 @@ impl StemmaApp {
         if self.selected_person_id.as_deref() == Some(person_id) {
             self.selected_person_id = None;
         }
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success("status.person_deleted"));
         Ok(())
     }
@@ -913,7 +951,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         people::update_person(&mut conn, person_id, details)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_rows_changed();
         self.set_status(UiStatus::success_args(
             "status.person_saved",
             &[("name", details.display_name())],
@@ -931,7 +969,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         let person_id = people::link_parent(&mut conn, child_id, role, details)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -948,7 +986,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         let spouse_id = people::link_spouse(&mut conn, person_id, details)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -965,7 +1003,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         let child_id = people::link_child(&mut conn, person_id, details)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -1003,7 +1041,7 @@ impl StemmaApp {
     }
 
     fn finish_link(&mut self) -> Result<(), String> {
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success("status.linked_existing_person"));
         Ok(())
     }
@@ -1358,7 +1396,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_rows_changed();
         self.set_status(UiStatus::success_args(
             "status.dataclean_applied",
             &[
@@ -1385,7 +1423,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_rows_changed();
         self.set_status(UiStatus::success_args(
             "status.placeclean_applied",
             &[
@@ -1415,7 +1453,7 @@ impl StemmaApp {
         let mut conn = self.conn_mut()?;
         let report = replace_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
-        self.import_generation += 1;
+        self.mark_rows_changed();
         self.set_status(UiStatus::success_plural(
             "status.fields_replaced",
             report.total() as i64,
@@ -2244,7 +2282,7 @@ impl StemmaApp {
     }
 
     fn apply_imported(&mut self, report: ImportReport) -> UiStatus {
-        self.import_generation += 1;
+        self.mark_tree_changed();
         let outcome = import_outcome(&report);
         self.new_import_report = Some(report);
         UiStatus::Job(outcome)
@@ -2252,7 +2290,7 @@ impl StemmaApp {
 
     fn apply_tree_ready(&mut self, report: ImportReport, path: PathBuf) -> UiStatus {
         self.activate_tree(path);
-        self.import_generation += 1;
+        self.mark_tree_changed();
         let outcome = import_outcome(&report);
         self.new_import_report = Some(report);
         UiStatus::Job(outcome)
@@ -2268,7 +2306,7 @@ impl StemmaApp {
 
     fn apply_restored(&mut self, path: PathBuf, report: RestoreReport) -> UiStatus {
         self.activate_tree(path.clone());
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.restored_path = Some(path.clone());
         UiStatus::Job(JobOutcome::Restored {
             path,
@@ -3186,18 +3224,17 @@ mod tests {
     }
 
     #[test]
-    fn poll_applies_events_and_tracks_import_generation() {
+    fn poll_applies_events_and_tracks_changes() {
         let mut app = StemmaApp::new();
         assert!(!app.poll(), "without a channel there is nothing to apply");
-        assert_eq!(app.import_generation(), 0);
+        assert!(!app.has_pending_changes());
         assert_eq!(app.selected_person_id(), None);
         assert_eq!(app.active_db(), None, "starts without a tree");
 
         app.activate_tree("stemma-flow.db");
         assert_eq!(app.active_db(), Some(Path::new("stemma-flow.db")));
-        assert_eq!(
-            app.import_generation(),
-            0,
+        assert!(
+            !app.has_pending_changes(),
             "opening a tree does not rewrite data"
         );
 
@@ -3213,7 +3250,8 @@ mod tests {
             warnings: Vec::new(),
         }));
         assert!(app.poll(), "queued events must be applied");
-        assert_eq!(app.import_generation(), 1, "imports bump the generation");
+        assert!(app.has_pending_changes(), "imports mark the tree changed");
+        assert!(matches!(app.take_changes(), Changes { tree: true, .. }));
         assert!(!app.poll(), "a drained channel applies nothing");
 
         app.set_selected_person(Some("i1".to_string()));
@@ -3294,9 +3332,8 @@ mod tests {
             path: PathBuf::from("/tmp/fresh.db"),
         });
         assert_eq!(app.active_db(), Some(Path::new("/tmp/fresh.db")));
-        assert_eq!(
-            app.import_generation(),
-            1,
+        assert!(
+            matches!(app.take_changes(), Changes { tree: true, .. }),
             "the fresh import marks the scene stale"
         );
         assert!(matches!(

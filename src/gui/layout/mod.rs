@@ -53,6 +53,20 @@ pub fn build_scene(tree: &FamilyTree, surname_first: bool) -> TreeScene {
     builder.finish()
 }
 
+/// Refreshes node labels from `tree` without moving any geometry.
+pub fn relabel_scene(scene: &mut TreeScene, tree: &FamilyTree, surname_first: bool) {
+    let people: std::collections::HashMap<&str, &crate::db::Person> = tree
+        .people
+        .iter()
+        .map(|person| (person.id.as_str(), person))
+        .collect();
+    for node in &mut scene.nodes {
+        if let Some(person) = people.get(node.person_id.as_str()) {
+            node.display_name = scene::person_display_name(person, surname_first);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::graph::component_graph;
