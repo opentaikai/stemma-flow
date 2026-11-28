@@ -1,10 +1,13 @@
 //! Media tab, thumbnail cache and reusable attachment dialog.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+use std::time::Duration;
 
 use egui::{
-    Color32, ColorImage, Context, RichText, TextureHandle, TextureOptions, Ui, Vec2, Window,
+    Color32, ColorImage, Context, Rect, RichText, TextureHandle, TextureOptions, Ui, Vec2, Window,
 };
 
 use crate::db::Person;
@@ -14,29 +17,147 @@ use crate::gui::inspector::person_label;
 use crate::i18n::{tr, tr_args, trn};
 
 const THUMB_SIZE: f32 = 64.0;
+const THUMB_PIXELS: u32 = 128;
+const THUMB_CACHE_LIMIT: usize = 256;
+const THUMB_MAX_IN_FLIGHT: usize = 2;
+const THUMB_MAX_SOURCE_PIXELS: u64 = 100_000_000;
 const MAX_CHOICES: usize = 24;
+
+/// One decoded thumbnail or a cached failure.
+struct CachedThumb {
+    texture: Option<TextureHandle>,
+    last_used: u64,
+}
+
+struct ThumbResult {
+    path: PathBuf,
+    image: Option<ColorImage>,
+}
+
+/// Background decoder for media thumbnails.
+struct ThumbWorker {
+    requests: Sender<PathBuf>,
+    results: Receiver<ThumbResult>,
+}
+
+impl ThumbWorker {
+    fn spawn() -> Option<Self> {
+        let (request_tx, request_rx) = channel::<PathBuf>();
+        let (result_tx, result_rx) = channel::<ThumbResult>();
+        thread::Builder::new()
+            .name("media-thumbnails".to_string())
+            .spawn(move || {
+                for path in request_rx {
+                    let image = load_thumbnail(&path);
+                    if result_tx.send(ThumbResult { path, image }).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            requests: request_tx,
+            results: result_rx,
+        })
+    }
+}
+
+fn load_thumbnail(path: &Path) -> Option<ColorImage> {
+    let (width, height) = image::image_dimensions(path).ok()?;
+    if u64::from(width) * u64::from(height) > THUMB_MAX_SOURCE_PIXELS {
+        return None;
+    }
+    let image = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let thumbnail = image.thumbnail(THUMB_PIXELS, THUMB_PIXELS);
+    let rgba = thumbnail.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(ColorImage::from_rgba_unmultiplied(size, &rgba.into_raw()))
+}
 
 /// Cached image previews keyed by external file path.
 #[derive(Default)]
 pub struct ThumbnailCache {
-    entries: HashMap<String, Option<TextureHandle>>,
+    entries: HashMap<PathBuf, CachedThumb>,
+    pending: HashSet<PathBuf>,
+    worker: Option<ThumbWorker>,
+    worker_failed: bool,
+    clock: u64,
 }
 
 impl ThumbnailCache {
-    fn thumbnail(&mut self, ctx: &Context, path: &str) -> Option<TextureHandle> {
-        if let Some(cached) = self.entries.get(path) {
-            return cached.clone();
+    fn thumbnail(&mut self, ctx: &Context, path: &Path) -> Option<TextureHandle> {
+        self.poll(ctx);
+        if let Some(entry) = self.entries.get_mut(path) {
+            self.clock = self.clock.wrapping_add(1);
+            entry.last_used = self.clock;
+            return entry.texture.clone();
         }
-        let texture = image::open(path).ok().map(|image| {
-            let thumbnail = image.thumbnail(128, 128);
-            let rgba = thumbnail.to_rgba8();
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let pixels = rgba.into_raw();
-            let image = ColorImage::from_rgba_unmultiplied(size, &pixels);
-            ctx.load_texture(format!("media-thumb:{path}"), image, TextureOptions::LINEAR)
-        });
-        self.entries.insert(path.to_string(), texture.clone());
-        texture
+        if !self.pending.contains(path) && self.pending.len() < THUMB_MAX_IN_FLIGHT {
+            if self.worker.is_none() && !self.worker_failed {
+                self.worker = ThumbWorker::spawn();
+                self.worker_failed = self.worker.is_none();
+            }
+            let queued = self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.requests.send(path.to_path_buf()).is_ok());
+            if queued {
+                self.pending.insert(path.to_path_buf());
+            } else if !self.worker_failed {
+                self.worker = None;
+                self.worker_failed = true;
+                self.pending.clear();
+            }
+        }
+        if !self.pending.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        None
+    }
+
+    fn poll(&mut self, ctx: &Context) {
+        let results: Vec<ThumbResult> = match &self.worker {
+            Some(worker) => worker.results.try_iter().collect(),
+            None => return,
+        };
+        if results.is_empty() {
+            return;
+        }
+        for result in results {
+            self.pending.remove(&result.path);
+            let texture = result.image.map(|image| {
+                ctx.load_texture(
+                    format!("media-thumb:{}", result.path.display()),
+                    image,
+                    TextureOptions::LINEAR,
+                )
+            });
+            self.insert(result.path, texture);
+        }
+        ctx.request_repaint();
+    }
+
+    fn insert(&mut self, path: PathBuf, texture: Option<TextureHandle>) {
+        self.clock = self.clock.wrapping_add(1);
+        let last_used = self.clock;
+        self.entries
+            .insert(path, CachedThumb { texture, last_used });
+        while self.entries.len() > THUMB_CACHE_LIMIT {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(path, _)| path.clone())
+            else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
     }
 }
 
@@ -895,7 +1016,14 @@ pub fn show_attach(ctx: &Context, state: &mut MediaAttachState) -> Option<MediaA
 }
 
 fn thumbnail(ui: &mut Ui, cache: &mut ThumbnailCache, media: &MediaSummary) {
-    if let Some(texture) = cache.thumbnail(ui.ctx(), &media.resolved_path.to_string_lossy()) {
+    // The media list lays out every row; only decode thumbnails that are on screen.
+    let probe = Rect::from_min_size(ui.cursor().min, Vec2::splat(THUMB_SIZE));
+    let texture = if ui.is_rect_visible(probe) {
+        cache.thumbnail(ui.ctx(), &media.resolved_path)
+    } else {
+        None
+    };
+    if let Some(texture) = texture {
         ui.add(
             egui::Image::new(&texture)
                 .fit_to_exact_size(Vec2::splat(THUMB_SIZE))
@@ -996,27 +1124,86 @@ mod tests {
     }
 
     #[test]
-    fn thumbnails_load_images_and_fall_back_for_missing_files() {
+    fn thumbnails_downscale_and_fail_cleanly() {
+        let path =
+            std::env::temp_dir().join(format!("stemma-flow-thumb-{}.png", uuid::Uuid::new_v4()));
+        image::RgbaImage::from_pixel(1000, 500, image::Rgba([10, 20, 30, 255]))
+            .save(&path)
+            .expect("png writes");
+
+        let image = load_thumbnail(&path).expect("valid image decodes");
+        assert!(image.width() <= THUMB_PIXELS as usize);
+        assert!(image.height() <= THUMB_PIXELS as usize);
+        assert!(load_thumbnail(std::path::Path::new("/definitely/missing/photo.jpg")).is_none());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumbnail_cache_loads_on_a_worker() {
         let path =
             std::env::temp_dir().join(format!("stemma-flow-thumb-{}.png", uuid::Uuid::new_v4()));
         image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
             .save(&path)
             .expect("png writes");
+
         let ctx = Context::default();
         let mut cache = ThumbnailCache::default();
         assert!(
-            cache
-                .thumbnail(&ctx, path.to_str().expect("utf8 path"))
-                .is_some(),
-            "valid image decodes"
+            cache.thumbnail(&ctx, &path).is_none(),
+            "the first request is asynchronous"
         );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cache.thumbnail(&ctx, &path).is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "thumbnail worker timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumbnail_cache_remembers_failed_loads() {
+        let path = std::path::PathBuf::from("/definitely/missing/photo.jpg");
+        let ctx = Context::default();
+        let mut cache = ThumbnailCache::default();
+        assert!(cache.thumbnail(&ctx, &path).is_none());
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cache.pending.contains(&path) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "thumbnail worker timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let _ = cache.thumbnail(&ctx, &path);
+        }
         assert!(
             cache
-                .thumbnail(&ctx, "/definitely/missing/photo.jpg")
-                .is_none(),
-            "missing files fall back"
+                .entries
+                .get(&path)
+                .is_some_and(|entry| entry.texture.is_none()),
+            "failed loads are cached so they are not retried"
         );
-        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumbnail_cache_evicts_the_least_recently_used() {
+        let mut cache = ThumbnailCache::default();
+        for index in 0..THUMB_CACHE_LIMIT + 5 {
+            cache.insert(std::path::PathBuf::from(format!("thumb-{index}.png")), None);
+        }
+        assert_eq!(cache.entries.len(), THUMB_CACHE_LIMIT);
+        assert!(
+            !cache
+                .entries
+                .contains_key(std::path::Path::new("thumb-0.png"))
+        );
+        let newest = std::path::PathBuf::from(format!("thumb-{}.png", THUMB_CACHE_LIMIT + 4));
+        assert!(cache.entries.contains_key(&newest));
     }
 
     #[test]
