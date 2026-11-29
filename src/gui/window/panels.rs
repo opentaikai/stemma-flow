@@ -302,6 +302,18 @@ impl TreeWindow {
                     self.remove_bookmark(&person_id);
                 }
             }
+            ui.menu_button(tr("menu.help"), |ui| {
+                if ui.button(tr("menu.about")).clicked() {
+                    ui.close();
+                    self.show_about = true;
+                }
+                ui.separator();
+                if ui.button(tr("menu.report_bug")).clicked() {
+                    ui.close();
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::same_tab(crate::gui::about::ISSUES_URL));
+                }
+            });
             if let Some(path) = self.app.active_db() {
                 let label = tr_args("menu.active_tree", &[("name", welcome::display_name(path))]);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

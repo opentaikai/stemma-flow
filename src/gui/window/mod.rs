@@ -8,6 +8,7 @@ mod panels;
 
 use loading::{empty_scene, loadable};
 
+use super::about;
 use super::administrative_lists;
 use super::advanced_search;
 use super::ahnentafel_list;
@@ -197,6 +198,7 @@ pub struct TreeWindow {
     pub(super) pending_participants: Option<ParticipantForm>,
     pub(super) config: AppConfig,
     pub(super) show_settings: bool,
+    pub(super) show_about: bool,
     pub(super) show_export: bool,
     pub(super) export_options: crate::gedcom::ExportOptions,
     pub(super) pending_apply: bool,
@@ -303,6 +305,7 @@ impl TreeWindow {
             pending_participants: None,
             config: AppConfig::load(),
             show_settings: false,
+            show_about: false,
             show_export: false,
             export_options: crate::gedcom::ExportOptions::default(),
             pending_apply: true,
@@ -500,6 +503,7 @@ impl App for TreeWindow {
                 }
             }
         }
+        about::show(ui.ctx(), &mut self.show_about);
         if self.show_import_report
             && let Some(report) = self.import_report.as_ref()
         {
