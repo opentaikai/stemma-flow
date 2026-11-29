@@ -408,7 +408,12 @@ impl TreeWindow {
                 ui.colored_label(Color32::from_gray(150), tr("status.cancelled"));
             }
             UiStatus::Error(message) => {
-                ui.colored_label(Color32::from_rgb(239, 68, 68), message);
+                let text = if crate::db::is_lock_error(message) {
+                    tr("status.database_busy")
+                } else {
+                    message
+                };
+                ui.colored_label(Color32::from_rgb(239, 68, 68), text);
             }
         });
     }

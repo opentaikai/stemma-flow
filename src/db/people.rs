@@ -174,7 +174,7 @@ fn to_err(error: rusqlite::Error) -> String {
 /// Writes a new person plus optional birth/death events, returning the id.
 pub fn insert_person(conn: &mut Connection, details: &PersonDetails) -> Result<String, String> {
     let details = normalize(details)?;
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     let id = write_person(&tx, &details)?;
     write_dates(&tx, &id, &details).map_err(to_err)?;
     tx.commit().map_err(to_err)?;
@@ -205,7 +205,7 @@ pub fn update_person_audited(
     expected_base: Option<&str>,
 ) -> Result<(), String> {
     let details = normalize_named(details)?;
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     if let Some(expected) = expected_base {
         let current = load_person_details(&tx, person_id)?
             .ok_or_else(|| format!("no person with id {person_id}"))?;
@@ -248,7 +248,7 @@ pub fn update_person_audited(
 /// citations and child links, spouses detach with `SET NULL`, and
 /// families left with no spouse and no children are pruned.
 pub fn delete_person(conn: &mut Connection, person_id: &str) -> Result<(), String> {
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     let removed = tx
         .execute("DELETE FROM people WHERE id = ?1", params![person_id])
         .map_err(to_err)?;
@@ -276,7 +276,7 @@ pub fn link_parent(
     details: &PersonDetails,
 ) -> Result<String, String> {
     let details = normalize_named(details)?;
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     let parent_id = write_person(&tx, &details)?;
     write_dates(&tx, &parent_id, &details).map_err(to_err)?;
     attach_parent(&tx, child_id, &parent_id, role).map_err(to_err)?;
@@ -292,7 +292,7 @@ pub fn link_spouse(
     details: &PersonDetails,
 ) -> Result<String, String> {
     let details = normalize_named(details)?;
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     let spouse_id = write_person(&tx, &details)?;
     write_dates(&tx, &spouse_id, &details).map_err(to_err)?;
     create_spouse_family(&tx, person_id, &spouse_id).map_err(to_err)?;
@@ -309,7 +309,7 @@ pub fn link_child(
     details: &PersonDetails,
 ) -> Result<String, String> {
     let details = normalize_named(details)?;
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     let child_id = write_person(&tx, &details)?;
     write_dates(&tx, &child_id, &details).map_err(to_err)?;
     attach_child(&tx, person_id, &child_id).map_err(to_err)?;
@@ -328,7 +328,7 @@ pub fn link_existing_parent(
     if child_id == parent_id {
         return Err("a person cannot be their own parent".to_string());
     }
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     ensure_person(&tx, child_id)?;
     ensure_person(&tx, parent_id)?;
     let gender = person_gender(&tx, parent_id)?;
@@ -362,7 +362,7 @@ pub fn link_existing_spouse(
     if person_id == spouse_id {
         return Err("a person cannot be their own spouse".to_string());
     }
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     ensure_person(&tx, person_id)?;
     ensure_person(&tx, spouse_id)?;
     if are_spouses(&tx, person_id, spouse_id)? {
@@ -383,7 +383,7 @@ pub fn link_existing_child(
     if parent_id == child_id {
         return Err("a person cannot be their own child".to_string());
     }
-    let tx = conn.transaction().map_err(to_err)?;
+    let tx = super::write_transaction(conn).map_err(to_err)?;
     ensure_person(&tx, parent_id)?;
     ensure_person(&tx, child_id)?;
     if is_parent_of(&tx, parent_id, child_id)? {

@@ -4782,4 +4782,57 @@ mod tests {
 
         let _ = std::fs::remove_file(&db_file);
     }
+    #[test]
+    fn audited_save_is_blocked_while_a_job_runs() {
+        let db_file = temp_path("db");
+        import_people(&db_file, "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n0 TRLR\n");
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        app.set_audit_mode(true).expect("audit mode persists");
+        let mut window = TreeWindow::new(app, None);
+        window.tree_settings.audit_mode = true;
+        let id = window.rows.first().expect("row").id.clone();
+        window.app.set_selected_person(Some(id.clone()));
+        window.sync_inspector_form();
+
+        let details = PersonDetails::new("Augusta", "", "King", "", "F", None, None);
+        window.inspector_audit.explanation = "fixed the given name".to_string();
+        window.app.set_busy_for_test(true);
+        window.edit_person(&details);
+
+        let filter = crate::model::audit::AuditFilter::default();
+        assert!(
+            window
+                .app
+                .load_audit_logs(&filter, None)
+                .expect("logs")
+                .0
+                .is_empty(),
+            "saves are refused while a job owns the tree"
+        );
+        assert!(matches!(
+            window.app.status(),
+            UiStatus::Error(message) if message == crate::i18n::tr("status.tree_busy")
+        ));
+        assert_eq!(
+            window
+                .rows
+                .iter()
+                .find(|row| row.id == id)
+                .expect("row")
+                .given_name,
+            "Ada",
+            "the profile is untouched"
+        );
+
+        window.app.set_busy_for_test(false);
+        window.edit_person(&details);
+        assert_eq!(
+            window.app.load_audit_logs(&filter, None).expect("logs").1,
+            1,
+            "the same save succeeds once the job is done"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
 }

@@ -573,8 +573,80 @@ fn open_connection_enables_foreign_keys_and_wal() -> rusqlite::Result<()> {
 
         let journal: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
         assert_eq!(journal, "wal", "open_connection must enable WAL mode");
+
+        let timeout: i64 = conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+        assert_eq!(timeout, 5000, "writers must wait for a concurrent lock");
+
+        let sync: i64 = conn.query_row("PRAGMA synchronous", [], |row| row.get(0))?;
+        assert_eq!(sync, 1, "WAL connections use synchronous=NORMAL");
     }
 
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+    }
+    Ok(())
+}
+
+#[test]
+fn open_connection_switches_rollback_journal_to_wal() -> rusqlite::Result<()> {
+    let path = std::env::temp_dir().join(format!("stemma-flow-{}.db", uuid::Uuid::new_v4()));
+    {
+        let conn = Connection::open(&path)?;
+        conn.execute_batch("PRAGMA journal_mode = DELETE;")?;
+        init_db(&conn)?;
+        let journal: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        assert_eq!(journal, "delete", "the fixture starts in rollback mode");
+    }
+    {
+        let conn = open_connection(&path)?;
+        let journal: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        assert_eq!(journal, "wal", "restored files are switched to WAL");
+    }
+
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+    }
+    Ok(())
+}
+
+#[test]
+fn recognizes_sqlite_lock_errors() {
+    assert!(super::is_lock_error("database is locked"));
+    assert!(super::is_lock_error("database table is locked: people"));
+    assert!(super::is_lock_error("database is busy"));
+    assert!(!super::is_lock_error("no such table: people"));
+    assert!(!super::is_lock_error(""));
+}
+
+#[test]
+fn writers_wait_for_a_concurrent_lock() -> rusqlite::Result<()> {
+    let path = std::env::temp_dir().join(format!("stemma-flow-{}.db", uuid::Uuid::new_v4()));
+    {
+        let conn = open_connection(&path)?;
+        init_db(&conn)?;
+        conn.execute_batch("CREATE TABLE lock_probe (value TEXT)")?;
+    }
+
+    let holder = open_connection(&path)?;
+    holder.execute_batch("BEGIN IMMEDIATE; INSERT INTO lock_probe VALUES ('a');")?;
+    let waiter = {
+        let path = path.clone();
+        std::thread::spawn(move || -> rusqlite::Result<()> {
+            let conn = open_connection(&path)?;
+            conn.execute("INSERT INTO lock_probe VALUES ('b')", [])?;
+            Ok(())
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    holder.execute_batch("COMMIT;")?;
+    waiter.join().expect("writer thread panics")?;
+
+    let conn = open_connection(&path)?;
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM lock_probe", [], |row| row.get(0))?;
+    assert_eq!(count, 2, "the waiting writer must retry instead of failing");
+
+    drop(conn);
+    drop(holder);
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
     }

@@ -441,7 +441,7 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
 /// Inserts or updates a source. Templated sources render their GEDCOM
 /// columns from the fields; free-form sources use the draft columns.
 pub fn save_source(conn: &mut Connection, draft: &SourceDraft) -> Result<String, String> {
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     let id = save_source_tx(&tx, draft)?;
     tx.commit().map_err(|error| error.to_string())?;
     Ok(id)
@@ -457,7 +457,7 @@ pub fn merge_sources(
     if source_id == target_id {
         return Err("cannot merge a source into itself".to_string());
     }
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     let source =
         load_source(&tx, source_id)?.ok_or_else(|| format!("no source with id {source_id}"))?;
     let target =

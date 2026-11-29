@@ -2011,6 +2011,9 @@ impl TreeWindow {
     }
 
     fn save_editor_profile(&mut self, editor: &mut PersonEditor) -> Result<(), String> {
+        if self.app.is_busy() {
+            return Err(crate::i18n::tr("status.tree_busy").to_string());
+        }
         let details = editor.form.to_details();
         self.app.edit_person(&editor.person_id, &details)?;
         editor.saved_form = editor.form.clone();
@@ -2257,6 +2260,7 @@ impl TreeWindow {
                 true,
                 audit_mode,
                 &mut editor.audit,
+                self.app.is_busy(),
             );
         });
         if !open {
@@ -6013,6 +6017,7 @@ impl TreeWindow {
             false,
             audit_mode,
             &mut self.inspector_audit,
+            self.app.is_busy(),
         );
         if let Some(action) = action {
             let person_id = person_id.to_string();
@@ -6445,6 +6450,12 @@ impl TreeWindow {
 
     /// Persists the buffered profile through the app layer.
     pub(super) fn edit_person(&mut self, details: &PersonDetails) {
+        if self.app.is_busy() {
+            self.app.set_status(UiStatus::Error(
+                crate::i18n::tr("status.tree_busy").to_string(),
+            ));
+            return;
+        }
         let Some(person_id) = self.app.selected_person_id().map(str::to_string) else {
             return;
         };
@@ -6563,6 +6574,12 @@ impl TreeWindow {
     }
 
     fn save_inspector_draft(&mut self, details: &PersonDetails) {
+        if self.app.is_busy() {
+            self.app.set_status(UiStatus::Error(
+                crate::i18n::tr("status.tree_busy").to_string(),
+            ));
+            return;
+        }
         let Some(person_id) = self.app.selected_person_id().map(str::to_string) else {
             return;
         };

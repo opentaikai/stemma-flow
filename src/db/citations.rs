@@ -259,7 +259,7 @@ pub fn add_citation(
     target: &str,
     page: Option<&str>,
 ) -> Result<String, String> {
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     ensure_person(&tx, person_id)?;
     let source_exists = tx
         .query_row(
@@ -298,7 +298,7 @@ pub fn attach_citation(
     person_id: &str,
     target: &str,
 ) -> Result<bool, String> {
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     ensure_person(&tx, person_id)?;
     let citation_exists = tx
         .query_row(

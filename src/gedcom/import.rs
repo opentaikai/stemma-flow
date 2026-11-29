@@ -1938,7 +1938,7 @@ pub fn import_gedcom_with_bases<R: BufRead>(
     let facts = crate::db::facts::load_fact_lookup(conn)
         .map_err(|error| GedcomError::Db(rusqlite::Error::InvalidParameterName(error)))?;
     let mut reader = RecordReader::new(reader, facts);
-    let tx = conn.transaction()?;
+    let tx = crate::db::write_transaction(conn)?;
     let mut report = ImportReport::default();
     let mut id_map: HashMap<String, String> = HashMap::new();
     let mut person_links: Vec<PersonLinks> = Vec::new();

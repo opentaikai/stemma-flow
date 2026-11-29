@@ -156,6 +156,7 @@ pub fn show(
     editor_mode: bool,
     audit_mode: bool,
     audit: &mut crate::gui::audit::AuditDraft,
+    busy: bool,
 ) -> Option<InspectorAction> {
     let Some(person) = person else {
         ui.label(RichText::new(tr("inspector.not_found")).weak());
@@ -178,7 +179,7 @@ pub fn show(
             });
         });
     }
-    let can_save = form.has_name() && form.dates_valid();
+    let can_save = form.has_name() && form.dates_valid() && !busy;
     if audit_mode {
         egui::Panel::bottom("audit_save_panel").show(ui, |ui| {
             egui::ScrollArea::vertical()

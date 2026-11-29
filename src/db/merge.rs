@@ -129,7 +129,7 @@ pub fn merge_people(conn: &mut Connection, draft: &MergeDraft) -> Result<MergeRe
         return Err(MergeBlocker::SamePerson.message().to_string());
     }
     let mut report = MergeReport::default();
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     if !person_exists(&tx, &draft.keep_id)? {
         return Err(format!("no person with id {}", draft.keep_id));
     }

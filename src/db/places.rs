@@ -214,7 +214,7 @@ pub fn save_place(conn: &mut Connection, draft: &PlaceDraft) -> Result<String, S
         .id
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     let duplicate: Option<String> = tx
         .query_row(
             "SELECT id FROM places WHERE name = ?1",

@@ -461,7 +461,7 @@ pub fn save_fact_type(conn: &mut Connection, draft: &FactTypeDraft) -> Result<St
     let label = clean_text(&draft.label).ok_or_else(|| "Fact label is required".to_string())?;
     let category = clean_text(&draft.category);
     let tag = validate_tag(&draft.gedcom_tag)?;
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
 
     let key = if let Some(key) = draft.key.as_deref() {
         let builtin: Option<i64> = tx
@@ -613,7 +613,7 @@ pub fn save_fact_roles(
     if exists.is_none() {
         return Err(format!("no fact type with key {key}"));
     }
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     save_roles_tx(&tx, key, roles)?;
     tx.commit().map_err(|error| error.to_string())
 }

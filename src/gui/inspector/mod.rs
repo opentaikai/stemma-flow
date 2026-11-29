@@ -347,6 +347,7 @@ mod tests {
                 false,
                 false,
                 &mut crate::gui::audit::AuditDraft::default(),
+                false,
             );
         });
         output.textures_delta.clear();
@@ -411,6 +412,7 @@ mod tests {
                 false,
                 false,
                 &mut crate::gui::audit::AuditDraft::default(),
+                false,
             );
         });
         output.textures_delta.clear();

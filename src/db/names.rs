@@ -134,7 +134,7 @@ pub fn save_alternate_name(
             cleaned
         }
     };
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     let person_exists: Option<i64> = tx
         .query_row(
             "SELECT 1 FROM people WHERE id = ?1",

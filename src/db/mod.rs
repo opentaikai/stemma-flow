@@ -38,18 +38,57 @@ pub use schema::init_db;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+/// How long a connection waits for another writer before reporting
+/// `database is locked`. rusqlite installs this timeout itself today, but
+/// the default is documented as subject to change, so pin it.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Opens a connection to the database at `path` with the pragmas every
-/// stemma-flow connection requires: WAL journaling and enforced foreign keys.
+/// stemma-flow connection requires: WAL journaling, enforced foreign keys,
+/// a busy timeout and WAL-safe durability.
 ///
 /// Must be used instead of [`Connection::open`] directly; schema tests rely
-/// on the foreign-key pragma to reject orphaned rows.
+/// on the foreign-key pragma to reject orphaned rows. The raw opens in
+/// `backup` are deliberate: they work on DELETE-journal share snapshots.
 pub fn open_connection(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
-    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    // WAL is persistent in the file. Fresh files and restored backups are
+    // written in rollback mode, so switch when needed instead of re-issuing
+    // the pragma on every open.
+    let journal: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    if !journal.eq_ignore_ascii_case("wal") {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+    }
+    // Per-connection settings. In WAL, NORMAL drops one fsync per commit and
+    // only trades away power-loss (not process-crash) durability.
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
     Ok(conn)
+}
+
+/// Starts a write transaction that takes the writer lock immediately.
+///
+/// A deferred read-then-write transaction can fail with
+/// `SQLITE_BUSY_SNAPSHOT` after a concurrent commit; the busy handler is not
+/// consulted for that error and retrying the statement is useless, so write
+/// paths ask for the lock up front and let the busy timeout do its job.
+pub fn write_transaction(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+}
+
+/// True when an error message describes SQLite writer contention.
+///
+/// The UI swaps these for a localized "tree is busy" hint instead of showing
+/// the raw `database is locked` text.
+pub fn is_lock_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("database is locked")
+        || message.contains("database is busy")
+        || message.contains("database table is locked")
 }
 
 /// Everything the canvas needs to lay out a family tree, in rowid order.
