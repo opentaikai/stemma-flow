@@ -1,5 +1,6 @@
 //! Printable individual summary.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::i18n::tr;
@@ -63,30 +64,33 @@ pub fn render_html(report: &IndividualSummaryReport) -> String {
     html.push_str("</title><style>");
     html.push_str(CSS);
     html.push_str("</style></head><body>");
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "<div class=\"toolbar\"><button type=\"button\" onclick=\"window.print()\">{}</button><span>{}</span></div>",
         escape_html(tr("report.common.print")),
         escape_html(tr("report.common.print_hint")),
-    ));
+    );
 
     html.push_str("<header class=\"person\">");
     if let Some(photo) = report.photo.as_deref()
         && let Some(uri) = image_data_uri(photo)
     {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<img class=\"portrait\" src=\"{}\" alt=\"{}\">",
             escape_html(&uri),
             escape_html(&report.name)
-        ));
+        );
     } else {
         html.push_str("<div class=\"portrait placeholder\">");
         html.push_str(&escape_html(&initial(&report.name)));
         html.push_str("</div>");
     }
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "<div><p class=\"kind\">{}</p><h1>",
         escape_html(tr("report.individual_summary.title")),
-    ));
+    );
     html.push_str(&escape_html(&report.name));
     html.push_str("</h1><p class=\"muted\">");
     html.push_str(&escape_html(&report.tree_name));
@@ -95,10 +99,11 @@ pub fn render_html(report: &IndividualSummaryReport) -> String {
     html.push_str("</p></div></header>");
 
     html.push_str("<main>");
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "<section><h2>{}</h2><dl class=\"vitals\">",
         escape_html(tr("report.individual_summary.vital_data")),
-    ));
+    );
     push_vital(
         &mut html,
         tr("report.common.birth"),
@@ -113,23 +118,26 @@ pub fn render_html(report: &IndividualSummaryReport) -> String {
     );
     html.push_str("</dl></section>");
 
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "<section><h2>{}</h2>",
         escape_html(tr("report.common.facts")),
-    ));
+    );
     if report.facts.is_empty() {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<p class=\"empty\">{}</p>",
             escape_html(tr("report.individual_summary.no_facts")),
-        ));
+        );
     } else {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
             escape_html(tr("report.common.fact")),
             escape_html(tr("report.common.date")),
             escape_html(tr("report.common.place")),
             escape_html(tr("report.common.details")),
-        ));
+        );
         for fact in &report.facts {
             html.push_str("<tr><td>");
             html.push_str(&escape_html(&fact.label));
@@ -170,10 +178,11 @@ pub fn render_html(report: &IndividualSummaryReport) -> String {
         .map(str::trim)
         .filter(|notes| !notes.is_empty())
     {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<section class=\"notes\"><h2>{}</h2>",
             escape_html(tr("report.common.notes")),
-        ));
+        );
         for paragraph in notes.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
             html.push_str("<p>");
             html.push_str(&escape_html(paragraph).replace('\n', "<br>"));
@@ -230,10 +239,11 @@ fn push_vital(html: &mut String, label: &str, date: &str, place: &str) {
     html.push_str("</dt><dd>");
     let value = event_cell(date, place);
     if value.is_empty() {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<span class=\"unknown\">{}</span>",
             escape_html(tr("report.common.unknown")),
-        ));
+        );
     } else {
         html.push_str(&escape_html(&value));
     }

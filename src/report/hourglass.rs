@@ -1,6 +1,7 @@
 //! Printable hourglass and bow-tie ancestor/descendant charts.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use egui::{Pos2, Rect};
@@ -114,19 +115,21 @@ pub fn render_html(report: &CombinedChartReport) -> String {
         .collect();
     let view = chart_view(report, &placed);
     html.push_str("<main class=\"chart\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"");
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "{:.1} {:.1} {:.1} {:.1}",
         view.min_x, view.min_y, view.width, view.height
-    ));
+    );
     html.push_str("\" role=\"img\" aria-label=\"");
     html.push_str(report.mode.label());
     html.push_str("\">");
     html.push_str("<g class=\"edges\">");
     for (from, to) in connector_segments(report) {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" />",
             from.x, from.y, to.x, to.y
-        ));
+        );
     }
     html.push_str("</g><g class=\"cards\">");
     for node in &report.scene.nodes {
@@ -143,28 +146,28 @@ pub fn render_html(report: &CombinedChartReport) -> String {
             html.push_str(" root");
         }
         html.push_str("\"><rect x=\"");
-        html.push_str(&format!("{:.1}", bounds.min.x));
+        let _ = write!(html, "{:.1}", bounds.min.x);
         html.push_str("\" y=\"");
-        html.push_str(&format!("{:.1}", bounds.min.y));
+        let _ = write!(html, "{:.1}", bounds.min.y);
         html.push_str("\" width=\"");
-        html.push_str(&format!("{:.1}", bounds.width()));
+        let _ = write!(html, "{:.1}", bounds.width());
         html.push_str("\" height=\"");
-        html.push_str(&format!("{:.1}", bounds.height()));
+        let _ = write!(html, "{:.1}", bounds.height());
         html.push_str("\" rx=\"8\" />");
         if let Some(person) = people.get(node.person_id.as_str()) {
             html.push_str("<text class=\"name\" x=\"");
-            html.push_str(&format!("{:.1}", bounds.min.x + 10.0));
+            let _ = write!(html, "{:.1}", bounds.min.x + 10.0);
             html.push_str("\" y=\"");
-            html.push_str(&format!("{:.1}", bounds.min.y + 22.0));
+            let _ = write!(html, "{:.1}", bounds.min.y + 22.0);
             html.push_str("\">");
             html.push_str(&escape_html(&truncate(&person.name, 24)));
             html.push_str("</text>");
             let years = year_range(person.birth_year, person.death_year);
             if !years.is_empty() {
                 html.push_str("<text class=\"years\" x=\"");
-                html.push_str(&format!("{:.1}", bounds.min.x + 10.0));
+                let _ = write!(html, "{:.1}", bounds.min.x + 10.0);
                 html.push_str("\" y=\"");
-                html.push_str(&format!("{:.1}", bounds.min.y + 40.0));
+                let _ = write!(html, "{:.1}", bounds.min.y + 40.0);
                 html.push_str("\">");
                 html.push_str(&escape_html(&years));
                 html.push_str("</text>");

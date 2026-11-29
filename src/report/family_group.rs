@@ -1,5 +1,6 @@
 //! Printable family group sheet.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::report::html::{escape_html, image_data_uri};
@@ -152,11 +153,12 @@ fn render_person(html: &mut String, person: &FamilySheetPerson) {
     if let Some(photo) = person.photo.as_deref()
         && let Some(uri) = image_data_uri(photo)
     {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<img class=\"portrait\" src=\"{}\" alt=\"{}\">",
             escape_html(&uri),
             escape_html(&person.name)
-        ));
+        );
     } else {
         html.push_str("<div class=\"portrait placeholder\">");
         html.push_str(&escape_html(&initial(&person.name)));

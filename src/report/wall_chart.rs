@@ -1,5 +1,6 @@
 //! Printable large-format ancestor and descendant wall charts.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::gui::layout::TreeScene;
@@ -136,9 +137,7 @@ pub fn render_html(report: &WallChartReport) -> String {
     html.push_str("</title><style>");
     html.push_str(CSS);
     let (width, height) = report.page_size.millimetres(report.orientation);
-    html.push_str(&format!(
-        "@page {{ size: {width}mm {height}mm; margin: 8mm; }}"
-    ));
+    let _ = write!(html, "@page {{ size: {width}mm {height}mm; margin: 8mm; }}");
     html.push_str("</style></head><body>");
     html.push_str("<div class=\"toolbar\"><button type=\"button\" onclick=\"window.print()\">Print</button><span>Print or save as PDF from the browser.</span></div>");
     html.push_str("<header><h1>");
@@ -171,18 +170,19 @@ pub fn render_html(report: &WallChartReport) -> String {
     let width = bounds.width() + PADDING * 2.0;
     let height = bounds.height() + PADDING * 2.0;
     html.push_str("<main class=\"chart\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"");
-    html.push_str(&format!("{min_x:.1} {min_y:.1} {width:.1} {height:.1}"));
+    let _ = write!(html, "{min_x:.1} {min_y:.1} {width:.1} {height:.1}");
     html.push_str("\" role=\"img\" aria-label=\"");
     html.push_str(report.mode.label());
     html.push_str("\">");
     if let Some(background) = report.background.as_deref()
         && let Some(uri) = image_data_uri(background)
     {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<image href=\"{}\" x=\"{min_x:.1}\" y=\"{min_y:.1}\" width=\"{width:.1}\" height=\"{height:.1}\" preserveAspectRatio=\"xMidYMid slice\" opacity=\"{:.2}\" />",
             escape_html(&uri),
             report.background_opacity.clamp(0.0, 1.0)
-        ));
+        );
     }
     html.push_str("<g class=\"edges\">");
     for union in &report.scene.unions {
@@ -215,13 +215,13 @@ pub fn render_html(report: &WallChartReport) -> String {
             html.push_str(" root");
         }
         html.push_str("\"><rect x=\"");
-        html.push_str(&format!("{:.1}", node.bounds.min.x));
+        let _ = write!(html, "{:.1}", node.bounds.min.x);
         html.push_str("\" y=\"");
-        html.push_str(&format!("{:.1}", node.bounds.min.y));
+        let _ = write!(html, "{:.1}", node.bounds.min.y);
         html.push_str("\" width=\"");
-        html.push_str(&format!("{:.1}", node.bounds.width()));
+        let _ = write!(html, "{:.1}", node.bounds.width());
         html.push_str("\" height=\"");
-        html.push_str(&format!("{:.1}", node.bounds.height()));
+        let _ = write!(html, "{:.1}", node.bounds.height());
         html.push_str("\" rx=\"8\" />");
         if let Some(person) = report
             .people
@@ -229,18 +229,18 @@ pub fn render_html(report: &WallChartReport) -> String {
             .find(|person| person.person_id == node.person_id)
         {
             html.push_str("<text class=\"name\" x=\"");
-            html.push_str(&format!("{:.1}", node.bounds.min.x + 10.0));
+            let _ = write!(html, "{:.1}", node.bounds.min.x + 10.0);
             html.push_str("\" y=\"");
-            html.push_str(&format!("{:.1}", node.bounds.min.y + 22.0));
+            let _ = write!(html, "{:.1}", node.bounds.min.y + 22.0);
             html.push_str("\">");
             html.push_str(&escape_html(&truncate(&person.name, 24)));
             html.push_str("</text>");
             let years = year_range(person.birth_year, person.death_year);
             if !years.is_empty() {
                 html.push_str("<text class=\"years\" x=\"");
-                html.push_str(&format!("{:.1}", node.bounds.min.x + 10.0));
+                let _ = write!(html, "{:.1}", node.bounds.min.x + 10.0);
                 html.push_str("\" y=\"");
-                html.push_str(&format!("{:.1}", node.bounds.min.y + 40.0));
+                let _ = write!(html, "{:.1}", node.bounds.min.y + 40.0);
                 html.push_str("\">");
                 html.push_str(&escape_html(&years));
                 html.push_str("</text>");

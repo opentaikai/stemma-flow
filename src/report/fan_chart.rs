@@ -1,6 +1,7 @@
 //! Printable radial ancestor fan chart.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::model::fan_chart::{FanSector, layout};
@@ -67,10 +68,11 @@ pub fn render_html(report: &FanChartReport) -> String {
     html.push_str(" \u{00b7} ");
     html.push_str(&report.generations.to_string());
     html.push_str(" generations \u{00b7} ");
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "{:.0}\u{00b0} from {:.0}\u{00b0}",
         report.span_degrees, report.start_angle
-    ));
+    );
     html.push_str(" \u{00b7} ");
     html.push_str(&report.people.len().to_string());
     html.push_str(" people</p></header>");
@@ -97,10 +99,11 @@ pub fn render_html(report: &FanChartReport) -> String {
     let view = bounds.view_box(&sectors);
 
     html.push_str("<main class=\"chart\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"");
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "{:.1} {:.1} {:.1} {:.1}",
         view.min_x, view.min_y, view.width, view.height
-    ));
+    );
     html.push_str("\" role=\"img\" aria-label=\"Ancestor fan chart\">");
     html.push_str("<g class=\"sectors\">");
     for sector in &sectors {
@@ -108,10 +111,11 @@ pub fn render_html(report: &FanChartReport) -> String {
         let fill = person
             .map(|_| generation_color(sector.generation))
             .unwrap_or("#f1f5f9");
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<path d=\"{}\" fill=\"{fill}\" />",
             sector_path(sector)
-        ));
+        );
     }
     html.push_str("</g><g class=\"labels\">");
     for sector in &sectors {
@@ -127,40 +131,45 @@ pub fn render_html(report: &FanChartReport) -> String {
         let font = if sector.generation <= 3 { 12.0 } else { 10.0 };
         let available = (sector.outer_radius - sector.inner_radius - 10.0).max(12.0);
         let max_chars = (available / (font * 0.55)).floor().max(3.0) as usize;
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<g class=\"label\" transform=\"translate({x:.1} {y:.1}) rotate({rotation:.1})\"><text text-anchor=\"middle\" y=\"-2\" font-size=\"{font:.0}\">{}</text>",
             escape_html(&truncate(&person.name, max_chars))
-        ));
+        );
         let years = year_range(person.birth_year, person.death_year);
         if !years.is_empty() {
-            html.push_str(&format!(
+            let _ = write!(
+                html,
                 "<text class=\"years\" text-anchor=\"middle\" y=\"{:.0}\" font-size=\"{:.0}\">{}</text>",
                 font + 1.0,
                 (font - 1.5).max(8.0),
                 escape_html(&years)
-            ));
+            );
         }
         html.push_str("</g>");
     }
     html.push_str("</g>");
 
-    html.push_str(&format!(
+    let _ = write!(
+        html,
         "<circle cx=\"{CENTER:.1}\" cy=\"{CENTER:.1}\" r=\"{root_radius:.1}\" class=\"root\" />"
-    ));
+    );
     if let Some(root) = people.get(&1) {
         let max_chars = (root_radius * 2.0 / (14.0 * 0.55)).floor().max(3.0) as usize;
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<text x=\"{CENTER:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"14\" class=\"root-name\">{}</text>",
             CENTER - 2.0,
             escape_html(&truncate(&root.name, max_chars))
-        ));
+        );
         let years = year_range(root.birth_year, root.death_year);
         if !years.is_empty() {
-            html.push_str(&format!(
+            let _ = write!(
+                html,
                 "<text x=\"{CENTER:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11\" class=\"years\">{}</text>",
                 CENTER + 16.0,
                 escape_html(&years)
-            ));
+            );
         }
     }
     html.push_str("</svg></main></body></html>");

@@ -1,5 +1,6 @@
 //! Printable album scrapbook pages.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::report::html::{display_name, escape_html, image_data_uri};
@@ -88,11 +89,12 @@ pub fn render_html(report: &ScrapbookReport) -> String {
                 if !photo.missing
                     && let Some(uri) = image_data_uri(&photo.path)
                 {
-                    html.push_str(&format!(
+                    let _ = write!(
+                        html,
                         "<img src=\"{}\" alt=\"{}\" loading=\"lazy\">",
                         escape_html(&uri),
                         escape_html(&photo.caption.clone().unwrap_or_default())
-                    ));
+                    );
                 } else {
                     html.push_str("<div class=\"missing\"><strong>Missing media</strong><br>");
                     html.push_str(&escape_html(&display_name(&photo.path)));
