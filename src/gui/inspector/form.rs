@@ -66,6 +66,23 @@ impl InspectorForm {
         }
     }
 
+    /// Buffers a stored draft snapshot.
+    pub fn from_details(details: &PersonDetails) -> Self {
+        Self {
+            given_name: details.given_name.clone(),
+            middle_name: details.middle_name.clone(),
+            surname: details.surname.clone(),
+            nickname: details.nickname.clone(),
+            name_prefix: details.name_prefix.clone(),
+            name_suffix: details.name_suffix.clone(),
+            gender: details.gender.clone(),
+            birth: details.birth_date.clone().unwrap_or_default(),
+            birth_place: details.birth_place.clone().unwrap_or_default(),
+            death: details.death_date.clone().unwrap_or_default(),
+            death_place: details.death_place.clone().unwrap_or_default(),
+        }
+    }
+
     /// Converts the buffer into write-ready details; blank fields clear.
     pub fn to_details(&self) -> PersonDetails {
         let mut details = PersonDetails::new(

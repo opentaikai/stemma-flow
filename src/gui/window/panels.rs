@@ -249,6 +249,9 @@ impl TreeWindow {
                     ui.close();
                     self.open_administrative_lists();
                 }
+                if report(ui, tr("tools.audit_log")) {
+                    self.open_audit_report();
+                }
                 if report(ui, tr("tools.cleanup_reports")) {
                     ui.close();
                     self.open_cleanup_reports();

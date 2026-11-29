@@ -3,6 +3,7 @@
 use egui::{Context, Window};
 
 use crate::config::{AppConfig, ThemeMode};
+use crate::db::settings::TreeSettings;
 use crate::gui::theme;
 use crate::i18n::{self, tr, tr_args};
 
@@ -14,11 +15,17 @@ use crate::i18n::{self, tr, tr_args};
 /// nor typing makes the interface jump. A returned message is a save
 /// failure for the status bar (the app keeps running on the in-memory
 /// config either way).
-pub fn show(ctx: &Context, config: &mut AppConfig, open: &mut bool) -> Option<String> {
+pub fn show(
+    ctx: &Context,
+    config: &mut AppConfig,
+    tree: &mut TreeSettings,
+    open: &mut bool,
+) -> Option<String> {
     let mut theme_changed = false;
     let mut font_apply = false;
     let mut places_changed = false;
     let mut language_changed = false;
+    let mut name_changed = false;
     Window::new(tr("app.settings"))
         .id(egui::Id::unique("settings_window"))
         .collapsible(false)
@@ -129,9 +136,31 @@ pub fn show(ctx: &Context, config: &mut AppConfig, open: &mut bool) -> Option<St
                     .weak()
                     .small(),
             );
+            ui.separator();
+            ui.heading(tr("settings.audit_heading"));
+            ui.horizontal(|ui| {
+                ui.label(tr("settings.researcher_name"));
+                if ui
+                    .text_edit_singleline(&mut config.researcher_name)
+                    .changed()
+                {
+                    name_changed = true;
+                }
+            });
+            ui.label(
+                egui::RichText::new(tr("settings.researcher_name_hint"))
+                    .weak()
+                    .small(),
+            );
+            ui.checkbox(&mut tree.audit_mode, tr("settings.audit_mode"));
+            ui.label(
+                egui::RichText::new(tr("settings.audit_mode_hint"))
+                    .weak()
+                    .small(),
+            );
         });
 
-    if !(theme_changed || font_apply || places_changed || language_changed) {
+    if !(theme_changed || font_apply || places_changed || language_changed || name_changed) {
         return None;
     }
     theme::apply_config_to_ctx(ctx, config);
@@ -162,11 +191,12 @@ mod tests {
         let ctx = Context::default();
         let config = AppConfig::default();
         let mut live = config.clone();
+        let mut tree = TreeSettings::default();
         let mut open = true;
 
         let mut outcome = Some("pending".to_string());
         let mut output = ctx.run_ui(RawInput::default(), |_ui| {
-            outcome = show(&ctx, &mut live, &mut open);
+            outcome = show(&ctx, &mut live, &mut tree, &mut open);
         });
         output.textures_delta.clear();
 
@@ -180,11 +210,12 @@ mod tests {
     fn a_closed_window_paints_nothing() {
         let ctx = Context::default();
         let mut config = AppConfig::default();
+        let mut tree = TreeSettings::default();
         let mut open = false;
 
         let mut outcome = Some("pending".to_string());
         let mut output = ctx.run_ui(RawInput::default(), |_ui| {
-            outcome = show(&ctx, &mut config, &mut open);
+            outcome = show(&ctx, &mut config, &mut tree, &mut open);
         });
         output.textures_delta.clear();
 

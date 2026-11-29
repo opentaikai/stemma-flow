@@ -4,6 +4,7 @@ use crate::db::associations::AssociationRecord;
 use crate::db::groups::GroupSummary;
 use crate::db::labels::LabelSummary;
 use crate::db::privacy::PersonPrivacy;
+use crate::gui::audit::AuditDraft;
 use crate::gui::citations::CitationsState;
 use crate::gui::inspector::InspectorForm;
 use crate::gui::names::NamesState;
@@ -20,6 +21,8 @@ pub struct PersonEditor {
     pub person_id: String,
     pub form: InspectorForm,
     pub saved_form: InspectorForm,
+    pub audit: AuditDraft,
+    pub draft_base: Option<String>,
     pub names: NamesState,
     pub citations: CitationsState,
     pub associations: Vec<AssociationRecord>,

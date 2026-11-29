@@ -5,6 +5,8 @@ pub mod advanced_search;
 pub mod ahnentafel_list;
 pub mod associations;
 pub mod associations_view;
+pub mod audit;
+pub mod audit_report;
 pub mod calendar_report;
 pub mod canvas;
 pub mod citations;

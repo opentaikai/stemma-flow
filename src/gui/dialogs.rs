@@ -124,6 +124,17 @@ pub fn prompt_report_path(
         .map(|path| ensure_extension(path, format.extension()))
 }
 
+/// Opens the save dialog for a CSV export.
+pub fn prompt_csv_path(default_name: &str, directory: Option<&Path>) -> Option<PathBuf> {
+    let mut dialog = FileDialog::new()
+        .add_filter("CSV", &["csv"])
+        .set_file_name(format!("{default_name}.csv"));
+    if let Some(directory) = directory {
+        dialog = dialog.set_directory(directory);
+    }
+    dialog.save_file().map(|path| ensure_extension(path, "csv"))
+}
+
 /// Opens the save dialog for a standalone SVG chart.
 pub fn prompt_svg_path(default_name: &str, directory: Option<&Path>) -> Option<PathBuf> {
     let mut dialog = FileDialog::new()

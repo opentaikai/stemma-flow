@@ -154,6 +154,8 @@ pub fn show(
     is_root: bool,
     surname_first: bool,
     editor_mode: bool,
+    audit_mode: bool,
+    audit: &mut crate::gui::audit::AuditDraft,
 ) -> Option<InspectorAction> {
     let Some(person) = person else {
         ui.label(RichText::new(tr("inspector.not_found")).weak());
@@ -745,7 +747,19 @@ pub fn show(
         });
     ui.separator();
     let can_save = form.has_name() && form.dates_valid();
-    if ui
+    if audit_mode {
+        if let Some(choice) = crate::gui::audit::save_panel(ui, audit, can_save) {
+            action = Some(match choice {
+                crate::gui::audit::AuditChoice::SaveDraft => {
+                    InspectorAction::SaveDraft(Box::new(form.to_details()))
+                }
+                crate::gui::audit::AuditChoice::Commit => {
+                    InspectorAction::Save(Box::new(form.to_details()))
+                }
+                crate::gui::audit::AuditChoice::DiscardDraft => InspectorAction::DiscardDraft,
+            });
+        }
+    } else if ui
         .add_enabled(
             can_save,
             egui::Button::new(RichText::new(tr("inspector.save_changes")).strong()).fill(ACCENT),

@@ -13,6 +13,7 @@ use super::advanced_search;
 use super::ahnentafel_list;
 use super::associations as associations_dialog;
 use super::associations_view;
+use super::audit_report;
 use super::calendar_report;
 use super::canvas::ViewportState;
 use super::citations;
@@ -159,6 +160,7 @@ pub struct TreeWindow {
     pub(super) timeline: timeline::TimelineState,
     pub(super) administrative_lists: administrative_lists::AdministrativeListsState,
     pub(super) cleanup_report: cleanup_report::CleanupReportState,
+    pub(super) audit_report: audit_report::AuditReportState,
     pub(super) fan_chart: fan_chart::FanChartState,
     pub(super) hourglass_chart: hourglass_chart::HourglassChartState,
     pub(super) wall_chart: wall_chart::WallChartState,
@@ -187,6 +189,8 @@ pub struct TreeWindow {
     pub(super) history: NavigationHistory,
     pub(super) pending_history_nav: Option<String>,
     pub(super) inspector: InspectorForm,
+    pub(super) inspector_audit: crate::gui::audit::AuditDraft,
+    pub(super) inspector_draft_base: Option<String>,
     pub(super) inspected: Option<String>,
     pub(super) pending_relation: Option<RelationForm>,
     pub(super) pending_new_person: Option<super::inspector::NewPersonState>,
@@ -262,6 +266,7 @@ impl TreeWindow {
             timeline: timeline::TimelineState::default(),
             administrative_lists: administrative_lists::AdministrativeListsState::default(),
             cleanup_report: cleanup_report::CleanupReportState::default(),
+            audit_report: audit_report::AuditReportState::default(),
             fan_chart: fan_chart::FanChartState::default(),
             hourglass_chart: hourglass_chart::HourglassChartState::default(),
             wall_chart: wall_chart::WallChartState::default(),
@@ -290,6 +295,8 @@ impl TreeWindow {
             history: NavigationHistory::default(),
             pending_history_nav: None,
             inspector: InspectorForm::default(),
+            inspector_audit: crate::gui::audit::AuditDraft::default(),
+            inspector_draft_base: None,
             inspected: None,
             pending_relation: None,
             pending_new_person: None,
@@ -449,6 +456,7 @@ impl App for TreeWindow {
             self.show_timeline_window(ui.ctx());
             self.show_administrative_lists_window(ui.ctx());
             self.show_cleanup_report_window(ui.ctx());
+            self.show_audit_report(ui.ctx());
             self.show_fan_chart_window(ui.ctx());
             self.show_hourglass_chart_window(ui.ctx());
             self.show_wall_chart_window(ui.ctx());
@@ -470,10 +478,27 @@ impl App for TreeWindow {
         }
         self.show_date_calculator(ui.ctx());
         self.show_soundex(ui.ctx());
+        let audit_mode_before = self.tree_settings.audit_mode;
         if self.show_settings
-            && let Some(error) = settings::show(ui.ctx(), &mut self.config, &mut self.show_settings)
+            && let Some(error) = settings::show(
+                ui.ctx(),
+                &mut self.config,
+                &mut self.tree_settings,
+                &mut self.show_settings,
+            )
         {
             self.app.set_status(UiStatus::Error(error));
+        }
+        if self.tree_settings.audit_mode != audit_mode_before {
+            match self.app.set_audit_mode(self.tree_settings.audit_mode) {
+                Ok(()) => self
+                    .app
+                    .set_status(UiStatus::success("status.audit_mode_saved")),
+                Err(error) => {
+                    self.tree_settings.audit_mode = audit_mode_before;
+                    self.app.set_status(UiStatus::Error(error));
+                }
+            }
         }
         if self.show_import_report
             && let Some(report) = self.import_report.as_ref()
@@ -4708,6 +4733,52 @@ mod tests {
             "other rows are left untouched"
         );
         assert!(!window.app.has_pending_changes());
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+    #[test]
+    fn audited_save_requires_explanation_and_logs_the_change() {
+        let db_file = temp_path("db");
+        import_people(&db_file, "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n0 TRLR\n");
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        app.set_audit_mode(true).expect("audit mode persists");
+        let mut window = TreeWindow::new(app, None);
+        window.tree_settings.audit_mode = true;
+        let id = window.rows.first().expect("row").id.clone();
+        window.app.set_selected_person(Some(id.clone()));
+        window.sync_inspector_form();
+
+        let details = PersonDetails::new("Augusta", "", "King", "", "F", None, None);
+        window.edit_person(&details);
+        let filter = crate::model::audit::AuditFilter::default();
+        assert!(
+            window
+                .app
+                .load_audit_logs(&filter, None)
+                .expect("logs")
+                .0
+                .is_empty(),
+            "a missing explanation writes nothing"
+        );
+        assert!(window.inspector_audit.error.is_some());
+
+        window.inspector_audit.explanation = "fixed the given name".to_string();
+        window.edit_person(&details);
+        let (rows, total) = window.app.load_audit_logs(&filter, None).expect("logs");
+        assert_eq!(total, 1);
+        assert_eq!(rows[0].entity_id, id);
+        assert_eq!(rows[0].explanation, "fixed the given name");
+        assert_eq!(rows[0].action, "updated");
+        assert_eq!(
+            window
+                .rows
+                .iter()
+                .find(|row| row.id == id)
+                .expect("row")
+                .given_name,
+            "Augusta"
+        );
 
         let _ = std::fs::remove_file(&db_file);
     }

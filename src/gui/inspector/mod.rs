@@ -33,6 +33,10 @@ const ACCENT: Color32 = Color32::from_rgb(59, 130, 246);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InspectorAction {
     Save(Box<PersonDetails>),
+    /// Persist the form as a draft without committing an audit entry.
+    SaveDraft(Box<PersonDetails>),
+    /// Remove a stored person draft and restore the live profile.
+    DiscardDraft,
     AddParentAs(ParentRole),
     AddSpouse,
     AddChild,
@@ -341,6 +345,8 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
+                &mut crate::gui::audit::AuditDraft::default(),
             );
         });
         output.textures_delta.clear();
@@ -403,6 +409,8 @@ mod tests {
                 false,
                 false,
                 false,
+                false,
+                &mut crate::gui::audit::AuditDraft::default(),
             );
         });
         output.textures_delta.clear();
