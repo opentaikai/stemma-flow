@@ -1,6 +1,7 @@
 //! Serializes the SQLite state back into GEDCOM 5.5.1.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -231,9 +232,9 @@ fn push_text(out: &mut String, level: u8, tag: &str, text: &str) {
     let Some(first) = lines.next() else {
         return;
     };
-    out.push_str(&format!("{level} {tag} {first}\n"));
+    let _ = writeln!(out, "{level} {tag} {first}");
     for line in lines {
-        out.push_str(&format!("{} CONT {line}\n", level + 1));
+        let _ = writeln!(out, "{} CONT {line}", level + 1);
     }
 }
 
@@ -276,23 +277,27 @@ fn push_event(
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        Some(value) => out.push_str(&format!("1 {tag} {value}\n")),
-        None => out.push_str(&format!("1 {tag}\n")),
+        Some(value) => {
+            let _ = writeln!(out, "1 {tag} {value}");
+        }
+        None => {
+            let _ = writeln!(out, "1 {tag}");
+        }
     }
     if let Some(date) = &event.date
         && let Some(payload) = date_payload(date)
     {
-        out.push_str(&format!("2 DATE {payload}\n"));
+        let _ = writeln!(out, "2 DATE {payload}");
     }
     if let Some(place) = &event.place {
-        out.push_str(&format!("2 PLAC {place}\n"));
+        let _ = writeln!(out, "2 PLAC {place}");
         if event.latitude.is_some() || event.longitude.is_some() {
             out.push_str("3 MAP\n");
             if let Some(latitude) = event.latitude {
-                out.push_str(&format!("4 LATI {}\n", format_latitude(latitude)));
+                let _ = writeln!(out, "4 LATI {}", format_latitude(latitude));
             }
             if let Some(longitude) = event.longitude {
-                out.push_str(&format!("4 LONG {}\n", format_longitude(longitude)));
+                let _ = writeln!(out, "4 LONG {}", format_longitude(longitude));
             }
         }
     }
@@ -301,12 +306,12 @@ fn push_event(
             let Some(xref) = source_xrefs.get(citation.source_id.as_str()) else {
                 continue;
             };
-            out.push_str(&format!("2 SOUR {xref}\n"));
+            let _ = writeln!(out, "2 SOUR {xref}");
             if let Some(page) = &citation.page_or_reference {
-                out.push_str(&format!("3 PAGE {page}\n"));
+                let _ = writeln!(out, "3 PAGE {page}");
             }
             if let Some(quality) = &citation.quality {
-                out.push_str(&format!("3 QUAY {quality}\n"));
+                let _ = writeln!(out, "3 QUAY {quality}");
             }
             if let Some(citation_notes) = citation_notes.get(&citation.id) {
                 for note in citation_notes {
@@ -315,21 +320,21 @@ fn push_event(
             }
             if let Some(media) = citation_media.get(citation.id.as_str()) {
                 for xref in media {
-                    out.push_str(&format!("3 OBJE {xref}\n"));
+                    let _ = writeln!(out, "3 OBJE {xref}");
                 }
             }
             if let Some(tasks) = citation_tasks.get(citation.id.as_str()) {
                 for xref in tasks {
-                    out.push_str(&format!("3 _TASK {xref}\n"));
+                    let _ = writeln!(out, "3 _TASK {xref}");
                 }
             }
             if let Some(media) = &citation.media_type {
-                out.push_str(&format!("3 MEDI {media}\n"));
+                let _ = writeln!(out, "3 MEDI {media}");
             }
             if citation.data_date.is_some() || citation.data_text.is_some() {
                 out.push_str("3 DATA\n");
                 if let Some(date) = &citation.data_date {
-                    out.push_str(&format!("4 DATE {date}\n"));
+                    let _ = writeln!(out, "4 DATE {date}");
                 }
                 if let Some(text) = &citation.data_text {
                     push_text(out, 4, "TEXT", text);
@@ -344,23 +349,23 @@ fn push_event(
     }
     if let Some(media) = media.get(event.id.as_str()) {
         for xref in media {
-            out.push_str(&format!("2 OBJE {xref}\n"));
+            let _ = writeln!(out, "2 OBJE {xref}");
         }
     }
     if let Some(associations) = event_associations.get(event.id.as_str()) {
         for (xref, relationship) in associations {
-            out.push_str(&format!("2 ASSO {xref}\n"));
+            let _ = writeln!(out, "2 ASSO {xref}");
             push_text(out, 3, "RELA", relationship);
         }
     }
     if let Some(tasks) = tasks.get(event.id.as_str()) {
         for xref in tasks {
-            out.push_str(&format!("2 _TASK {xref}\n"));
+            let _ = writeln!(out, "2 _TASK {xref}");
         }
     }
     if let Some(witnesses) = participants.get(event.id.as_str()) {
         for (xref, role) in witnesses {
-            out.push_str(&format!("2 _WITN {xref}\n3 _ROLE {role}\n"));
+            let _ = writeln!(out, "2 _WITN {xref}\n3 _ROLE {role}");
         }
     }
     if write_markers && event.private {
@@ -405,7 +410,7 @@ pub fn export_to_gedcom_with_bases(
     out.push_str("0 HEAD\n");
     out.push_str("1 SOUR STEMMA_FLOW\n");
     let version = env!("CARGO_PKG_VERSION");
-    out.push_str(&format!("2 VERS {version}\n"));
+    let _ = writeln!(out, "2 VERS {version}");
     out.push_str("1 GEDC\n");
     out.push_str("2 VERS 5.5.1\n");
     out.push_str("2 FORM LINEAGE-LINKED\n");
@@ -1095,8 +1100,8 @@ pub fn export_to_gedcom_with_bases(
     // Repositories and sources precede INDI/FAM so a streaming importer can
     // resolve event pointers in a single forward pass.
     for (index, repository) in repositories.iter().enumerate() {
-        out.push_str(&format!("0 @R{}@ REPO\n", index + 1));
-        out.push_str(&format!("1 NAME {}\n", repository.name));
+        let _ = writeln!(out, "0 @R{}@ REPO", index + 1);
+        let _ = writeln!(out, "1 NAME {}", repository.name);
         if let Some(address) = &repository.address {
             push_text(&mut out, 1, "ADDR", address);
         }
@@ -1106,28 +1111,28 @@ pub fn export_to_gedcom_with_bases(
     }
 
     for (index, source) in sources.iter().enumerate() {
-        out.push_str(&format!("0 @S{}@ SOUR\n", index + 1));
-        out.push_str(&format!("1 TITL {}\n", source.title));
+        let _ = writeln!(out, "0 @S{}@ SOUR", index + 1);
+        let _ = writeln!(out, "1 TITL {}", source.title);
         if let Some(author) = &source.author {
-            out.push_str(&format!("1 AUTH {author}\n"));
+            let _ = writeln!(out, "1 AUTH {author}");
         }
         if let Some(publication) = &source.publication {
-            out.push_str(&format!("1 PUBL {publication}\n"));
+            let _ = writeln!(out, "1 PUBL {publication}");
         }
         if let Some(abbreviation) = &source.abbreviation {
-            out.push_str(&format!("1 ABBR {abbreviation}\n"));
+            let _ = writeln!(out, "1 ABBR {abbreviation}");
         }
         if let Some(links) = links_by_source.get(source.id.as_str()) {
             for link in links {
                 let Some(xref) = repository_xref.get(link.repository_id.as_str()) else {
                     continue;
                 };
-                out.push_str(&format!("1 REPO {xref}\n"));
+                let _ = writeln!(out, "1 REPO {xref}");
                 if let Some(call_number) = &link.call_number {
-                    out.push_str(&format!("2 CALN {call_number}\n"));
+                    let _ = writeln!(out, "2 CALN {call_number}");
                 }
                 if let Some(media_type) = &link.media_type {
-                    out.push_str(&format!("2 MEDI {media_type}\n"));
+                    let _ = writeln!(out, "2 MEDI {media_type}");
                 }
             }
         }
@@ -1136,18 +1141,18 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(media) = media_by_source.get(source.id.as_str()) {
             for xref in media {
-                out.push_str(&format!("1 OBJE {xref}\n"));
+                let _ = writeln!(out, "1 OBJE {xref}");
             }
         }
         if let Some(tasks) = tasks_by_source.get(source.id.as_str()) {
             for xref in tasks {
-                out.push_str(&format!("1 _TASK {xref}\n"));
+                let _ = writeln!(out, "1 _TASK {xref}");
             }
         }
         if source.data_date.is_some() || source.data_text.is_some() {
             out.push_str("1 DATA\n");
             if let Some(date) = &source.data_date {
-                out.push_str(&format!("2 DATE {date}\n"));
+                let _ = writeln!(out, "2 DATE {date}");
             }
             if let Some(text) = &source.data_text {
                 push_text(&mut out, 2, "TEXT", text);
@@ -1156,13 +1161,14 @@ pub fn export_to_gedcom_with_bases(
     }
 
     for (index, media) in visible_media.iter().enumerate() {
-        out.push_str(&format!("0 @M{}@ OBJE\n", index + 1));
-        out.push_str(&format!(
-            "1 FILE {}\n",
+        let _ = writeln!(out, "0 @M{}@ OBJE", index + 1);
+        let _ = writeln!(
+            out,
+            "1 FILE {}",
             crate::media_path::export(tree_base, &media.file_path)
-        ));
+        );
         if let Some(format) = &media.format {
-            out.push_str(&format!("2 FORM {format}\n"));
+            let _ = writeln!(out, "2 FORM {format}");
         }
         if let Some(caption) = &media.caption {
             push_text(&mut out, 1, "TITL", caption);
@@ -1172,20 +1178,20 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(tasks) = tasks_by_media.get(media.id.as_str()) {
             for xref in tasks {
-                out.push_str(&format!("1 _TASK {xref}\n"));
+                let _ = writeln!(out, "1 _TASK {xref}");
             }
         }
     }
 
     for (index, task) in tasks.iter().enumerate() {
-        out.push_str(&format!("0 @T{}@ _TASK\n", index + 1));
+        let _ = writeln!(out, "0 @T{}@ _TASK", index + 1);
         push_text(&mut out, 1, "TITL", &task.title);
         if let Some(description) = &task.description {
             push_text(&mut out, 1, "NOTE", description);
         }
-        out.push_str(&format!("1 _STATUS {}\n", task.status));
+        let _ = writeln!(out, "1 _STATUS {}", task.status);
         if let Some(priority) = task.priority {
-            out.push_str(&format!("1 _PRIO {priority}\n"));
+            let _ = writeln!(out, "1 _PRIO {priority}");
         }
         if let Some(folder) = &task.folder {
             push_text(&mut out, 1, "_FOLDER", folder);
@@ -1209,14 +1215,14 @@ pub fn export_to_gedcom_with_bases(
         let Some(xref) = group_xref.get(group.id.as_str()) else {
             continue;
         };
-        out.push_str(&format!("0 {xref} _GROUP\n"));
+        let _ = writeln!(out, "0 {xref} _GROUP");
         push_text(&mut out, 1, "NAME", &group.name);
         if let Some(description) = &group.description {
             push_text(&mut out, 1, "NOTE", description);
         }
         if let Some(members) = members {
             for member in members {
-                out.push_str(&format!("1 _MEMBER {member}\n"));
+                let _ = writeln!(out, "1 _MEMBER {member}");
             }
         }
     }
@@ -1225,13 +1231,13 @@ pub fn export_to_gedcom_with_bases(
         let Some(xref) = place_xref.get(place.id.as_str()) else {
             continue;
         };
-        out.push_str(&format!("0 {xref} _PLACE\n"));
+        let _ = writeln!(out, "0 {xref} _PLACE");
         push_text(&mut out, 1, "NAME", &place.name);
         if let Some(latitude) = place.latitude {
-            out.push_str(&format!("1 _LATI {}\n", format_latitude(latitude)));
+            let _ = writeln!(out, "1 _LATI {}", format_latitude(latitude));
         }
         if let Some(longitude) = place.longitude {
-            out.push_str(&format!("1 _LONG {}\n", format_longitude(longitude)));
+            let _ = writeln!(out, "1 _LONG {}", format_longitude(longitude));
         }
         if let Some(notes) = place_notes.get(&place.id) {
             for note in notes {
@@ -1240,40 +1246,40 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(media) = media_by_place.get(place.id.as_str()) {
             for xref in media {
-                out.push_str(&format!("1 OBJE {xref}\n"));
+                let _ = writeln!(out, "1 OBJE {xref}");
             }
         }
         if let Some(tasks) = tasks_by_place.get(place.id.as_str()) {
             for xref in tasks {
-                out.push_str(&format!("1 _TASK {xref}\n"));
+                let _ = writeln!(out, "1 _TASK {xref}");
             }
         }
     }
 
     for (index, person) in visible_people.iter().enumerate() {
-        out.push_str(&format!("0 @I{}@ INDI\n", index + 1));
+        let _ = writeln!(out, "0 @I{}@ INDI", index + 1);
         let given_part = [person.given_name.as_str(), person.middle_name.as_str()]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        out.push_str(&format!("1 NAME {given_part} /{}/\n", person.surname));
+        let _ = writeln!(out, "1 NAME {given_part} /{}/", person.surname);
         if !person.name_prefix.is_empty() {
-            out.push_str(&format!("2 NPFX {}\n", person.name_prefix));
+            let _ = writeln!(out, "2 NPFX {}", person.name_prefix);
         }
         if !person.name_suffix.is_empty() {
-            out.push_str(&format!("2 NSFX {}\n", person.name_suffix));
+            let _ = writeln!(out, "2 NSFX {}", person.name_suffix);
         }
         // Vendor name-part children keep the given name bare on re-import.
         if !person.middle_name.is_empty() || !person.nickname.is_empty() {
-            out.push_str(&format!("2 GIVN {}\n", person.given_name));
+            let _ = writeln!(out, "2 GIVN {}", person.given_name);
             if !person.middle_name.is_empty() {
-                out.push_str(&format!("2 _MIDN {}\n", person.middle_name));
+                let _ = writeln!(out, "2 _MIDN {}", person.middle_name);
             }
             if !person.nickname.is_empty() {
-                out.push_str(&format!("2 _PGVN {}\n", person.nickname));
+                let _ = writeln!(out, "2 _PGVN {}", person.nickname);
             }
-            out.push_str(&format!("2 SURN {}\n", person.surname));
+            let _ = writeln!(out, "2 SURN {}", person.surname);
         }
         if let Some(names) = alternate_names_by_person.get(person.id.as_str()) {
             for name in names {
@@ -1282,23 +1288,23 @@ pub fn export_to_gedcom_with_bases(
                     .filter(|part| !part.is_empty())
                     .collect::<Vec<_>>()
                     .join(" ");
-                out.push_str(&format!("1 NAME {given_part} /{}/\n", name.surname));
-                out.push_str(&format!("2 TYPE {}\n", name.name_type));
+                let _ = writeln!(out, "1 NAME {given_part} /{}/", name.surname);
+                let _ = writeln!(out, "2 TYPE {}", name.name_type);
                 if !name.prefix.is_empty() {
-                    out.push_str(&format!("2 NPFX {}\n", name.prefix));
+                    let _ = writeln!(out, "2 NPFX {}", name.prefix);
                 }
                 if !name.nickname.is_empty() {
-                    out.push_str(&format!("2 NICK {}\n", name.nickname));
+                    let _ = writeln!(out, "2 NICK {}", name.nickname);
                 }
                 if !name.middle_name.is_empty() {
-                    out.push_str(&format!("2 _MIDN {}\n", name.middle_name));
+                    let _ = writeln!(out, "2 _MIDN {}", name.middle_name);
                 }
                 if !name.suffix.is_empty() {
-                    out.push_str(&format!("2 NSFX {}\n", name.suffix));
+                    let _ = writeln!(out, "2 NSFX {}", name.suffix);
                 }
             }
         }
-        out.push_str(&format!("1 SEX {}\n", person.gender));
+        let _ = writeln!(out, "1 SEX {}", person.gender);
         if options.write_markers && (person.private || person.living) {
             out.push_str("1 RESN privacy\n");
         }
@@ -1331,53 +1337,53 @@ pub fn export_to_gedcom_with_bases(
         if let Some(families) = famc_by_child.get(person.id.as_str()) {
             for family_id in families {
                 if let Some(xref) = family_xref.get(family_id) {
-                    out.push_str(&format!("1 FAMC {xref}\n"));
+                    let _ = writeln!(out, "1 FAMC {xref}");
                 }
             }
         }
         if let Some(families) = families_by_spouse.get(person.id.as_str()) {
             for family_id in families {
                 if let Some(xref) = family_xref.get(family_id) {
-                    out.push_str(&format!("1 FAMS {xref}\n"));
+                    let _ = writeln!(out, "1 FAMS {xref}");
                 }
             }
         }
         if let Some(associations) = associations_by_person.get(person.id.as_str()) {
             for association in associations {
                 if let Some(xref) = person_xref.get(association.associate_id.as_str()) {
-                    out.push_str(&format!("1 ASSO {xref}\n"));
+                    let _ = writeln!(out, "1 ASSO {xref}");
                     push_text(&mut out, 2, "RELA", &association.relationship);
                 }
             }
         }
         if let Some(media) = media_by_person.get(person.id.as_str()) {
             for xref in media {
-                out.push_str(&format!("1 OBJE {xref}\n"));
+                let _ = writeln!(out, "1 OBJE {xref}");
             }
         }
         if let Some(tasks) = tasks_by_person.get(person.id.as_str()) {
             for xref in tasks {
-                out.push_str(&format!("1 _TASK {xref}\n"));
+                let _ = writeln!(out, "1 _TASK {xref}");
             }
         }
     }
 
     for (index, family) in visible_families.iter().enumerate() {
-        out.push_str(&format!("0 @F{}@ FAM\n", index + 1));
+        let _ = writeln!(out, "0 @F{}@ FAM", index + 1);
         if let Some(husband) = &family.husband_id
             && let Some(xref) = person_xref.get(husband.as_str())
         {
-            out.push_str(&format!("1 HUSB {xref}\n"));
+            let _ = writeln!(out, "1 HUSB {xref}");
         }
         if let Some(wife) = &family.wife_id
             && let Some(xref) = person_xref.get(wife.as_str())
         {
-            out.push_str(&format!("1 WIFE {xref}\n"));
+            let _ = writeln!(out, "1 WIFE {xref}");
         }
         if let Some(children) = children_by_family.get(family.id.as_str()) {
             for child_id in children {
                 if let Some(xref) = person_xref.get(child_id) {
-                    out.push_str(&format!("1 CHIL {xref}\n"));
+                    let _ = writeln!(out, "1 CHIL {xref}");
                 }
             }
         }
@@ -1388,12 +1394,12 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(media) = media_by_family.get(family.id.as_str()) {
             for xref in media {
-                out.push_str(&format!("1 OBJE {xref}\n"));
+                let _ = writeln!(out, "1 OBJE {xref}");
             }
         }
         if let Some(tasks) = tasks_by_family.get(family.id.as_str()) {
             for xref in tasks {
-                out.push_str(&format!("1 _TASK {xref}\n"));
+                let _ = writeln!(out, "1 _TASK {xref}");
             }
         }
         if let Some(family_events) = events_by_family.get(family.id.as_str()) {
