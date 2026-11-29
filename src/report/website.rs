@@ -1,6 +1,7 @@
 //! Static family website export.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -245,19 +246,22 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
         ],
     ));
     index.push_str("</p></section>");
-    index.push_str(&format!(
+    let _ = write!(
+        index,
         "<section class=\"search\"><h2>{}</h2>",
         tr("report.website.search")
-    ));
-    index.push_str(&format!(
+    );
+    let _ = write!(
+        index,
         "<input id=\"site-search\" type=\"search\" placeholder=\"{}\">",
         tr("report.website.search_people")
-    ));
+    );
     index.push_str("<ul id=\"search-results\"></ul></section>");
-    index.push_str(&format!(
+    let _ = write!(
+        index,
         "<section><h2>{}</h2><ul class=\"columns\">",
         tr("report.website.surnames")
-    ));
+    );
     for (surname, url) in &surname_pages {
         index.push_str("<li><a href=\"surnames/");
         index.push_str(url);
@@ -312,10 +316,11 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
         body.push_str(&escape_html(&person.name));
         body.push_str("</h1>");
         if person.living {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<p class=\"living\">{}</p>",
                 tr("report.common.living")
-            ));
+            );
         } else {
             body.push_str("<dl class=\"vitals\">");
             push_vital(
@@ -332,7 +337,15 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
             );
             body.push_str("</dl>");
             if !person.facts.is_empty() {
-                body.push_str(&format!("<section><h2>{}</h2><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>", tr("report.common.facts"), tr("report.common.fact"), tr("report.common.date"), tr("report.common.place"), tr("report.common.details")));
+                let _ = write!(
+                    body,
+                    "<section><h2>{}</h2><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
+                    tr("report.common.facts"),
+                    tr("report.common.fact"),
+                    tr("report.common.date"),
+                    tr("report.common.place"),
+                    tr("report.common.details")
+                );
                 for fact in &person.facts {
                     body.push_str("<tr><td>");
                     body.push_str(&escape_html(&fact.label));
@@ -369,10 +382,11 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
             "people/",
         );
         if !person.families.is_empty() {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<section><h2>{}</h2><ul>",
                 tr("report.common.families")
-            ));
+            );
             for family in &person.families {
                 body.push_str("<li>");
                 if let Some(file) = family_pages.get(family.id.as_str()) {
@@ -392,10 +406,11 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
             && let Some(notes) = &person.notes
             && !notes.trim().is_empty()
         {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<section class=\"notes\"><h2>{}</h2>",
                 tr("report.common.notes")
-            ));
+            );
             for paragraph in notes.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
                 body.push_str("<p>");
                 body.push_str(&escape_html(paragraph).replace('\n', "<br>"));
@@ -421,10 +436,7 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
         body.push_str(&escape_html(&family.label));
         body.push_str("</h1><dl class=\"vitals\">");
         if let Some(husband) = &family.husband {
-            body.push_str(&format!(
-                "<div><dt>{}</dt><dd>",
-                tr("report.common.husband")
-            ));
+            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.husband"));
             person_link(
                 &mut body,
                 &husband.id,
@@ -435,25 +447,23 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
             body.push_str("</dd></div>");
         }
         if let Some(wife) = &family.wife {
-            body.push_str(&format!("<div><dt>{}</dt><dd>", tr("report.common.wife")));
+            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.wife"));
             person_link(&mut body, &wife.id, &wife.name, &person_pages, "../people/");
             body.push_str("</dd></div>");
         }
         let marriage = event_cell(&family.marriage_date, &family.marriage_place);
         if !marriage.is_empty() {
-            body.push_str(&format!(
-                "<div><dt>{}</dt><dd>",
-                tr("report.common.marriage")
-            ));
+            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.marriage"));
             body.push_str(&escape_html(&marriage));
             body.push_str("</dd></div>");
         }
         body.push_str("</dl>");
         if !family.children.is_empty() {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<section><h2>{}</h2><ul>",
                 tr("report.common.children")
-            ));
+            );
             for child in &family.children {
                 body.push_str("<li>");
                 person_link(
@@ -476,7 +486,7 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
 
     // Places.
     let mut place_index = String::new();
-    place_index.push_str(&format!("<h1>{}</h1><ul>", tr("report.website.places")));
+    let _ = write!(place_index, "<h1>{}</h1><ul>", tr("report.website.places"));
     for place in &report.places {
         let Some(file) = place_pages.get(place.id.as_str()) else {
             continue;
@@ -506,10 +516,11 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
             body.push_str("</p>");
         }
         if place.usages.is_empty() {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<p class=\"empty\">{}</p>",
                 tr("report.website.no_events")
-            ));
+            );
         } else {
             body.push_str(
                 "&format!(\"<table><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>\", tr(\"report.common.event\"), tr(\"report.common.date\"), tr(\"report.common.person\"))",
@@ -558,7 +569,11 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
 
     // Sources.
     let mut source_index = String::new();
-    source_index.push_str(&format!("<h1>{}</h1><ul>", tr("report.website.sources")));
+    let _ = write!(
+        source_index,
+        "<h1>{}</h1><ul>",
+        tr("report.website.sources")
+    );
     for source in &report.sources {
         let Some(file) = source_pages.get(source.id.as_str()) else {
             continue;
@@ -576,23 +591,25 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
         body.push_str(&escape_html(&source.title));
         body.push_str("</h1><dl class=\"vitals\">");
         if !source.author.is_empty() {
-            body.push_str(&format!("<div><dt>{}</dt><dd>", tr("report.common.author")));
+            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.author"));
             body.push_str(&escape_html(&source.author));
             body.push_str("</dd></div>");
         }
         if !source.publication.is_empty() {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<div><dt>{}</dt><dd>",
                 tr("report.common.publication")
-            ));
+            );
             body.push_str(&escape_html(&source.publication));
             body.push_str("</dd></div>");
         }
         if !source.repositories.is_empty() {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<div><dt>{}</dt><dd>",
                 tr("report.common.repositories")
-            ));
+            );
             body.push_str(&escape_html(&source.repositories));
             body.push_str("</dd></div>");
         }
@@ -612,10 +629,11 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
 
     // Repositories.
     let mut repository_index = String::new();
-    repository_index.push_str(&format!(
+    let _ = write!(
+        repository_index,
         "<h1>{}</h1><ul>",
         tr("report.website.repositories")
-    ));
+    );
     for repository in &report.repositories {
         let Some(file) = repository_pages.get(repository.id.as_str()) else {
             continue;
@@ -636,15 +654,17 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
             body.push_str("</p>");
         }
         if repository.source_titles.is_empty() {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<p class=\"empty\">{}</p>",
                 tr("report.website.no_linked_sources")
-            ));
+            );
         } else {
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<section><h2>{}</h2><ul>",
                 tr("report.common.sources")
-            ));
+            );
             for title in &repository.source_titles {
                 body.push_str("<li>");
                 body.push_str(&escape_html(title));
@@ -667,7 +687,7 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
 
     // Media gallery.
     let mut gallery = String::new();
-    gallery.push_str(&format!("<h1>{}</h1>", tr("report.website.media")));
+    let _ = write!(gallery, "<h1>{}</h1>", tr("report.website.media"));
     let copied: Vec<(&SiteMedia, &String)> = report
         .media
         .iter()
@@ -675,10 +695,11 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
         .filter_map(|(media, path)| path.as_ref().map(|path| (media, path)))
         .collect();
     if copied.is_empty() {
-        gallery.push_str(&format!(
+        let _ = write!(
+            gallery,
             "<p class=\"empty\">{}</p>",
             tr("report.common.no_media")
-        ));
+        );
     } else {
         gallery.push_str("<div class=\"gallery\">");
         for (media, path) in &copied {
@@ -882,10 +903,11 @@ fn push_vital(html: &mut String, label: &str, date: &str, place: &str) {
     html.push_str(label);
     html.push_str("</dt><dd>");
     if value.is_empty() {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<span class=\"unknown\">{}</span>",
             tr("report.common.unknown")
-        ));
+        );
     } else {
         html.push_str(&escape_html(&value));
     }
