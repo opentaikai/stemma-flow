@@ -35,4 +35,6 @@ pub enum GedcomError {
     Io(#[from] std::io::Error),
     #[error("database error during GEDCOM transfer: {0}")]
     Db(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Store(#[from] crate::db::DbError),
 }
