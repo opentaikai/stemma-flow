@@ -59,6 +59,22 @@ pub struct FamilyTree {
     pub child_links: Vec<(String, String)>,
 }
 
+/// Maps one `people` row in the column order used by [`load_family_tree`].
+pub(crate) fn person_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Person> {
+    Ok(Person {
+        id: row.get(0)?,
+        given_name: row.get(1)?,
+        middle_name: row.get(2)?,
+        surname: row.get(3)?,
+        nickname: row.get(4)?,
+        name_prefix: row.get(5)?,
+        name_suffix: row.get(6)?,
+        gender: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
 /// Loads people, families and child links ordered by rowid, so repeated
 /// loads produce identical canvas layouts.
 pub fn load_family_tree(conn: &Connection) -> rusqlite::Result<FamilyTree> {
@@ -68,20 +84,7 @@ pub fn load_family_tree(conn: &Connection) -> rusqlite::Result<FamilyTree> {
                 gender, created_at, updated_at
          FROM people ORDER BY rowid",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok(Person {
-            id: row.get(0)?,
-            given_name: row.get(1)?,
-            middle_name: row.get(2)?,
-            surname: row.get(3)?,
-            nickname: row.get(4)?,
-            name_prefix: row.get(5)?,
-            name_suffix: row.get(6)?,
-            gender: row.get(7)?,
-            created_at: row.get(8)?,
-            updated_at: row.get(9)?,
-        })
-    })?;
+    let rows = stmt.query_map([], person_from_row)?;
     for row in rows {
         people.push(row?);
     }

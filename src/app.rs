@@ -4,12 +4,16 @@
 //! egui render loop stays responsive; results travel back through an
 //! `mpsc` channel that [`StemmaApp::poll`] drains every frame.
 
+use std::cell::{Ref, RefCell, RefMut};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
 
 use crate::backup::{self, BackupReport, RestoreReport};
 use crate::db;
@@ -426,14 +430,33 @@ enum Job {
     },
 }
 
+/// The tree data that changed since the UI last refreshed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Changes {
+    /// People, families or links changed; the canvas must re-lay out.
+    pub tree: bool,
+    /// Row data changed without moving the canvas.
+    pub rows: bool,
+    /// Individual people whose detail data changed.
+    pub people: BTreeSet<String>,
+}
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        !self.tree && !self.rows && self.people.is_empty()
+    }
+}
+
 /// Application state shared between the UI shell and job workers.
 pub struct StemmaApp {
     active_db: Option<PathBuf>,
+    conn: RefCell<Option<Connection>>,
+    conn_error: Option<String>,
     busy: bool,
     status: UiStatus,
     rx: Option<Receiver<JobEvent>>,
     selected_person_id: Option<String>,
-    import_generation: u64,
+    changes: Changes,
     /// Last import's report waiting for the UI layer to consume it once.
     new_import_report: Option<ImportReport>,
     /// Restored tree waiting for the UI to add it to the recent list.
@@ -454,11 +477,13 @@ impl StemmaApp {
     pub fn new() -> Self {
         Self {
             active_db: None,
+            conn: RefCell::new(None),
+            conn_error: None,
             busy: false,
             status: UiStatus::Idle,
             rx: None,
             selected_person_id: None,
-            import_generation: 0,
+            changes: Changes::default(),
             new_import_report: None,
             restored_path: None,
             maintenance: false,
@@ -503,21 +528,35 @@ impl StemmaApp {
 
     /// Searches every top-level record type in the active tree.
     pub fn find_everywhere(&self, query: &str, surname_first: bool) -> Result<FindResults, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         find_store::find_everywhere(&conn, query, surname_first, find_store::HITS_PER_KIND)
     }
 
     /// Makes `path` the active tree and clears any stale selection.
     pub fn activate_tree(&mut self, path: impl Into<PathBuf>) {
-        self.active_db = Some(path.into());
+        let path = path.into();
+        match db::open_connection(&path) {
+            Ok(conn) => {
+                *self.conn.get_mut() = Some(conn);
+                self.conn_error = None;
+            }
+            Err(error) => {
+                *self.conn.get_mut() = None;
+                self.conn_error = Some(error.to_string());
+            }
+        }
+        self.active_db = Some(path);
         self.selected_person_id = None;
+        self.changes = Changes::default();
     }
 
     /// Unloads the active tree so the welcome dashboard takes over.
     pub fn close_tree(&mut self) {
+        *self.conn.get_mut() = None;
+        self.conn_error = None;
         self.active_db = None;
         self.selected_person_id = None;
+        self.changes = Changes::default();
     }
 
     /// Person under the most recent canvas click, if any.
@@ -530,10 +569,34 @@ impl StemmaApp {
         self.selected_person_id = person_id;
     }
 
-    /// Incremented on every successful import or person mutation so the
-    /// canvas knows when to rebuild its scene.
-    pub fn import_generation(&self) -> u64 {
-        self.import_generation
+    /// Drains the changes accumulated since the last UI refresh.
+    pub fn take_changes(&mut self) -> Changes {
+        std::mem::take(&mut self.changes)
+    }
+
+    /// Whether any tree or row data changed since the last refresh.
+    pub fn has_pending_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
+    fn mark_tree_changed(&mut self) {
+        self.changes = Changes {
+            tree: true,
+            ..Changes::default()
+        };
+    }
+
+    fn mark_rows_changed(&mut self) {
+        if !self.changes.tree {
+            self.changes.rows = true;
+            self.changes.people.clear();
+        }
+    }
+
+    fn mark_people_changed(&mut self, person_ids: impl IntoIterator<Item = String>) {
+        if !self.changes.tree && !self.changes.rows {
+            self.changes.people.extend(person_ids);
+        }
     }
 
     /// Streams the chosen file into the active tree on a worker thread.
@@ -748,9 +811,9 @@ impl StemmaApp {
 
     /// Removes every cached geocoding result from the active tree.
     pub fn clear_geocode_cache(&mut self) -> Result<usize, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let removed = db::geocode_cache::clear(&conn)?;
+        drop(conn);
         self.set_status(UiStatus::success_plural(
             "status.geocode_cache_cleared",
             removed as i64,
@@ -760,8 +823,7 @@ impl StemmaApp {
 
     /// Writes coordinates from approved geocoding results.
     pub fn apply_geocode_results(&mut self, results: &[GeocodeResult]) -> Result<usize, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let tx = conn.transaction().map_err(|error| error.to_string())?;
         let mut changed = 0;
         for result in results {
@@ -771,6 +833,7 @@ impl StemmaApp {
             }
         }
         tx.commit().map_err(|error| error.to_string())?;
+        drop(conn);
         self.set_status(UiStatus::success_plural(
             "status.coordinates_updated",
             changed as i64,
@@ -806,10 +869,10 @@ impl StemmaApp {
 
     /// Inserts an unlinked person into the active tree.
     pub fn add_person(&mut self, details: &PersonDetails) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let person_id = people::insert_person(&mut conn, details)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -823,20 +886,19 @@ impl StemmaApp {
         keep_id: &str,
         merge_id: &str,
     ) -> Result<MergePreview, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         merge_store::preview_merge(&conn, keep_id, merge_id)
     }
 
     /// Merges one person into another and deletes the merged record.
     pub fn merge_people(&mut self, draft: &MergeDraft) -> Result<MergeReport, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let report = merge_store::merge_people(&mut conn, draft)?;
+        drop(conn);
         if self.selected_person_id.as_deref() == Some(draft.merge_id.as_str()) {
             self.selected_person_id = Some(draft.keep_id.clone());
         }
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_merged",
             &[("name", draft.details.display_name())],
@@ -846,29 +908,56 @@ impl StemmaApp {
 
     /// Removes a person; FK cascades clean up events, citations and links.
     pub fn delete_person(&mut self, person_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         people::delete_person(&mut conn, person_id)?;
+        drop(conn);
         if self.selected_person_id.as_deref() == Some(person_id) {
             self.selected_person_id = None;
         }
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success("status.person_deleted"));
         Ok(())
     }
 
-    fn require_active_db(&self) -> Result<PathBuf, String> {
-        self.active_db
+    /// Shared access to the active tree's UI-thread connection.
+    fn conn(&self) -> Result<Ref<'_, Connection>, String> {
+        let slot = self
+            .conn
+            .try_borrow()
+            .map_err(|_| "database connection is busy".to_string())?;
+        Ref::filter_map(slot, |slot| slot.as_ref()).map_err(|_| self.no_connection_error())
+    }
+
+    /// Exclusive access to the active tree's UI-thread connection.
+    fn conn_mut(&self) -> Result<RefMut<'_, Connection>, String> {
+        let slot = self
+            .conn
+            .try_borrow_mut()
+            .map_err(|_| "database connection is busy".to_string())?;
+        RefMut::filter_map(slot, |slot| slot.as_mut()).map_err(|_| self.no_connection_error())
+    }
+
+    fn no_connection_error(&self) -> String {
+        self.conn_error
             .clone()
-            .ok_or_else(|| "No tree is open".to_string())
+            .unwrap_or_else(|| "No tree is open".to_string())
+    }
+
+    /// Runs `f` with shared access to the active tree's UI-thread connection.
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let conn = self.conn()?;
+        f(&conn)
     }
 
     /// Writes edited profile fields back over `person_id`.
     pub fn edit_person(&mut self, person_id: &str, details: &PersonDetails) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         people::update_person(&mut conn, person_id, details)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_people_changed([person_id.to_string()]);
         self.set_status(UiStatus::success_args(
             "status.person_saved",
             &[("name", details.display_name())],
@@ -883,10 +972,10 @@ impl StemmaApp {
         role: ParentRole,
         details: &PersonDetails,
     ) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let person_id = people::link_parent(&mut conn, child_id, role, details)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -900,10 +989,10 @@ impl StemmaApp {
         person_id: &str,
         details: &PersonDetails,
     ) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let spouse_id = people::link_spouse(&mut conn, person_id, details)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -917,10 +1006,10 @@ impl StemmaApp {
         person_id: &str,
         details: &PersonDetails,
     ) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let child_id = people::link_child(&mut conn, person_id, details)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -935,61 +1024,58 @@ impl StemmaApp {
         parent_id: &str,
         role: ParentRole,
     ) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         people::link_existing_parent(&mut conn, child_id, parent_id, role)?;
+        drop(conn);
         self.finish_link()
     }
 
     /// Links an existing person as `person_id`'s spouse.
     pub fn link_existing_spouse(&mut self, person_id: &str, spouse_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         people::link_existing_spouse(&mut conn, person_id, spouse_id)?;
+        drop(conn);
         self.finish_link()
     }
 
     /// Links an existing person as `parent_id`'s child.
     pub fn link_existing_child(&mut self, parent_id: &str, child_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         people::link_existing_child(&mut conn, parent_id, child_id)?;
+        drop(conn);
         self.finish_link()
     }
 
     fn finish_link(&mut self) -> Result<(), String> {
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.set_status(UiStatus::success("status.linked_existing_person"));
         Ok(())
     }
 
     /// Lists the citations attached to a person's events.
     pub fn list_person_citations(&self, person_id: &str) -> Result<Vec<CitationRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         citation_store::list_person_citations(&conn, person_id)
     }
 
     /// Updates a citation's page and quality values.
     pub fn save_citation(&mut self, edit: &CitationEdit) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         citation_store::save_citation(&conn, edit)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.citation_saved"));
         Ok(())
     }
 
     /// Lists the events the person inspector can attach citations to.
     pub fn citation_targets(&self, person_id: &str) -> Result<Vec<CitationTarget>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         citation_store::list_citation_targets(&conn, person_id)
     }
 
     /// Lists a source's citations for reuse, with usage counts.
     pub fn source_citations(&self, source_id: &str) -> Result<Vec<SourceCitation>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         citation_store::list_source_citations(&conn, source_id)
     }
 
@@ -1001,9 +1087,9 @@ impl StemmaApp {
         target: &str,
         page: Option<&str>,
     ) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let id = citation_store::add_citation(&mut conn, source_id, person_id, target, page)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.citation_added"));
         Ok(id)
     }
@@ -1015,9 +1101,9 @@ impl StemmaApp {
         person_id: &str,
         target: &str,
     ) -> Result<bool, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let added = citation_store::attach_citation(&mut conn, citation_id, person_id, target)?;
+        drop(conn);
         self.set_status(UiStatus::success(if added {
             "status.citation_attached"
         } else {
@@ -1028,62 +1114,57 @@ impl StemmaApp {
 
     /// Removes one citation-to-event link.
     pub fn detach_citation(&mut self, citation_id: &str, event_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         citation_store::detach_citation(&conn, citation_id, event_id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.citation_detached"));
         Ok(())
     }
 
     /// Deletes a citation without touching its source or event.
     pub fn delete_citation(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         citation_store::delete_citation(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.citation_deleted"));
         Ok(())
     }
 
     /// Loads the source template catalogue.
     pub fn source_templates(&self) -> Result<Vec<SourceTemplate>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         source_store::load_templates(&conn)
     }
 
     /// Lists sources with their citation counts.
     pub fn list_sources(&self) -> Result<Vec<SourceSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         source_store::list_sources(&conn)
     }
 
     /// Lists sources with author, publication, citations and repositories.
     pub fn list_source_overviews(&self) -> Result<Vec<SourceOverview>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         source_store::list_source_overviews(&conn)
     }
 
     /// Counts the tree's records and event types.
     pub fn tree_statistics(&self) -> Result<TreeStatistics, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         statistics_store::load(&conn)
     }
 
     /// Loads one source for editing.
     pub fn load_source(&self, id: &str) -> Result<Option<SourceRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         source_store::load_source(&conn, id)
     }
 
     /// Inserts or updates a source.
     pub fn save_source(&mut self, draft: &SourceDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let id = source_store::save_source(&mut conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.source_saved"));
         Ok(id)
     }
@@ -1094,127 +1175,117 @@ impl StemmaApp {
         source_id: &str,
         target_id: &str,
     ) -> Result<SourceMergeReport, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let report = source_store::merge_sources(&mut conn, source_id, target_id)?;
+        drop(conn);
         self.set_status(UiStatus::success_plural(
             "status.source_merged",
-            report.citations as i64,
+            report.citations,
         ));
         Ok(report)
     }
 
     /// Deletes a source and its citations.
     pub fn delete_source(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         source_store::delete_source(&mut conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.source_deleted"));
         Ok(())
     }
 
     /// Lists every static group with member counts.
     pub fn list_groups(&self) -> Result<Vec<GroupSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         group_store::list_groups(&conn)
     }
 
     /// Lists groups containing one person.
     pub fn list_groups_for_person(&self, person_id: &str) -> Result<Vec<GroupSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         group_store::list_groups_for_person(&conn, person_id)
     }
 
     /// Loads one group for editing.
     pub fn load_group(&self, id: &str) -> Result<Option<GroupRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         group_store::load_group(&conn, id)
     }
 
     /// Inserts or updates a group.
     pub fn save_group(&mut self, draft: &GroupDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let id = group_store::save_group(&conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.group_saved"));
         Ok(id)
     }
 
     /// Deletes one group and its memberships.
     pub fn delete_group(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         group_store::delete_group(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.group_deleted"));
         Ok(())
     }
 
     /// Lists the tree's saved family history books.
     pub fn list_books(&self) -> Result<Vec<BookDefinition>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         settings_store::load_books(&conn)
     }
 
     /// Stores the tree's family history books.
     pub fn save_books(&mut self, books: &[BookDefinition]) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         settings_store::save_books(&conn, books)
     }
 
     /// Lists bookmarked people in insertion order.
     pub fn list_bookmarks(&self, surname_first: bool) -> Result<Vec<BookmarkPerson>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         bookmark_store::list_bookmarks(&conn, surname_first)
     }
 
     /// Adds or removes a person bookmark.
     pub fn toggle_bookmark(&mut self, person_id: &str) -> Result<bool, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         bookmark_store::toggle_bookmark(&conn, person_id)
     }
 
     /// Removes a person bookmark when present.
     pub fn remove_bookmark(&mut self, person_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         bookmark_store::remove_bookmark(&conn, person_id)
     }
 
     /// Lists every coloured person label with member counts.
     pub fn list_labels(&self) -> Result<Vec<LabelSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::list_labels(&conn)
     }
 
     /// Loads one label for editing.
     pub fn load_label(&self, id: &str) -> Result<Option<LabelRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::load_label(&conn, id)
     }
 
     /// Inserts or updates a label.
     pub fn save_label(&mut self, draft: &LabelDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let id = label_store::save_label(&conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.label_saved"));
         Ok(id)
     }
 
     /// Deletes one label and its assignments.
     pub fn delete_label(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::delete_label(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.label_deleted"));
         Ok(())
     }
@@ -1225,37 +1296,32 @@ impl StemmaApp {
         label_id: &str,
         surname_first: bool,
     ) -> Result<Vec<LabelMember>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::list_members(&conn, label_id, surname_first)
     }
 
     /// Lists labels carried by one person.
     pub fn list_labels_for_person(&self, person_id: &str) -> Result<Vec<LabelSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::list_labels_for_person(&conn, person_id)
     }
 
     /// Loads every person-label assignment for badge building.
     pub fn list_all_person_labels(&self) -> Result<Vec<PersonLabel>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::list_all_person_labels(&conn)
     }
 
     /// Adds a person to a label.
     pub fn add_label_member(&mut self, label_id: &str, person_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::add_member(&conn, label_id, person_id)?;
         Ok(())
     }
 
     /// Removes a person from a label.
     pub fn remove_label_member(&mut self, label_id: &str, person_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         label_store::remove_member(&conn, label_id, person_id)?;
         Ok(())
     }
@@ -1266,65 +1332,61 @@ impl StemmaApp {
         group_id: &str,
         surname_first: bool,
     ) -> Result<Vec<GroupMember>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         group_store::list_members(&conn, group_id, surname_first)
     }
 
     /// Adds a person to a group.
     pub fn add_group_member(&mut self, group_id: &str, person_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         group_store::add_member(&conn, group_id, person_id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.group_member_added"));
         Ok(())
     }
 
     /// Removes a person from a group.
     pub fn remove_group_member(&mut self, group_id: &str, person_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         group_store::remove_member(&conn, group_id, person_id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.group_member_removed"));
         Ok(())
     }
 
     /// Lists every task with its link count.
     pub fn list_tasks(&self) -> Result<Vec<TaskSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::list_tasks(&conn)
     }
 
     /// Loads one task for editing.
     pub fn load_task(&self, id: &str) -> Result<Option<TaskRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::load_task(&conn, id)
     }
 
     /// Inserts or updates a task.
     pub fn save_task(&mut self, draft: &TaskDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let id = task_store::save_task(&conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.task_saved"));
         Ok(id)
     }
 
     /// Deletes one task and its links.
     pub fn delete_task(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::delete_task(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.task_deleted"));
         Ok(())
     }
 
     /// Builds a DataClean preview from the active tree.
     pub fn data_clean_plan(&self) -> Result<DataCleanPlan, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
         let alternate_names = name_store::list_all_alternate_names(&conn)?;
         let places = place_store::list_places(&conn)?;
@@ -1337,10 +1399,10 @@ impl StemmaApp {
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
     ) -> Result<DataCleanReport, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_rows_changed();
         self.set_status(UiStatus::success_args(
             "status.dataclean_applied",
             &[
@@ -1364,10 +1426,10 @@ impl StemmaApp {
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
     ) -> Result<DataCleanReport, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_rows_changed();
         self.set_status(UiStatus::success_args(
             "status.placeclean_applied",
             &[
@@ -1384,8 +1446,7 @@ impl StemmaApp {
         request: &ReplaceRequest,
         surname_first: bool,
     ) -> Result<ReplacePlan, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         replace_store::preview(&conn, request, surname_first)
     }
 
@@ -1395,10 +1456,10 @@ impl StemmaApp {
         plan: &ReplacePlan,
         selection: &ReplaceSelection,
     ) -> Result<ReplaceReport, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let report = replace_store::apply_plan(&mut conn, plan, selection)?;
-        self.import_generation += 1;
+        drop(conn);
+        self.mark_rows_changed();
         self.set_status(UiStatus::success_plural(
             "status.fields_replaced",
             report.total() as i64,
@@ -1408,60 +1469,54 @@ impl StemmaApp {
 
     /// Loads the keys of problem alerts marked as not a problem.
     pub fn list_problem_dismissals(&self) -> Result<std::collections::HashSet<String>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         problem_store::list_dismissed(&conn)
     }
 
     /// Marks one problem alert as not a problem.
     pub fn dismiss_problem(&mut self, alert_key: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         problem_store::dismiss(&conn, alert_key)
     }
 
     /// Restores one dismissed problem alert.
     pub fn restore_problem(&mut self, alert_key: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         problem_store::restore(&conn, alert_key)
     }
 
     /// Restores every dismissed problem alert.
     pub fn clear_problem_dismissals(&mut self) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         problem_store::clear(&conn)
     }
 
     /// Lists the distinct task folders.
     pub fn list_task_folders(&self) -> Result<Vec<String>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::list_folders(&conn)
     }
 
     /// Lists tasks linked to one record.
     pub fn list_owner_tasks(&self, owner: &TaskOwner) -> Result<Vec<TaskSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::list_owner_tasks(&conn, owner)
     }
 
     /// Attaches a task to one record.
     pub fn attach_task(&mut self, task_id: &str, owner: &TaskOwner) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::attach_task(&conn, task_id, owner)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.task_attached"));
         Ok(())
     }
 
     /// Detaches a task from one record.
     pub fn detach_task(&mut self, task_id: &str, owner: &TaskOwner) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::detach_task(&conn, task_id, owner)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.task_detached"));
         Ok(())
     }
@@ -1472,38 +1527,38 @@ impl StemmaApp {
         task_id: &str,
         surname_first: bool,
     ) -> Result<Vec<TaskLinkSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         task_store::list_task_links(&conn, task_id, surname_first)
     }
 
     /// Lists every media record.
     pub fn list_media(&self) -> Result<Vec<MediaSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        media_store::list_media_with_base(&conn, path.parent())
+        let conn = self.conn()?;
+        media_store::list_media_with_base(&conn, self.active_db().and_then(Path::parent))
     }
 
     /// Loads one media record for editing.
     pub fn load_media(&self, id: &str) -> Result<Option<MediaRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         media_store::load_media(&conn, id)
     }
 
     /// Inserts or updates a media record.
     pub fn save_media(&mut self, draft: &MediaDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        let id = media_store::save_media_with_base(&conn, draft, path.parent())?;
+        let conn = self.conn()?;
+        let id = media_store::save_media_with_base(
+            &conn,
+            draft,
+            self.active_db().and_then(Path::parent),
+        )?;
+        drop(conn);
         self.set_status(UiStatus::success("status.media_saved"));
         Ok(id)
     }
 
     /// Points an existing media record at a new file while preserving its links.
     pub fn relink_media(&mut self, media_id: &str, file_path: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let record = media_store::load_media(&conn, media_id)?
             .ok_or_else(|| format!("no media with id {media_id}"))?;
         let format = media_store::inferred_format(file_path)
@@ -1516,80 +1571,81 @@ impl StemmaApp {
             caption: record.caption.unwrap_or_default(),
             notes: record.notes.unwrap_or_default(),
         };
-        media_store::save_media_with_base(&conn, &draft, path.parent())?;
+        media_store::save_media_with_base(&conn, &draft, self.active_db().and_then(Path::parent))?;
+        drop(conn);
         self.set_status(UiStatus::success("status.media_relinked"));
         Ok(())
     }
 
     /// Sets or clears a person's primary portrait.
     pub fn set_portrait(&mut self, person_id: &str, media_id: Option<&str>) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         media_store::set_portrait(&conn, person_id, media_id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.portrait_updated"));
         Ok(())
     }
 
     /// Resolves the best portrait path for each person.
     pub fn portrait_paths(&self) -> Result<std::collections::HashMap<String, PathBuf>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        media_store::portrait_paths(&conn, path.parent())
+        let conn = self.conn()?;
+        media_store::portrait_paths(&conn, self.active_db().and_then(Path::parent))
     }
 
     /// Deletes one media record and its links.
     pub fn delete_media(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         media_store::delete_media(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.media_deleted"));
         Ok(())
     }
 
     /// Lists general and per-person media albums.
     pub fn list_albums(&self, surname_first: bool) -> Result<Vec<AlbumSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         album_store::list_albums(&conn, surname_first)
     }
 
     /// Loads one album for editing.
     pub fn load_album(&self, id: &str) -> Result<Option<AlbumRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         album_store::load_album(&conn, id)
     }
 
     /// Inserts or updates an album.
     pub fn save_album(&mut self, draft: &AlbumDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let id = album_store::save_album(&conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.album_saved"));
         Ok(id)
     }
 
     /// Deletes an album; its media records are kept.
     pub fn delete_album(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         album_store::delete_album(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.album_deleted"));
         Ok(())
     }
 
     /// Lists the ordered media in one album.
     pub fn list_album_media(&self, album_id: &str) -> Result<Vec<MediaSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        album_store::list_album_media_with_base(&conn, album_id, path.parent())
+        let conn = self.conn()?;
+        album_store::list_album_media_with_base(
+            &conn,
+            album_id,
+            self.active_db().and_then(Path::parent),
+        )
     }
 
     /// Adds a media record to an album.
     pub fn add_media_to_album(&mut self, album_id: &str, media_id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         album_store::add_to_album(&conn, album_id, media_id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.added_to_album"));
         Ok(())
     }
@@ -1600,9 +1656,9 @@ impl StemmaApp {
         album_id: &str,
         media_id: &str,
     ) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         album_store::remove_from_album(&conn, album_id, media_id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.removed_from_album"));
         Ok(())
     }
@@ -1614,9 +1670,9 @@ impl StemmaApp {
         media_id: &str,
         before_id: Option<&str>,
     ) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         album_store::move_album_media(&conn, album_id, media_id, before_id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.album_order_updated"));
         Ok(())
     }
@@ -1627,32 +1683,34 @@ impl StemmaApp {
         media_id: &str,
         surname_first: bool,
     ) -> Result<Vec<AlbumSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         album_store::albums_for_media(&conn, media_id, surname_first)
     }
 
     /// Lists media attached to one record.
     pub fn list_owner_media(&self, owner: &MediaOwner) -> Result<Vec<MediaSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        media_store::list_owner_media_with_base(&conn, owner, path.parent())
+        let conn = self.conn()?;
+        media_store::list_owner_media_with_base(
+            &conn,
+            owner,
+            self.active_db().and_then(Path::parent),
+        )
     }
 
     /// Attaches media to one record.
     pub fn attach_media(&mut self, media_id: &str, owner: &MediaOwner) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         media_store::attach_media(&conn, media_id, owner)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.media_attached"));
         Ok(())
     }
 
     /// Detaches media from one record.
     pub fn detach_media(&mut self, media_id: &str, owner: &MediaOwner) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         media_store::detach_media(&conn, media_id, owner)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.media_detached"));
         Ok(())
     }
@@ -1663,8 +1721,7 @@ impl StemmaApp {
         media_id: &str,
         surname_first: bool,
     ) -> Result<Vec<MediaLinkSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         media_store::list_media_links(&conn, media_id, surname_first)
     }
 
@@ -1673,8 +1730,7 @@ impl StemmaApp {
         &self,
         surname_first: bool,
     ) -> Result<Vec<AssociationViewRow>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         associations::list_all_associations(&conn, surname_first)
     }
 
@@ -1684,90 +1740,85 @@ impl StemmaApp {
         person_id: &str,
         surname_first: bool,
     ) -> Result<Vec<AssociationRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         associations::list_associations(&conn, person_id, surname_first)
     }
 
     /// Adds or updates a person association.
     pub fn save_association(&mut self, draft: &AssociationDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let id = associations::save_association(&mut conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.association_saved"));
         Ok(id)
     }
 
     /// Deletes one person association.
     pub fn delete_association(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         associations::delete_association(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.association_deleted"));
         Ok(())
     }
 
     /// Lists the notes attached to one record.
     pub fn list_notes(&self, owner: &NoteOwner) -> Result<Vec<Note>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         note_store::list_notes(&conn, owner)
     }
 
     /// Adds a note to one record.
     pub fn add_note(&mut self, owner: &NoteOwner, body: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         note_store::add_note(&conn, owner, body)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.note_added"));
         Ok(())
     }
 
     /// Updates an existing note.
     pub fn update_note(&mut self, id: &str, body: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         note_store::update_note(&conn, id, body)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.note_saved"));
         Ok(())
     }
 
     /// Deletes one note.
     pub fn delete_note(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         note_store::delete_note(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.note_deleted"));
         Ok(())
     }
 
     /// Loads the active tree's display settings.
     pub fn tree_settings(&self) -> Result<TreeSettings, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         settings_store::load_tree_settings(&conn)
     }
 
     /// Updates the active tree's surname-first preference.
     pub fn set_surname_first(&mut self, surname_first: bool) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         settings_store::set_surname_first(&conn, surname_first)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.display_preference_updated"));
         Ok(())
     }
 
     /// Stores or clears the active tree's root person.
     pub fn set_root_person(&mut self, person_id: Option<&str>) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         settings_store::set_root_person(&conn, person_id)
     }
 
     /// Lists a person's alternate names.
     pub fn alternate_names(&self, person_id: &str) -> Result<Vec<AlternateName>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         name_store::list_alternate_names(&conn, person_id)
     }
 
@@ -1777,26 +1828,25 @@ impl StemmaApp {
         person_id: &str,
         draft: &AlternateNameDraft,
     ) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let id = name_store::save_alternate_name(&mut conn, person_id, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.alternate_name_saved"));
         Ok(id)
     }
 
     /// Deletes an alternate name.
     pub fn delete_alternate_name(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         name_store::delete_alternate_name(&conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.alternate_name_deleted"));
         Ok(())
     }
 
     /// Loads the selected person's privacy flags and event list.
     pub fn person_privacy(&self, person_id: &str) -> Result<Option<PersonPrivacy>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let year = privacy_store::current_year(&conn)?;
         privacy_store::load_person_privacy(&conn, person_id, year, DEFAULT_LIVING_AGE)
     }
@@ -1805,17 +1855,16 @@ impl StemmaApp {
     pub fn privacy_snapshot(
         &self,
     ) -> Result<std::collections::HashMap<String, PrivacySnapshot>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         let year = privacy_store::current_year(&conn)?;
         privacy_store::load_privacy_snapshot(&conn, year, DEFAULT_LIVING_AGE)
     }
 
     /// Updates a person's private flag.
     pub fn set_person_private(&mut self, person_id: &str, private: bool) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         privacy_store::set_person_private(&conn, person_id, private)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.privacy_updated"));
         Ok(())
     }
@@ -1826,18 +1875,18 @@ impl StemmaApp {
         person_id: &str,
         override_value: Option<bool>,
     ) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         privacy_store::set_living_override(&conn, person_id, override_value)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.living_status_updated"));
         Ok(())
     }
 
     /// Updates an event's private flag.
     pub fn set_event_private(&mut self, event_id: &str, private: bool) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         privacy_store::set_event_private(&conn, event_id, private)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.fact_privacy_updated"));
         Ok(())
     }
@@ -1848,8 +1897,7 @@ impl StemmaApp {
         event_id: &str,
         surname_first: bool,
     ) -> Result<Option<EventContext>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         participant_store::load_event_context(&conn, event_id, surname_first)
     }
 
@@ -1859,72 +1907,67 @@ impl StemmaApp {
         event_id: &str,
         participants: &[ParticipantDraft],
     ) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         participant_store::save_event_participants(&mut conn, event_id, participants)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.witnesses_saved"));
         Ok(())
     }
 
     /// Lists fact types with role/event counts.
     pub fn list_fact_types(&self) -> Result<Vec<FactTypeSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         fact_store::list_fact_type_summaries(&conn)
     }
 
     /// Loads one fact type and its roles.
     pub fn load_fact_type(&self, key: &str) -> Result<Option<FactTypeRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         fact_store::load_fact_type(&conn, key)
     }
 
     /// Inserts or updates a custom fact type.
     pub fn save_fact_type(&mut self, draft: &FactTypeDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let key = fact_store::save_fact_type(&mut conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.fact_type_saved"));
         Ok(key)
     }
 
     /// Replaces the roles of a fact type, including built-ins.
     pub fn save_fact_roles(&mut self, key: &str, roles: &[FactRoleDraft]) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         fact_store::save_fact_roles(&mut conn, key, roles)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.fact_roles_saved"));
         Ok(())
     }
 
     /// Deletes an unused custom fact type.
     pub fn delete_fact_type(&mut self, key: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         fact_store::delete_fact_type(&mut conn, key)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.fact_type_deleted"));
         Ok(())
     }
 
     /// Lists places with their event counts.
     pub fn list_places(&self) -> Result<Vec<PlaceSummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         place_store::list_places(&conn)
     }
 
     /// Loads one place for editing.
     pub fn load_place(&self, id: &str) -> Result<Option<PlaceRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         place_store::load_place(&conn, id)
     }
 
     /// Lists the events that use a place.
     pub fn place_usage(&self, id: &str, surname_first: bool) -> Result<Vec<PlaceUsage>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         place_store::list_place_usage(&conn, id, surname_first)
     }
 
@@ -1933,73 +1976,69 @@ impl StemmaApp {
         &self,
         person_ids: &[String],
     ) -> Result<std::collections::HashSet<String>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         place_store::place_ids_for_people(&conn, person_ids)
     }
 
     /// Loads one event for editing from the place list.
     pub fn load_event(&self, id: &str) -> Result<Option<PlaceEventRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         event_store::load_event(&conn, id)
     }
 
     /// Updates an event's date, description and privacy.
     pub fn save_event(&mut self, draft: &PlaceEventDraft) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         event_store::save_event(&conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.event_saved"));
         Ok(())
     }
 
     /// Inserts or updates a place.
     pub fn save_place(&mut self, draft: &PlaceDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let id = place_store::save_place(&mut conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.place_saved"));
         Ok(id)
     }
 
     /// Deletes a place; events lose their place reference.
     pub fn delete_place(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         place_store::delete_place(&mut conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.place_deleted"));
         Ok(())
     }
 
     /// Lists repositories with their linked-source counts.
     pub fn list_repositories(&self) -> Result<Vec<RepositorySummary>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         repository_store::list_repositories(&conn)
     }
 
     /// Loads one repository for editing.
     pub fn load_repository(&self, id: &str) -> Result<Option<RepositoryRecord>, String> {
-        let path = self.require_active_db()?;
-        let conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let conn = self.conn()?;
         repository_store::load_repository(&conn, id)
     }
 
     /// Inserts or updates a repository and its source links.
     pub fn save_repository(&mut self, draft: &RepositoryDraft) -> Result<String, String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         let id = repository_store::save_repository(&mut conn, draft)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.repository_saved"));
         Ok(id)
     }
 
     /// Deletes a repository and its source links.
     pub fn delete_repository(&mut self, id: &str) -> Result<(), String> {
-        let path = self.require_active_db()?;
-        let mut conn = db::open_connection(path).map_err(|error| error.to_string())?;
+        let mut conn = self.conn_mut()?;
         repository_store::delete_repository(&mut conn, id)?;
+        drop(conn);
         self.set_status(UiStatus::success("status.repository_deleted"));
         Ok(())
     }
@@ -2249,7 +2288,7 @@ impl StemmaApp {
     }
 
     fn apply_imported(&mut self, report: ImportReport) -> UiStatus {
-        self.import_generation += 1;
+        self.mark_tree_changed();
         let outcome = import_outcome(&report);
         self.new_import_report = Some(report);
         UiStatus::Job(outcome)
@@ -2257,7 +2296,7 @@ impl StemmaApp {
 
     fn apply_tree_ready(&mut self, report: ImportReport, path: PathBuf) -> UiStatus {
         self.activate_tree(path);
-        self.import_generation += 1;
+        self.mark_tree_changed();
         let outcome = import_outcome(&report);
         self.new_import_report = Some(report);
         UiStatus::Job(outcome)
@@ -2273,7 +2312,7 @@ impl StemmaApp {
 
     fn apply_restored(&mut self, path: PathBuf, report: RestoreReport) -> UiStatus {
         self.activate_tree(path.clone());
-        self.import_generation += 1;
+        self.mark_tree_changed();
         self.restored_path = Some(path.clone());
         UiStatus::Job(JobOutcome::Restored {
             path,
@@ -3191,18 +3230,17 @@ mod tests {
     }
 
     #[test]
-    fn poll_applies_events_and_tracks_import_generation() {
+    fn poll_applies_events_and_tracks_changes() {
         let mut app = StemmaApp::new();
         assert!(!app.poll(), "without a channel there is nothing to apply");
-        assert_eq!(app.import_generation(), 0);
+        assert!(!app.has_pending_changes());
         assert_eq!(app.selected_person_id(), None);
         assert_eq!(app.active_db(), None, "starts without a tree");
 
         app.activate_tree("stemma-flow.db");
         assert_eq!(app.active_db(), Some(Path::new("stemma-flow.db")));
-        assert_eq!(
-            app.import_generation(),
-            0,
+        assert!(
+            !app.has_pending_changes(),
             "opening a tree does not rewrite data"
         );
 
@@ -3218,7 +3256,8 @@ mod tests {
             warnings: Vec::new(),
         }));
         assert!(app.poll(), "queued events must be applied");
-        assert_eq!(app.import_generation(), 1, "imports bump the generation");
+        assert!(app.has_pending_changes(), "imports mark the tree changed");
+        assert!(matches!(app.take_changes(), Changes { tree: true, .. }));
         assert!(!app.poll(), "a drained channel applies nothing");
 
         app.set_selected_person(Some("i1".to_string()));
@@ -3299,9 +3338,8 @@ mod tests {
             path: PathBuf::from("/tmp/fresh.db"),
         });
         assert_eq!(app.active_db(), Some(Path::new("/tmp/fresh.db")));
-        assert_eq!(
-            app.import_generation(),
-            1,
+        assert!(
+            matches!(app.take_changes(), Changes { tree: true, .. }),
             "the fresh import marks the scene stale"
         );
         assert!(matches!(

@@ -25,6 +25,7 @@ use egui::Rect;
 use egui::Sense;
 use egui::Ui;
 use egui::Vec2;
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -42,20 +43,19 @@ struct LoadedData {
     settings: TreeSettings,
 }
 
-fn load_scene_data(path: &Path) -> Result<LoadedData, String> {
-    let conn = db::open_connection(path).map_err(|error| error.to_string())?;
-    let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
-    let dates = db::people::load_vital_dates(&conn).map_err(|error| error.to_string())?;
-    let marriages = db::load_marriage_details(&conn).map_err(|error| error.to_string())?;
-    let mut settings = db::settings::load_tree_settings(&conn)?;
+fn load_scene_data(conn: &Connection) -> Result<LoadedData, String> {
+    let tree = db::load_family_tree(conn).map_err(|error| error.to_string())?;
+    let dates = db::people::load_vital_dates(conn).map_err(|error| error.to_string())?;
+    let marriages = db::load_marriage_details(conn).map_err(|error| error.to_string())?;
+    let mut settings = db::settings::load_tree_settings(conn)?;
     if let Some(root) = settings.root_person_id.as_deref()
         && !tree.people.iter().any(|person| person.id == root)
     {
-        let _ = db::settings::set_root_person(&conn, None);
+        let _ = db::settings::set_root_person(conn, None);
         settings.root_person_id = None;
     }
-    let extras = db::people::load_person_extras(&conn)?;
-    let facts = db::facts::load_person_facts(&conn, settings.surname_first)?;
+    let extras = db::people::load_person_extras(conn)?;
+    let facts = db::facts::load_person_facts(conn, settings.surname_first)?;
     Ok(LoadedData {
         tree,
         dates,
@@ -84,12 +84,26 @@ fn canvas_click_action(
 }
 
 impl TreeWindow {
-    /// Rebuilds the scene when a background import bumped the generation
-    /// or the active tree switched to another database.
+    /// Applies pending tree changes and reloads when the active tree switches.
     pub(super) fn sync_scene(&mut self) {
         let active = self.app.active_db().map(Path::to_path_buf);
-        if active != self.seen_db || self.app.import_generation() != self.seen_generation {
+        if active != self.seen_db {
             self.reload_scene();
+            let _ = self.app.take_changes();
+            return;
+        }
+        self.apply_pending_changes();
+    }
+
+    /// Drains the app's change set and refreshes only what changed.
+    pub(super) fn apply_pending_changes(&mut self) {
+        let changes = self.app.take_changes();
+        if changes.tree {
+            self.reload_scene();
+        } else if changes.rows {
+            self.reload_rows();
+        } else if !changes.people.is_empty() {
+            self.refresh_people(changes.people);
         }
     }
 
@@ -104,21 +118,112 @@ impl TreeWindow {
     /// Reloads the scene without re-centring the viewport, so edits keep
     /// the user's current pan and zoom.
     pub(super) fn reload_scene_quiet(&mut self) {
-        self.reload_data();
+        self.reload_rows();
+    }
+
+    /// Reloads row data without rebuilding the canvas layout.
+    pub(super) fn reload_rows(&mut self) {
+        self.reload_data(false);
+    }
+
+    /// Refreshes only the changed people, leaving the canvas geometry intact.
+    pub(super) fn refresh_people(&mut self, ids: std::collections::BTreeSet<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let loaded = self.app.with_conn(|conn| {
+            ids.iter()
+                .map(|id| {
+                    let person = crate::db::people::load_person(conn, id)
+                        .map_err(|error| error.to_string())?
+                        .ok_or_else(|| format!("no person with id {id}"))?;
+                    let vitals = crate::db::people::load_vital_dates_for(conn, id)
+                        .map_err(|error| error.to_string())?;
+                    Ok((person, vitals))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        });
+        let loaded = match loaded {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                self.app.set_status(UiStatus::Error(message));
+                self.reload_rows();
+                return;
+            }
+        };
+        let root_id = self.tree_settings.root_person_id.clone();
+        let surname_first = self.tree_settings.surname_first;
+        let mut refreshed = Vec::with_capacity(loaded.len());
+        for (person, vitals) in loaded {
+            if let Some(slot) = self
+                .tree
+                .people
+                .iter_mut()
+                .find(|slot| slot.id == person.id)
+            {
+                *slot = person.clone();
+            }
+            self.dates.insert(person.id.clone(), vitals);
+            refreshed.push(watchlist::person_row(
+                &self.tree,
+                &person,
+                self.dates.get(&person.id),
+                self.extras.get(&person.id),
+                self.person_facts
+                    .get(&person.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                root_id.as_deref(),
+                surname_first,
+            ));
+        }
+        for row in refreshed {
+            if let Some(slot) = self.rows.iter_mut().find(|existing| existing.id == row.id) {
+                *slot = row;
+            } else {
+                self.rows.push(row);
+            }
+        }
+        self.couple_rows =
+            crate::model::couples::couples(&self.tree, &self.marriages, surname_first);
+        self.couples.mark_dirty();
+        self.watch.mark_dirty();
+        self.refresh_person_badges();
+        self.reload_bookmarks();
+        self.refresh_group_member_counts();
+        self.research.problems.loaded = false;
+        self.places.loaded = false;
+        self.map.loaded = false;
+        self.reload_person_privacy();
+        self.tree_revision = self.tree_revision.wrapping_add(1);
+        *self.relationship_cache.borrow_mut() = None;
+        layout::relabel_scene(&mut self.scene, &self.tree, surname_first);
+    }
+
+    fn refresh_group_member_counts(&mut self) {
+        if self.research.groups.loaded {
+            for group in &mut self.research.groups.groups {
+                if let Some(rule) = &group.rule {
+                    group.member_count =
+                        crate::gui::groups::rule_members(&self.rows, rule).len() as i64;
+                }
+            }
+            self.research.groups.rule_signature = None;
+        }
     }
 
     /// Loads people, families, vitals and dates from the active database,
     /// refreshes the watch-list rows and queues a re-centre of the viewport.
     pub(super) fn reload_scene(&mut self) {
-        self.reload_data();
+        self.reload_data(true);
         self.pending_framing = true;
     }
 
-    pub(super) fn reload_data(&mut self) {
+    fn reload_data(&mut self, layout_changed: bool) {
         let active = self.app.active_db().map(Path::to_path_buf);
         let switched = self.seen_db != active;
         let data = match active.as_deref() {
-            Some(path) => match load_scene_data(path) {
+            Some(path) => match self.app.with_conn(load_scene_data) {
                 Ok(data) => data,
                 Err(message) => {
                     self.app.set_status(UiStatus::Error(format!(
@@ -126,7 +231,6 @@ impl TreeWindow {
                         path.display()
                     )));
                     self.seen_db = active;
-                    self.seen_generation = self.app.import_generation();
                     return;
                 }
             },
@@ -141,22 +245,26 @@ impl TreeWindow {
             facts,
             settings,
         } = data;
-        self.rows = watchlist::rows(
-            &tree,
-            &dates,
-            &extras,
-            &facts,
-            settings.root_person_id.as_deref(),
-            settings.surname_first,
-        );
-        self.couple_rows =
-            crate::model::couples::couples(&tree, &marriages, settings.surname_first);
-        self.couples.mark_dirty();
         self.tree = tree;
         self.dates = dates;
+        self.extras = extras;
         self.marriages = marriages;
         self.person_facts = facts;
         self.tree_settings = settings;
+        self.rows = watchlist::rows(
+            &self.tree,
+            &self.dates,
+            &self.extras,
+            &self.person_facts,
+            self.tree_settings.root_person_id.as_deref(),
+            self.tree_settings.surname_first,
+        );
+        self.couple_rows = crate::model::couples::couples(
+            &self.tree,
+            &self.marriages,
+            self.tree_settings.surname_first,
+        );
+        self.couples.mark_dirty();
         self.map.loaded = false;
         self.media.albums_loaded = false;
         self.refresh_person_badges();
@@ -171,19 +279,8 @@ impl TreeWindow {
             .retain_existing(|person_id| ids.contains(person_id));
         self.watch.mark_dirty();
         self.research.problems.loaded = false;
-        if self.research.groups.loaded {
-            for group in &mut self.research.groups.groups {
-                if let Some(rule) = &group.rule {
-                    group.member_count =
-                        crate::gui::groups::rule_members(&self.rows, rule).len() as i64;
-                }
-            }
-            self.research.groups.rule_signature = None;
-        }
+        self.refresh_group_member_counts();
         self.seen_db = self.app.active_db().map(Path::to_path_buf);
-        let generation = self.app.import_generation();
-        let generation_changed = self.seen_generation != generation;
-        self.seen_generation = generation;
         if switched {
             self.places = crate::gui::places::PlacesState::default();
             self.map = crate::gui::map::MapState::default();
@@ -239,13 +336,21 @@ impl TreeWindow {
             self.media_attach = None;
             self.research = crate::gui::research::ResearchState::default();
             self.task_attach = None;
-        } else if generation_changed {
+        } else {
             self.places.loaded = false;
             self.fact_types.loaded = false;
             self.repositories.loaded = false;
             self.reload_person_privacy();
         }
-        self.rebuild_scene_layout();
+        if layout_changed || switched {
+            self.rebuild_scene_layout();
+        } else {
+            layout::relabel_scene(
+                &mut self.scene,
+                &self.tree,
+                self.tree_settings.surname_first,
+            );
+        }
     }
 
     /// Rebuilds the canvas scene for the active All or Pedigree mode.

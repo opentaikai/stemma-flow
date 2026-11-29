@@ -77,7 +77,7 @@ use crate::db::MarriageInfo;
 use crate::db::associations::AssociationRecord;
 use crate::db::bookmarks::BookmarkPerson;
 use crate::db::facts::PersonFact;
-use crate::db::people::VitalDates;
+use crate::db::people::{PersonExtras, VitalDates};
 use crate::db::privacy::PersonPrivacy;
 use crate::db::settings::TreeSettings;
 use crate::gedcom::ImportReport;
@@ -112,7 +112,6 @@ pub struct TreeWindow {
     pub(super) scene: TreeScene,
     pub(super) connectors: ConnectorCache,
     pub(super) seen_db: Option<PathBuf>,
-    pub(super) seen_generation: u64,
     pub(super) tree_revision: u64,
     pub(super) recent: Vec<PathBuf>,
     pub(super) pending_framing: bool,
@@ -174,6 +173,7 @@ pub struct TreeWindow {
     pub(super) tree: FamilyTree,
     pub(super) relationship_cache: RefCell<Option<RelationshipCache>>,
     pub(super) dates: HashMap<String, VitalDates>,
+    pub(super) extras: HashMap<String, PersonExtras>,
     pub(super) marriages: HashMap<String, MarriageInfo>,
     pub(super) person_facts: HashMap<String, Vec<PersonFact>>,
     pub(super) associations: Vec<AssociationRecord>,
@@ -214,7 +214,6 @@ impl TreeWindow {
             scene: empty_scene(),
             connectors: ConnectorCache::default(),
             seen_db: None,
-            seen_generation: 0,
             tree_revision: 0,
             recent,
             pending_framing: false,
@@ -277,6 +276,7 @@ impl TreeWindow {
             tree: FamilyTree::default(),
             relationship_cache: RefCell::new(None),
             dates: HashMap::new(),
+            extras: HashMap::new(),
             marriages: HashMap::new(),
             person_facts: HashMap::new(),
             associations: Vec::new(),
@@ -644,12 +644,12 @@ mod tests {
                 participants: 0,
                 warnings: Vec::new(),
             }));
-        assert_eq!(
-            window.seen_generation, 0,
-            "the generation changed but the scene has not synced yet"
+        assert!(
+            window.app.has_pending_changes(),
+            "the tree changed but the scene has not synced yet"
         );
         window.sync_scene();
-        assert_eq!(window.seen_generation, window.app.import_generation());
+        assert!(!window.app.has_pending_changes());
         assert_eq!(window.scene.nodes.len(), 1, "scene stays consistent");
 
         let _ = std::fs::remove_file(&db_file);
@@ -1012,7 +1012,6 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         let before = window.rows.len();
-        let generation = window.app.import_generation();
 
         window.add_person();
 
@@ -1033,8 +1032,8 @@ mod tests {
             "the selection points at a row"
         );
         assert!(
-            window.app.import_generation() > generation,
-            "the scene generation bumped"
+            !window.app.has_pending_changes(),
+            "the scene consumed the change"
         );
         assert!(
             matches!(window.app.status(), UiStatus::Success(_)),
@@ -1706,7 +1705,7 @@ mod tests {
             "a cache hit keeps the tree revision"
         );
 
-        window.reload_data();
+        window.reload_rows();
         assert_eq!(window.tree_revision, cached_revision.wrapping_add(1));
         let label = window
             .root_relationship(&father)
@@ -1737,7 +1736,7 @@ mod tests {
         let revision = window.tree_revision;
 
         std::fs::write(&db_file, b"not a sqlite database").expect("corrupt database");
-        window.reload_data();
+        window.reload_rows();
 
         assert!(
             matches!(
@@ -4662,6 +4661,53 @@ mod tests {
             pan_centering(node.bounds.center(), window.viewport.zoom),
             "the viewport centres on the node"
         );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+    #[test]
+    fn editing_a_person_updates_rows_without_moving_the_scene() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n\
+             0 @I2@ INDI\n1 NAME Charles /Babbage/\n0 TRLR\n",
+        );
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let id = window.rows.first().expect("row").id.clone();
+        window.app.set_selected_person(Some(id.clone()));
+        let other = window.rows.iter().find(|row| row.id != id).cloned();
+        let before: Vec<(String, egui::Rect)> = window
+            .scene
+            .nodes
+            .iter()
+            .map(|node| (node.person_id.clone(), node.bounds))
+            .collect();
+
+        window.media.albums_loaded = true;
+        let details = PersonDetails::new("Renamed", "", "Person", "", "U", None, None);
+        window.edit_person(&details);
+
+        assert!(
+            window.media.albums_loaded,
+            "a person edit must not invalidate the media tab"
+        );
+        let after: Vec<(String, egui::Rect)> = window
+            .scene
+            .nodes
+            .iter()
+            .map(|node| (node.person_id.clone(), node.bounds))
+            .collect();
+        assert_eq!(before, after, "editing a profile must not move the canvas");
+        let row = window.rows.iter().find(|row| row.id == id).expect("row");
+        assert_eq!(row.given_name, "Renamed");
+        assert_eq!(
+            other.as_ref(),
+            window.rows.iter().find(|row| row.id != id),
+            "other rows are left untouched"
+        );
+        assert!(!window.app.has_pending_changes());
 
         let _ = std::fs::remove_file(&db_file);
     }

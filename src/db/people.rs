@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::Person;
+
 /// The fields the inspector and watch list edit on a person.
 ///
 /// Dates and places are free GEDCOM text; blank values normalise to `None`.
@@ -564,25 +566,35 @@ fn is_descendant(conn: &Connection, ancestor_id: &str, person_id: &str) -> Resul
     Ok(found.is_some())
 }
 
-/// Groups each person's `BIRTH`/`DEATH` event dates and places by person id.
-pub fn load_vital_dates(conn: &Connection) -> Result<HashMap<String, VitalDates>, rusqlite::Error> {
+/// Loads one person by id.
+pub fn load_person(conn: &Connection, person_id: &str) -> rusqlite::Result<Option<Person>> {
+    conn.query_row(
+        "SELECT id, given_name, middle_name, surname, nickname, name_prefix, name_suffix,
+                gender, created_at, updated_at
+         FROM people WHERE id = ?1",
+        params![person_id],
+        crate::db::person_from_row,
+    )
+    .optional()
+}
+
+/// A raw `BIRTH`/`DEATH` row: person, type, date, place, event id.
+type VitalRow = (String, String, Option<String>, Option<String>, String);
+
+fn vital_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VitalRow> {
+    Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, Option<String>>(2)?,
+        row.get::<_, Option<String>>(3)?,
+        row.get::<_, String>(4)?,
+    ))
+}
+
+fn collect_vital_dates(
+    rows: impl Iterator<Item = rusqlite::Result<VitalRow>>,
+) -> Result<HashMap<String, VitalDates>, rusqlite::Error> {
     let mut dates: HashMap<String, VitalDates> = HashMap::new();
-    let mut stmt = conn.prepare(
-        "SELECT e.person_id, e.event_type, e.date, p.name, e.id
-         FROM events e
-         LEFT JOIN places p ON p.id = e.place_id
-         WHERE e.person_id IS NOT NULL AND e.event_type IN ('BIRTH', 'DEATH')
-         ORDER BY e.rowid",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, String>(4)?,
-        ))
-    })?;
     for row in rows {
         let (person_id, event_type, date, place, event_id) = row?;
         let entry = dates.entry(person_id).or_default();
@@ -615,6 +627,37 @@ pub fn load_vital_dates(conn: &Connection) -> Result<HashMap<String, VitalDates>
         }
     }
     Ok(dates)
+}
+
+/// Groups each person's `BIRTH`/`DEATH` event dates and places by person id.
+pub fn load_vital_dates(conn: &Connection) -> Result<HashMap<String, VitalDates>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT e.person_id, e.event_type, e.date, p.name, e.id
+         FROM events e
+         LEFT JOIN places p ON p.id = e.place_id
+         WHERE e.person_id IS NOT NULL AND e.event_type IN ('BIRTH', 'DEATH')
+         ORDER BY e.rowid",
+    )?;
+    collect_vital_dates(stmt.query_map([], vital_row)?)
+}
+
+/// Loads the birth/death details for one person.
+pub fn load_vital_dates_for(
+    conn: &Connection,
+    person_id: &str,
+) -> Result<VitalDates, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT e.person_id, e.event_type, e.date, p.name, e.id
+         FROM events e
+         LEFT JOIN places p ON p.id = e.place_id
+         WHERE e.person_id = ?1 AND e.event_type IN ('BIRTH', 'DEATH')
+         ORDER BY e.rowid",
+    )?;
+    Ok(
+        collect_vital_dates(stmt.query_map(params![person_id], vital_row)?)?
+            .remove(person_id)
+            .unwrap_or_default(),
+    )
 }
 
 fn write_person(conn: &Connection, details: &PersonDetails) -> Result<String, String> {
@@ -1507,6 +1550,24 @@ mod tests {
             1,
             "no blank person was inserted"
         );
+    }
+
+    #[test]
+    fn loads_one_person_and_its_vitals() {
+        let mut conn = connection();
+        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert succeeds");
+
+        let person = load_person(&conn, &id)
+            .expect("person query runs")
+            .expect("person exists");
+        assert_eq!(person.given_name, "Ada");
+        assert_eq!(person.surname, "Tester");
+
+        let vitals = load_vital_dates_for(&conn, &id).expect("vitals load");
+        assert_eq!(vitals.birth.as_deref(), Some("1940"));
+        assert_eq!(vitals.birth_events, 1);
+
+        assert!(load_person(&conn, "missing").expect("query runs").is_none());
     }
 }
 

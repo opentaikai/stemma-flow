@@ -32,6 +32,9 @@ exempt so a failing test still fails loudly.
 
 - `db::open_connection(path)` opens a connection with the required pragmas:
   `journal_mode = WAL` and `foreign_keys = ON`.
+- The application keeps one UI-thread connection for the active tree;
+  background jobs (import, export, backup, restore, geocoding) open their
+  own connections for the paths they work on.
 - `db::init_db(&conn)` creates or upgrades the schema (34 tables, 49
   indexes) and records its version in `PRAGMA user_version` (currently 23):
   `people`, `alternate_names`, `tree_settings`, `notes`, `associations`, `families`, `family_children`, `repositories`, `sources`,
