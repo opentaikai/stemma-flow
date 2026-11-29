@@ -1,0 +1,113 @@
+name: Bug report
+description: Something in Stemma Flow behaves differently from what you expected.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Stemma Flow is local-first, so please **do not attach real tree databases or unredacted living-person data**. A minimal sanitized GEDCOM or a redacted screenshot is enough.
+
+        If the app crashed from a terminal, rerun it with `RUST_BACKTRACE=1 cargo run` and include the output.
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that triggers the problem.
+      placeholder: |
+        1. Open a tree and select a person
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens
+      description: Include the exact status-bar error text if the app shows one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Stemma Flow version
+      description: Shown in Help → About.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: "Ubuntu 24.04 / Windows 11 24H2 / macOS 15.2"
+
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How do you run Stemma Flow?
+      options:
+        - Built from source (`cargo run --release`)
+        - Pre-built binary
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: rust-version
+    attributes:
+      label: Rust version
+      description: Only needed when building from source (`rustc --version`).
+      placeholder: "rustc 1.85.0"
+
+  - type: dropdown
+    id: audit-mode
+    attributes:
+      label: Audit mode
+      description: Settings → Audit trail. Useful for save, draft or change-history bugs.
+      options:
+        - "Off"
+        - "On"
+        - Not sure
+
+  - type: input
+    id: tree-size
+    attributes:
+      label: Approximate tree size
+      placeholder: "e.g. 500 people, 12,000 events"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Terminal output / errors
+      description: Paste any panic or terminal output. Remove personal names first.
+      render: text
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed real family data and personal information from this report.
+          required: true

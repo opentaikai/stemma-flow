@@ -1,0 +1,67 @@
+name: User story / feature request
+description: A capability Stemma Flow is missing.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement to Stemma Flow. The app is local-first and offline by default, so please describe how the feature should fit that model.
+
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      description: "As a …, I want …, so that …"
+      placeholder: "As a researcher, I want to filter the People list by place, so that I can find everyone born in one parish."
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and what blocks you today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Proposed behaviour
+      description: Where should it live (menu, tab, inspector, report)? What should it show, store or export?
+
+  - type: checkboxes
+    id: areas
+    attributes:
+      label: Affected areas
+      options:
+        - label: Data model / schema migration
+        - label: Audit trail and change history
+        - label: GEDCOM import or export
+        - label: Website or share bundle
+        - label: Reports or printing
+        - label: Maps or online geocoding
+        - label: Localization
+        - label: UI only
+
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy and offline behaviour
+      description: Does it need network access? How should living or private people be handled?
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / workarounds
+      description: How do you handle this today?
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to open a pull request for this.
+        - label: I can test a build on my platform.
+        - label: I can help with translations.
