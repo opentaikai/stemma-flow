@@ -7,14 +7,16 @@
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::db::Person;
+use crate::model::audit::AuditEntry;
 
 /// The fields the inspector and watch list edit on a person.
 ///
 /// Dates and places are free GEDCOM text; blank values normalise to `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonDetails {
     pub given_name: String,
     /// Patronymic or middle name; blank when the source has none.
@@ -188,8 +190,30 @@ pub fn update_person(
     person_id: &str,
     details: &PersonDetails,
 ) -> Result<(), String> {
+    update_person_audited(conn, person_id, details, None, None)
+}
+
+/// Applies a profile update, optionally storing an audit entry and removing a draft.
+///
+/// When `expected_base` is given, the current profile must still serialize to
+/// that JSON, otherwise the save is rejected as a draft conflict.
+pub fn update_person_audited(
+    conn: &mut Connection,
+    person_id: &str,
+    details: &PersonDetails,
+    audit: Option<&AuditEntry>,
+    expected_base: Option<&str>,
+) -> Result<(), String> {
     let details = normalize_named(details)?;
     let tx = conn.transaction().map_err(to_err)?;
+    if let Some(expected) = expected_base {
+        let current = load_person_details(&tx, person_id)?
+            .ok_or_else(|| format!("no person with id {person_id}"))?;
+        let current = serde_json::to_string(&current).map_err(|error| error.to_string())?;
+        if current != expected {
+            return Err("record changed since the draft was saved".to_string());
+        }
+    }
     let changed = tx
         .execute(
             "UPDATE people SET given_name = ?1, middle_name = ?2, surname = ?3,
@@ -212,6 +236,10 @@ pub fn update_person(
         return Err(format!("no person with id {person_id}"));
     }
     write_dates(&tx, person_id, &details).map_err(to_err)?;
+    if let Some(entry) = audit {
+        crate::db::audit::insert(&tx, entry)?;
+    }
+    crate::db::drafts::delete(&tx, person_id)?;
     tx.commit().map_err(to_err)?;
     Ok(())
 }
@@ -828,6 +856,10 @@ mod tests {
             Some("1940".to_string()),
             None,
         )
+    }
+
+    fn save_draft(conn: &Connection, person_id: &str, details: &PersonDetails) {
+        crate::db::drafts::save(conn, person_id, details).expect("draft save");
     }
 
     fn count(conn: &Connection, sql: &str) -> i64 {
@@ -1549,6 +1581,106 @@ mod tests {
             count(&conn, "SELECT COUNT(*) FROM people"),
             1,
             "no blank person was inserted"
+        );
+    }
+
+    #[test]
+    fn audited_update_writes_the_log_and_clears_the_draft() {
+        use crate::model::audit::{AuditAction, AuditEntry, person_diff};
+        use serde_json::json;
+
+        let mut conn = connection();
+        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert");
+        let old = load_person_details(&conn, &id)
+            .expect("load")
+            .expect("person");
+        let new = details("Augusta", "F");
+        save_draft(&conn, &id, &new);
+        let draft = crate::db::drafts::load(&conn, &id)
+            .expect("draft")
+            .expect("draft exists");
+
+        let entry = AuditEntry {
+            user_id: "Ada".to_string(),
+            entity_type: "person".to_string(),
+            entity_id: id.clone(),
+            entity_label: new.display_name(),
+            action: AuditAction::Updated,
+            category: Some("typos".to_string()),
+            explanation: "fixed".to_string(),
+            diff: person_diff(&old, &new),
+        };
+        update_person_audited(
+            &mut conn,
+            &id,
+            &new,
+            Some(&entry),
+            Some(draft.base_payload.as_str()),
+        )
+        .expect("audited update");
+
+        assert_eq!(
+            crate::db::audit::count(&conn, &crate::model::audit::AuditFilter::default())
+                .expect("count"),
+            1
+        );
+        assert!(
+            crate::db::drafts::load(&conn, &id)
+                .expect("draft lookup")
+                .is_none(),
+            "the committed save clears the draft"
+        );
+        let payload: String = conn
+            .query_row("SELECT diff_payload FROM audit_logs", [], |row| row.get(0))
+            .expect("diff");
+        let diff: serde_json::Value = serde_json::from_str(&payload).expect("json");
+        assert_eq!(diff["fields"]["given_name"]["to"], json!("Augusta"));
+    }
+
+    #[test]
+    fn audited_update_rejects_a_stale_draft_base() {
+        use crate::model::audit::{AuditAction, AuditEntry, person_diff};
+
+        let mut conn = connection();
+        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert");
+        let old = load_person_details(&conn, &id)
+            .expect("load")
+            .expect("person");
+        let new = details("Augusta", "F");
+        save_draft(&conn, &id, &new);
+        let draft = crate::db::drafts::load(&conn, &id)
+            .expect("draft")
+            .expect("draft exists");
+        conn.execute(
+            "UPDATE people SET given_name = 'Changed' WHERE id = ?1",
+            params![id],
+        )
+        .expect("simulate a background edit");
+
+        let entry = AuditEntry {
+            user_id: "Ada".to_string(),
+            entity_type: "person".to_string(),
+            entity_id: id.clone(),
+            entity_label: new.display_name(),
+            action: AuditAction::Updated,
+            category: None,
+            explanation: "fixed".to_string(),
+            diff: person_diff(&old, &new),
+        };
+        let error = update_person_audited(
+            &mut conn,
+            &id,
+            &new,
+            Some(&entry),
+            Some(draft.base_payload.as_str()),
+        )
+        .expect_err("stale base is rejected");
+        assert!(error.contains("changed since the draft"));
+        assert_eq!(
+            crate::db::audit::count(&conn, &crate::model::audit::AuditFilter::default())
+                .expect("count"),
+            0,
+            "a rejected update writes no audit row"
         );
     }
 

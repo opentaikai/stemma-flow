@@ -49,6 +49,15 @@ pub struct AppConfig {
     /// Preferred file format for exported reports.
     #[serde(default)]
     pub report_format: ReportFormat,
+    /// Name stamped on audit entries; empty falls back to "Local User".
+    #[serde(default = "default_researcher_name")]
+    pub researcher_name: String,
+}
+
+fn default_researcher_name() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "Local User".to_string())
 }
 
 impl Default for AppConfig {
@@ -64,6 +73,7 @@ impl Default for AppConfig {
             saved_searches: Vec::new(),
             print_profiles: PrintProfiles::default(),
             report_format: ReportFormat::Html,
+            researcher_name: default_researcher_name(),
         }
     }
 }
@@ -137,6 +147,7 @@ impl AppConfig {
         }
         self.people_columns = sanitize_columns(&self.people_columns);
         self.saved_searches = sanitize_saved_searches(std::mem::take(&mut self.saved_searches));
+        self.researcher_name = self.researcher_name.trim().chars().take(120).collect();
     }
 }
 

@@ -8,7 +8,7 @@
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Current schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 24;
 
 /// Tables shared by fresh databases and migrations.
 pub(super) const CORE_TABLES_SQL: &str = r#"
@@ -366,6 +366,37 @@ CREATE TABLE IF NOT EXISTS problem_dismissals (
 );
 "#;
 
+/// Immutable audit trail of committed saves and draft snapshots.
+pub(super) const AUDIT_LOGS_TABLE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id TEXT PRIMARY KEY,
+    tree_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    entity_label TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    diff_payload TEXT NOT NULL DEFAULT '{}',
+    explanation TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%S','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_category ON audit_logs(category);
+"#;
+
+/// Work-in-progress person edits that have not been committed or audited.
+pub(super) const PERSON_DRAFTS_TABLE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS person_drafts (
+    person_id TEXT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    base_payload TEXT NOT NULL,
+    base_updated_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"#;
+
 /// Additional names for a person.
 pub(super) const ALTERNATE_NAMES_TABLE_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS alternate_names (
@@ -563,7 +594,8 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v19_to_v20(conn)?;
         super::migrations::migrate_v20_to_v21(conn)?;
         super::migrations::migrate_v21_to_v22(conn)?;
-        return super::migrations::migrate_v22_to_v23(conn);
+        super::migrations::migrate_v22_to_v23(conn)?;
+        return super::migrations::migrate_v23_to_v24(conn);
     }
     if version < SCHEMA_VERSION {
         if version < 2 {
@@ -619,7 +651,8 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v19_to_v20(conn)?;
         super::migrations::migrate_v20_to_v21(conn)?;
         super::migrations::migrate_v21_to_v22(conn)?;
-        return super::migrations::migrate_v22_to_v23(conn);
+        super::migrations::migrate_v22_to_v23(conn)?;
+        return super::migrations::migrate_v23_to_v24(conn);
     }
     ensure_v16(conn)
 }

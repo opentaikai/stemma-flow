@@ -10,7 +10,7 @@ use rusqlite::{Connection, params};
 use super::{Citation, Event, Family, Person, init_db, open_connection};
 use crate::model::fact::builtin_facts;
 
-const TABLES: [&str; 28] = [
+const TABLES: [&str; 30] = [
     "people",
     "families",
     "family_children",
@@ -39,8 +39,10 @@ const TABLES: [&str; 28] = [
     "associations",
     "event_associations",
     "problem_dismissals",
+    "audit_logs",
+    "person_drafts",
 ];
-const INDEXES: [&str; 46] = [
+const INDEXES: [&str; 49] = [
     "idx_families_husband",
     "idx_families_wife",
     "idx_family_children_child",
@@ -87,6 +89,9 @@ const INDEXES: [&str; 46] = [
     "idx_associations_associate",
     "idx_event_associations_event",
     "idx_event_associations_associate",
+    "idx_audit_created",
+    "idx_audit_entity",
+    "idx_audit_category",
 ];
 
 struct Tree {
@@ -762,7 +767,7 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<
 fn new_database_is_schema_current() -> rusqlite::Result<()> {
     let conn = setup_test_db()?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -851,7 +856,7 @@ fn init_db_migrates_a_v2_database() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert!(has_column(&conn, "sources", "abbreviation")?);
     assert!(has_column(&conn, "sources", "footnote")?);
     assert!(has_column(&conn, "citations", "quality_certainty")?);
@@ -889,7 +894,7 @@ fn init_db_migrates_a_v1_database() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(scalar_count(&conn, "SELECT COUNT(*) FROM people")?, 2);
     assert_eq!(
         scalar_count(&conn, "SELECT COUNT(*) FROM source_templates")?,
@@ -957,7 +962,7 @@ fn init_db_migrates_a_v3_database() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(&conn, "SELECT COUNT(*) FROM source_templates")?,
         5
@@ -987,7 +992,7 @@ fn init_db_migrates_citation_attachments_to_current() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -1041,7 +1046,7 @@ fn init_db_migrates_fact_types_to_current() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert!(has_column(&conn, "fact_types", "scope")?);
     assert!(has_column(&conn, "fact_types", "kind")?);
     assert_eq!(
@@ -1092,7 +1097,7 @@ fn init_db_migrates_fact_roles_and_tags_to_v8() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -1148,7 +1153,7 @@ fn init_db_migrates_participants_to_current() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -1184,7 +1189,7 @@ fn init_db_migrates_privacy_flags_to_v10() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert!(has_column(&conn, "people", "private")?);
     assert!(has_column(&conn, "people", "living_override")?);
     assert!(has_column(&conn, "events", "private")?);
@@ -1201,7 +1206,7 @@ fn init_db_migrates_names_to_v11() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert!(has_column(&conn, "people", "name_prefix")?);
     assert!(has_column(&conn, "people", "name_suffix")?);
     assert_eq!(
@@ -1229,7 +1234,7 @@ fn init_db_migrates_tree_settings_and_notes_to_v17() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -1240,7 +1245,8 @@ fn init_db_migrates_tree_settings_and_notes_to_v17() -> rusqlite::Result<()> {
     );
     assert_eq!(
         scalar_count(&conn, "SELECT COUNT(*) FROM tree_settings")?,
-        0
+        1,
+        "only the seeded tree id remains"
     );
     Ok(())
 }
@@ -1267,7 +1273,7 @@ fn init_db_moves_legacy_notes_into_the_notes_table() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert!(!has_column(&conn, "people", "notes")?);
     assert!(!has_column(&conn, "citations", "notes")?);
     assert!(!has_column(&conn, "places", "notes")?);
@@ -1302,7 +1308,7 @@ fn init_db_migrates_associations_to_v14() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -1325,7 +1331,7 @@ fn init_db_migrates_event_associations_to_v17() -> rusqlite::Result<()> {
     init_db(&conn)?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -1346,7 +1352,11 @@ fn migration_versions_rerun_safely_to_current() -> rusqlite::Result<()> {
         conn.pragma_update(None, "user_version", version)?;
         init_db(&conn)?;
         let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        assert_eq!(current, 23, "version {version} upgrades to current");
+        assert_eq!(
+            current,
+            super::schema::SCHEMA_VERSION,
+            "version {version} upgrades to current"
+        );
         assert_eq!(
             scalar_count(
                 &conn,
@@ -1423,7 +1433,7 @@ fn init_db_migrates_albums_to_v22() -> rusqlite::Result<()> {
     )?;
     init_db(&conn)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     for table in ["albums", "album_media"] {
         assert_eq!(
             scalar_count(
@@ -1450,7 +1460,7 @@ fn init_db_migrates_geocode_cache_to_v21() -> rusqlite::Result<()> {
     )?;
     init_db(&conn)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert_eq!(
         scalar_count(
             &conn,
@@ -1473,7 +1483,7 @@ fn init_db_migrates_portraits_to_v23() -> rusqlite::Result<()> {
     )?;
     init_db(&conn)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert!(has_column(&conn, "people", "portrait_media_id")?);
     Ok(())
 }
@@ -1490,7 +1500,7 @@ fn init_db_migrates_parentage_and_problem_dismissals_to_v17() -> rusqlite::Resul
     )?;
     init_db(&conn)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    assert_eq!(version, 23);
+    assert_eq!(version, super::schema::SCHEMA_VERSION);
     assert!(has_column(&conn, "family_children", "pedigree")?);
     assert_eq!(
         scalar_count(
@@ -1534,7 +1544,7 @@ fn migrates_the_local_family_tree_db_when_present() -> rusqlite::Result<()> {
         assert!(before > 0, "the fixture must contain people");
         init_db(&conn)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        assert_eq!(version, 23);
+        assert_eq!(version, super::schema::SCHEMA_VERSION);
         let after: i64 = conn.query_row("SELECT COUNT(*) FROM people", [], |row| row.get(0))?;
         assert_eq!(after, before, "migration preserves every person");
     }
