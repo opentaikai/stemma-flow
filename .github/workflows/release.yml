@@ -1,0 +1,27 @@
+---
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: riccione/github-workflows/.github/workflows/rust-release.yml@7ed8a722bf3860061e17c1b84d0e1cf3a5a2fb5d
+    permissions:
+      contents: write
+      id-token: write
+    with:
+      bin_names: "stemma-flow"
+      build_musl: false
+      tag: ${{ github.ref_name }}
+      apt_packages: >-
+        pkg-config
+        libegl1-mesa-dev
+        libpipewire-0.3-dev
+        libgbm-dev
