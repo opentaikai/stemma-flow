@@ -55,6 +55,27 @@ pub fn truncate_name(name: &str, max_chars: usize) -> String {
     out
 }
 
+/// Shortens an owned `name` in place, avoiding the copy [`truncate_name`]
+/// makes. `format_name` already trims every piece, so no trim is needed.
+fn truncate_owned(mut name: String, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if name.chars().count() <= max_chars {
+        return name;
+    }
+    let cutoff = name
+        .char_indices()
+        .nth(max_chars - 1)
+        .map(|(index, _)| index)
+        .unwrap_or(name.len());
+    name.truncate(cutoff);
+    let trimmed = name.trim_end().len();
+    name.truncate(trimmed);
+    name.push('…');
+    name
+}
+
 pub(super) fn person_display_name(person: &Person, surname_first: bool) -> String {
     let full = crate::model::name::format_name(
         &person.name_prefix,
@@ -64,5 +85,29 @@ pub(super) fn person_display_name(person: &Person, surname_first: bool) -> Strin
         &person.name_suffix,
         surname_first,
     );
-    truncate_name(full.trim(), NAME_MAX_CHARS)
+    truncate_owned(full, NAME_MAX_CHARS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_owned_matches_borrowed_truncation() {
+        for name in [
+            "",
+            "Elsa",
+            "Anna Maria von Rosenfelt",
+            "  padded  ",
+            "Åsa Öberg",
+        ] {
+            for max_chars in [0, 1, 2, 3, 9, 16, 100] {
+                assert_eq!(
+                    truncate_owned(name.to_string(), max_chars),
+                    truncate_name(name, max_chars),
+                    "{name:?} at {max_chars}"
+                );
+            }
+        }
+    }
 }
