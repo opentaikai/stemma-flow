@@ -64,6 +64,12 @@ settings = "Einstellungen"
 appearance = "Darstellung"
 language = "Sprache"
 
+[about]
+title = "Über Stemma Flow"
+version = "Version {version}"
+project = "Projekt"
+license = "Lizenz"
+
 [common]
 actions = "Aktionen"
 cancel = "Abbrechen"
@@ -127,6 +133,9 @@ settings = "Einstellungen…"
 quit = "Beenden"
 surname_first = "Nachnamen zuerst"
 active_tree = "Aktiver Stammbaum: {name}"
+help = "Hilfe"
+about = "Über Stemma Flow…"
+report_bug = "Fehler melden…"
 
 [tabs]
 associations = "Assoziationen"
