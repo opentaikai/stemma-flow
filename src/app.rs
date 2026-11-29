@@ -526,6 +526,13 @@ impl StemmaApp {
         self.busy
     }
 
+    /// Marks the app busy from tests that exercise the save gate without
+    /// starting a real background job.
+    #[cfg(test)]
+    pub(crate) fn set_busy_for_test(&mut self, busy: bool) {
+        self.busy = busy;
+    }
+
     pub fn status(&self) -> &UiStatus {
         &self.status
     }
