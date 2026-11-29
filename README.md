@@ -31,10 +31,16 @@ exempt so a failing test still fails loudly.
 `src/db` is the local storage layer:
 
 - `db::open_connection(path)` opens a connection with the required pragmas:
-  `journal_mode = WAL` and `foreign_keys = ON`.
+  `journal_mode = WAL` (switched only when the file is not already WAL),
+  `foreign_keys = ON`, `synchronous = NORMAL` and a 5 s busy timeout.
+- Write paths use `db::write_transaction`, which starts `BEGIN IMMEDIATE`.
+  Taking the writer lock up front avoids `SQLITE_BUSY_SNAPSHOT`, an error the
+  busy timeout cannot retry, when a read-then-write transaction overlaps a
+  background commit.
 - The application keeps one UI-thread connection for the active tree;
   background jobs (import, export, backup, restore, geocoding) open their
-  own connections for the paths they work on.
+  own connections for the paths they work on. Profile saves are disabled
+  while a job owns the tree.
 - `db::init_db(&conn)` creates or upgrades the schema (36 tables, 50
   indexes) and records its version in `PRAGMA user_version` (currently 24):
   `people`, `alternate_names`, `tree_settings`, `notes`, `associations`, `families`, `family_children`, `repositories`, `sources`,
