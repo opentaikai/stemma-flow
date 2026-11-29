@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::db::people::{self, PersonDetails};
+use crate::db::{DbError, DbResult};
 
 /// A loaded draft and whether the live record changed since it was saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,18 +15,16 @@ pub struct PersonDraft {
 }
 
 /// Stores a draft snapshot without touching the live person.
-pub fn save(conn: &Connection, person_id: &str, details: &PersonDetails) -> Result<(), String> {
+pub fn save(conn: &Connection, person_id: &str, details: &PersonDetails) -> DbResult<()> {
     let current = people::load_person_details(conn, person_id)?
-        .ok_or_else(|| format!("no person with id {person_id}"))?;
-    let base_payload = serde_json::to_string(&current).map_err(|error| error.to_string())?;
-    let base_updated_at: String = conn
-        .query_row(
-            "SELECT updated_at FROM people WHERE id = ?1",
-            params![person_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    let payload = serde_json::to_string(details).map_err(|error| error.to_string())?;
+        .ok_or_else(|| DbError::not_found("person", person_id))?;
+    let base_payload = serde_json::to_string(&current)?;
+    let base_updated_at: String = conn.query_row(
+        "SELECT updated_at FROM people WHERE id = ?1",
+        params![person_id],
+        |row| row.get(0),
+    )?;
+    let payload = serde_json::to_string(details)?;
     conn.execute(
         "INSERT INTO person_drafts
          (person_id, payload, base_payload, base_updated_at)
@@ -36,13 +35,12 @@ pub fn save(conn: &Connection, person_id: &str, details: &PersonDetails) -> Resu
              base_updated_at = excluded.base_updated_at,
              updated_at = datetime('now')",
         params![person_id, payload, base_payload, base_updated_at],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Loads a person's draft, flagging a stale base record.
-pub fn load(conn: &Connection, person_id: &str) -> Result<Option<PersonDraft>, String> {
+pub fn load(conn: &Connection, person_id: &str) -> DbResult<Option<PersonDraft>> {
     let row: Option<(String, String, String)> = conn
         .query_row(
             "SELECT payload, base_payload, base_updated_at
@@ -50,18 +48,15 @@ pub fn load(conn: &Connection, person_id: &str) -> Result<Option<PersonDraft>, S
             params![person_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some((payload, base_payload, base_updated_at)) = row else {
         return Ok(None);
     };
-    let details: PersonDetails =
-        serde_json::from_str(&payload).map_err(|error| format!("invalid person draft: {error}"))?;
+    let details: PersonDetails = serde_json::from_str(&payload)
+        .map_err(|error| DbError::validation(format!("invalid person draft: {error}")))?;
     let current = people::load_person_details(conn, person_id)?;
     let stale = match current {
-        Some(current) => {
-            serde_json::to_string(&current).map_err(|error| error.to_string())? != base_payload
-        }
+        Some(current) => serde_json::to_string(&current)? != base_payload,
         None => true,
     };
     Ok(Some(PersonDraft {
@@ -73,12 +68,11 @@ pub fn load(conn: &Connection, person_id: &str) -> Result<Option<PersonDraft>, S
 }
 
 /// Removes a stored draft, if present.
-pub fn delete(conn: &Connection, person_id: &str) -> Result<(), String> {
+pub fn delete(conn: &Connection, person_id: &str) -> DbResult<()> {
     conn.execute(
         "DELETE FROM person_drafts WHERE person_id = ?1",
         params![person_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 

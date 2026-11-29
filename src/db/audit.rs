@@ -4,14 +4,14 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
 use uuid::Uuid;
 
-use crate::db::settings;
+use crate::db::{DbResult, settings};
 use crate::model::audit::{AuditEntry, AuditFilter, AuditLogRow};
 
 /// Inserts one audit entry using the current tree id.
-pub fn insert(conn: &Connection, entry: &AuditEntry) -> Result<(), String> {
+pub fn insert(conn: &Connection, entry: &AuditEntry) -> DbResult<()> {
     let tree_id = settings::tree_id(conn)?;
     let id = Uuid::new_v4().to_string();
-    let diff_payload = serde_json::to_string(&entry.diff).map_err(|error| error.to_string())?;
+    let diff_payload = serde_json::to_string(&entry.diff)?;
     conn.execute(
         "INSERT INTO audit_logs
          (id, tree_id, user_id, entity_type, entity_id, entity_label,
@@ -29,8 +29,7 @@ pub fn insert(conn: &Connection, entry: &AuditEntry) -> Result<(), String> {
             diff_payload,
             entry.explanation,
         ],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
@@ -39,7 +38,7 @@ pub fn list(
     conn: &Connection,
     filter: &AuditFilter,
     limit: Option<usize>,
-) -> Result<Vec<AuditLogRow>, String> {
+) -> DbResult<Vec<AuditLogRow>> {
     let (where_clause, mut values) = filter_sql(filter);
     let mut sql = format!(
         "SELECT id, tree_id, user_id, entity_type, entity_id, entity_label,
@@ -51,35 +50,30 @@ pub fn list(
         sql.push_str(" LIMIT ?");
         values.push(Value::Integer(limit as i64));
     }
-    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params_from_iter(values.iter()), |row| {
-            Ok(AuditLogRow {
-                id: row.get(0)?,
-                tree_id: row.get(1)?,
-                user_id: row.get(2)?,
-                entity_type: row.get(3)?,
-                entity_id: row.get(4)?,
-                entity_label: row.get(5)?,
-                action: row.get(6)?,
-                category: row.get(7)?,
-                diff_payload: row.get(8)?,
-                explanation: row.get(9)?,
-                created_at: row.get(10)?,
-            })
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(values.iter()), |row| {
+        Ok(AuditLogRow {
+            id: row.get(0)?,
+            tree_id: row.get(1)?,
+            user_id: row.get(2)?,
+            entity_type: row.get(3)?,
+            entity_id: row.get(4)?,
+            entity_label: row.get(5)?,
+            action: row.get(6)?,
+            category: row.get(7)?,
+            diff_payload: row.get(8)?,
+            explanation: row.get(9)?,
+            created_at: row.get(10)?,
         })
-        .map_err(|error| error.to_string())?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// Counts the rows matching `filter`.
-pub fn count(conn: &Connection, filter: &AuditFilter) -> Result<usize, String> {
+pub fn count(conn: &Connection, filter: &AuditFilter) -> DbResult<usize> {
     let (where_clause, values) = filter_sql(filter);
     let sql = format!("SELECT COUNT(*) FROM audit_logs{where_clause}");
-    let count: i64 = conn
-        .query_row(&sql, params_from_iter(values.iter()), |row| row.get(0))
-        .map_err(|error| error.to_string())?;
+    let count: i64 = conn.query_row(&sql, params_from_iter(values.iter()), |row| row.get(0))?;
     Ok(count as usize)
 }
 

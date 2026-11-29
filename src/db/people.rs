@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::db::Person;
+use crate::db::{DbError, DbResult, Person};
 use crate::model::audit::AuditEntry;
 
 /// The fields the inspector and watch list edit on a person.
@@ -137,9 +137,12 @@ pub struct VitalDates {
     pub death_events: usize,
 }
 
-pub(crate) fn normalize(details: &PersonDetails) -> Result<PersonDetails, String> {
+pub(crate) fn normalize(details: &PersonDetails) -> DbResult<PersonDetails> {
     if !matches!(details.gender.as_str(), "M" | "F" | "U") {
-        return Err(format!("unknown gender code {}", details.gender));
+        return Err(DbError::validation(format!(
+            "unknown gender code {}",
+            details.gender
+        )));
     }
     let mut normalized = details.clone();
     normalized.birth_date = normalize_date(details.birth_date.as_deref(), "Birth date")?;
@@ -150,34 +153,30 @@ pub(crate) fn normalize(details: &PersonDetails) -> Result<PersonDetails, String
 }
 
 /// Like [`normalize`], but requires a given name or surname.
-pub(crate) fn normalize_named(details: &PersonDetails) -> Result<PersonDetails, String> {
+pub(crate) fn normalize_named(details: &PersonDetails) -> DbResult<PersonDetails> {
     let normalized = normalize(details)?;
     if let Some(error) = normalized.name_error() {
-        return Err(error.to_string());
+        return Err(DbError::validation(error));
     }
     Ok(normalized)
 }
 
-fn normalize_date(value: Option<&str>, label: &str) -> Result<Option<String>, String> {
+fn normalize_date(value: Option<&str>, label: &str) -> DbResult<Option<String>> {
     let Some(text) = value.map(str::trim).filter(|text| !text.is_empty()) else {
         return Ok(None);
     };
     crate::model::date::canonicalize(text)
         .map(Some)
-        .map_err(|error| format!("{label}: {error}"))
-}
-
-fn to_err(error: rusqlite::Error) -> String {
-    error.to_string()
+        .map_err(|error| DbError::validation(format!("{label}: {error}")))
 }
 
 /// Writes a new person plus optional birth/death events, returning the id.
-pub fn insert_person(conn: &mut Connection, details: &PersonDetails) -> Result<String, String> {
+pub fn insert_person(conn: &mut Connection, details: &PersonDetails) -> DbResult<String> {
     let details = normalize(details)?;
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     let id = write_person(&tx, &details)?;
-    write_dates(&tx, &id, &details).map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    write_dates(&tx, &id, &details)?;
+    tx.commit()?;
     Ok(id)
 }
 
@@ -189,7 +188,7 @@ pub fn update_person(
     conn: &mut Connection,
     person_id: &str,
     details: &PersonDetails,
-) -> Result<(), String> {
+) -> DbResult<()> {
     update_person_audited(conn, person_id, details, None, None)
 }
 
@@ -203,66 +202,63 @@ pub fn update_person_audited(
     details: &PersonDetails,
     audit: Option<&AuditEntry>,
     expected_base: Option<&str>,
-) -> Result<(), String> {
+) -> DbResult<()> {
     let details = normalize_named(details)?;
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     if let Some(expected) = expected_base {
         let current = load_person_details(&tx, person_id)?
-            .ok_or_else(|| format!("no person with id {person_id}"))?;
-        let current = serde_json::to_string(&current).map_err(|error| error.to_string())?;
+            .ok_or_else(|| DbError::not_found("person", person_id))?;
+        let current = serde_json::to_string(&current)?;
         if current != expected {
-            return Err("record changed since the draft was saved".to_string());
+            return Err(DbError::conflict(
+                "record changed since the draft was saved",
+            ));
         }
     }
-    let changed = tx
-        .execute(
-            "UPDATE people SET given_name = ?1, middle_name = ?2, surname = ?3,
+    let changed = tx.execute(
+        "UPDATE people SET given_name = ?1, middle_name = ?2, surname = ?3,
              nickname = ?4, name_prefix = ?5, name_suffix = ?6, gender = ?7,
              updated_at = datetime('now')
              WHERE id = ?8",
-            params![
-                details.given_name,
-                details.middle_name,
-                details.surname,
-                details.nickname,
-                details.name_prefix,
-                details.name_suffix,
-                details.gender,
-                person_id
-            ],
-        )
-        .map_err(to_err)?;
+        params![
+            details.given_name,
+            details.middle_name,
+            details.surname,
+            details.nickname,
+            details.name_prefix,
+            details.name_suffix,
+            details.gender,
+            person_id
+        ],
+    )?;
     if changed == 0 {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     }
-    write_dates(&tx, person_id, &details).map_err(to_err)?;
+    write_dates(&tx, person_id, &details)?;
     if let Some(entry) = audit {
         crate::db::audit::insert(&tx, entry)?;
     }
     crate::db::drafts::delete(&tx, person_id)?;
-    tx.commit().map_err(to_err)?;
+    tx.commit()?;
     Ok(())
 }
 
 /// Deletes a person in one transaction: FK cascades remove their events,
 /// citations and child links, spouses detach with `SET NULL`, and
 /// families left with no spouse and no children are pruned.
-pub fn delete_person(conn: &mut Connection, person_id: &str) -> Result<(), String> {
-    let tx = super::write_transaction(conn).map_err(to_err)?;
-    let removed = tx
-        .execute("DELETE FROM people WHERE id = ?1", params![person_id])
-        .map_err(to_err)?;
+pub fn delete_person(conn: &mut Connection, person_id: &str) -> DbResult<()> {
+    let tx = super::write_transaction(conn)?;
+    let removed = tx.execute("DELETE FROM people WHERE id = ?1", params![person_id])?;
     if removed == 0 {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     }
     tx.execute(
         "DELETE FROM families
          WHERE husband_id IS NULL AND wife_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM family_children WHERE family_id = families.id)",
         [],
-    )
-    .map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -274,13 +270,13 @@ pub fn link_parent(
     child_id: &str,
     role: ParentRole,
     details: &PersonDetails,
-) -> Result<String, String> {
+) -> DbResult<String> {
     let details = normalize_named(details)?;
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     let parent_id = write_person(&tx, &details)?;
-    write_dates(&tx, &parent_id, &details).map_err(to_err)?;
-    attach_parent(&tx, child_id, &parent_id, role).map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    write_dates(&tx, &parent_id, &details)?;
+    attach_parent(&tx, child_id, &parent_id, role)?;
+    tx.commit()?;
     Ok(parent_id)
 }
 
@@ -290,13 +286,13 @@ pub fn link_spouse(
     conn: &mut Connection,
     person_id: &str,
     details: &PersonDetails,
-) -> Result<String, String> {
+) -> DbResult<String> {
     let details = normalize_named(details)?;
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     let spouse_id = write_person(&tx, &details)?;
-    write_dates(&tx, &spouse_id, &details).map_err(to_err)?;
-    create_spouse_family(&tx, person_id, &spouse_id).map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    write_dates(&tx, &spouse_id, &details)?;
+    create_spouse_family(&tx, person_id, &spouse_id)?;
+    tx.commit()?;
     Ok(spouse_id)
 }
 
@@ -307,13 +303,13 @@ pub fn link_child(
     conn: &mut Connection,
     person_id: &str,
     details: &PersonDetails,
-) -> Result<String, String> {
+) -> DbResult<String> {
     let details = normalize_named(details)?;
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     let child_id = write_person(&tx, &details)?;
-    write_dates(&tx, &child_id, &details).map_err(to_err)?;
-    attach_child(&tx, person_id, &child_id).map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    write_dates(&tx, &child_id, &details)?;
+    attach_child(&tx, person_id, &child_id)?;
+    tx.commit()?;
     Ok(child_id)
 }
 
@@ -324,31 +320,35 @@ pub fn link_existing_parent(
     child_id: &str,
     parent_id: &str,
     role: ParentRole,
-) -> Result<(), String> {
+) -> DbResult<()> {
     if child_id == parent_id {
-        return Err("a person cannot be their own parent".to_string());
+        return Err(DbError::validation("a person cannot be their own parent"));
     }
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     ensure_person(&tx, child_id)?;
     ensure_person(&tx, parent_id)?;
     let gender = person_gender(&tx, parent_id)?;
     match (role, gender.as_str()) {
         (ParentRole::Father, "F") => {
-            return Err("a female person can only be linked as Mother".to_string());
+            return Err(DbError::validation(
+                "a female person can only be linked as Mother",
+            ));
         }
         (ParentRole::Mother, "M") => {
-            return Err("a male person can only be linked as Father".to_string());
+            return Err(DbError::validation(
+                "a male person can only be linked as Father",
+            ));
         }
         _ => {}
     }
     if is_parent_of(&tx, parent_id, child_id)? {
-        return Err("that person is already a parent".to_string());
+        return Err(DbError::validation("that person is already a parent"));
     }
     if is_descendant(&tx, child_id, parent_id)? {
-        return Err("that link would create a cycle".to_string());
+        return Err(DbError::validation("that link would create a cycle"));
     }
-    attach_parent(&tx, child_id, parent_id, role).map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    attach_parent(&tx, child_id, parent_id, role)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -358,42 +358,38 @@ pub fn link_existing_spouse(
     conn: &mut Connection,
     person_id: &str,
     spouse_id: &str,
-) -> Result<(), String> {
+) -> DbResult<()> {
     if person_id == spouse_id {
-        return Err("a person cannot be their own spouse".to_string());
+        return Err(DbError::validation("a person cannot be their own spouse"));
     }
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     ensure_person(&tx, person_id)?;
     ensure_person(&tx, spouse_id)?;
     if are_spouses(&tx, person_id, spouse_id)? {
-        return Err("those people are already spouses".to_string());
+        return Err(DbError::validation("those people are already spouses"));
     }
-    attach_spouse_slot_or_family(&tx, person_id, spouse_id).map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    attach_spouse_slot_or_family(&tx, person_id, spouse_id)?;
+    tx.commit()?;
     Ok(())
 }
 
 /// Links an existing person as `parent_id`'s child, rejecting self links,
 /// duplicates and cycles.
-pub fn link_existing_child(
-    conn: &mut Connection,
-    parent_id: &str,
-    child_id: &str,
-) -> Result<(), String> {
+pub fn link_existing_child(conn: &mut Connection, parent_id: &str, child_id: &str) -> DbResult<()> {
     if parent_id == child_id {
-        return Err("a person cannot be their own child".to_string());
+        return Err(DbError::validation("a person cannot be their own child"));
     }
-    let tx = super::write_transaction(conn).map_err(to_err)?;
+    let tx = super::write_transaction(conn)?;
     ensure_person(&tx, parent_id)?;
     ensure_person(&tx, child_id)?;
     if is_parent_of(&tx, parent_id, child_id)? {
-        return Err("that person is already a child".to_string());
+        return Err(DbError::validation("that person is already a child"));
     }
     if is_descendant(&tx, child_id, parent_id)? {
-        return Err("that link would create a cycle".to_string());
+        return Err(DbError::validation("that link would create a cycle"));
     }
-    attach_child(&tx, parent_id, child_id).map_err(to_err)?;
-    tx.commit().map_err(to_err)?;
+    attach_child(&tx, parent_id, child_id)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -516,31 +512,29 @@ fn attach_spouse_slot_or_family(
     create_spouse_family(conn, person_id, spouse_id)
 }
 
-fn ensure_person(conn: &Connection, person_id: &str) -> Result<(), String> {
+fn ensure_person(conn: &Connection, person_id: &str) -> DbResult<()> {
     let found: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM people WHERE id = ?1",
             params![person_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(to_err)?;
+        .optional()?;
     found
         .map(|_| ())
-        .ok_or_else(|| format!("no person with id {person_id}"))
+        .ok_or_else(|| DbError::not_found("person", person_id))
 }
 
-fn person_gender(conn: &Connection, person_id: &str) -> Result<String, String> {
-    conn.query_row(
+fn person_gender(conn: &Connection, person_id: &str) -> DbResult<String> {
+    Ok(conn.query_row(
         "SELECT gender FROM people WHERE id = ?1",
         params![person_id],
         |row| row.get(0),
-    )
-    .map_err(to_err)
+    )?)
 }
 
 /// Whether `parent_id` already appears as a parent in a family of `child_id`.
-fn is_parent_of(conn: &Connection, parent_id: &str, child_id: &str) -> Result<bool, String> {
+fn is_parent_of(conn: &Connection, parent_id: &str, child_id: &str) -> DbResult<bool> {
     let found: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM families f
@@ -550,12 +544,11 @@ fn is_parent_of(conn: &Connection, parent_id: &str, child_id: &str) -> Result<bo
             params![parent_id, child_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(to_err)?;
+        .optional()?;
     Ok(found.is_some())
 }
 
-fn are_spouses(conn: &Connection, left: &str, right: &str) -> Result<bool, String> {
+fn are_spouses(conn: &Connection, left: &str, right: &str) -> DbResult<bool> {
     let found: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM families
@@ -565,13 +558,12 @@ fn are_spouses(conn: &Connection, left: &str, right: &str) -> Result<bool, Strin
             params![left, right],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(to_err)?;
+        .optional()?;
     Ok(found.is_some())
 }
 
 /// Whether `person_id` is reachable as a descendant of `ancestor_id`.
-fn is_descendant(conn: &Connection, ancestor_id: &str, person_id: &str) -> Result<bool, String> {
+fn is_descendant(conn: &Connection, ancestor_id: &str, person_id: &str) -> DbResult<bool> {
     let found: Option<i64> = conn
         .query_row(
             "WITH RECURSIVE descendants(id) AS (
@@ -589,8 +581,7 @@ fn is_descendant(conn: &Connection, ancestor_id: &str, person_id: &str) -> Resul
             params![ancestor_id, person_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(to_err)?;
+        .optional()?;
     Ok(found.is_some())
 }
 
@@ -688,7 +679,7 @@ pub fn load_vital_dates_for(
     )
 }
 
-fn write_person(conn: &Connection, details: &PersonDetails) -> Result<String, String> {
+fn write_person(conn: &Connection, details: &PersonDetails) -> DbResult<String> {
     let id = Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO people
@@ -705,8 +696,7 @@ fn write_person(conn: &Connection, details: &PersonDetails) -> Result<String, St
             details.name_suffix,
             details.gender
         ],
-    )
-    .map_err(to_err)?;
+    )?;
     Ok(id)
 }
 
@@ -973,7 +963,7 @@ mod tests {
         )
         .expect_err("bad gender fails");
         assert!(
-            error.contains("gender"),
+            error.to_string().contains("gender"),
             "message names the problem: {error}"
         );
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM people"), 0);
@@ -1016,7 +1006,7 @@ mod tests {
         )
         .expect_err("impossible date fails");
         assert!(
-            error.contains("Birth date"),
+            error.to_string().contains("Birth date"),
             "message names the field: {error}"
         );
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM people"), 0);
@@ -1029,7 +1019,7 @@ mod tests {
         let edited = PersonDetails::new("Ada", "", "King", "", "F", None, Some("soon".to_string()));
         let error = update_person(&mut conn, &id, &edited).expect_err("bad death date fails");
         assert!(
-            error.contains("Death date"),
+            error.to_string().contains("Death date"),
             "message names the field: {error}"
         );
     }
@@ -1102,7 +1092,16 @@ mod tests {
         let mut conn = connection();
         let error =
             update_person(&mut conn, "ghost", &details("Ada", "F")).expect_err("missing id fails");
-        assert!(error.contains("no person"), "message says why: {error}");
+        assert!(
+            matches!(
+                error,
+                DbError::NotFound {
+                    entity: "person",
+                    ref id
+                } if id == "ghost"
+            ),
+            "message says why: {error}"
+        );
     }
 
     #[test]
@@ -1453,16 +1452,16 @@ mod tests {
 
         let error = link_existing_parent(&mut conn, &child, &father, ParentRole::Father)
             .expect_err("duplicate rejected");
-        assert!(error.contains("already a parent"), "{error}");
+        assert!(error.to_string().contains("already a parent"), "{error}");
 
         let self_link = link_existing_parent(&mut conn, &child, &child, ParentRole::Father)
             .expect_err("self link rejected");
-        assert!(self_link.contains("own parent"), "{self_link}");
+        assert!(self_link.to_string().contains("own parent"), "{self_link}");
 
         let mother = insert_person(&mut conn, &details("Mama", "F")).expect("mother");
         let mismatch = link_existing_parent(&mut conn, &child, &mother, ParentRole::Father)
             .expect_err("gender mismatch rejected");
-        assert!(mismatch.contains("Mother"), "{mismatch}");
+        assert!(mismatch.to_string().contains("Mother"), "{mismatch}");
     }
 
     #[test]
@@ -1475,7 +1474,7 @@ mod tests {
 
         let error = link_existing_parent(&mut conn, &parent, &child, ParentRole::Father)
             .expect_err("cycle rejected");
-        assert!(error.contains("cycle"), "{error}");
+        assert!(error.to_string().contains("cycle"), "{error}");
     }
 
     #[test]
@@ -1489,10 +1488,13 @@ mod tests {
 
         let duplicate =
             link_existing_child(&mut conn, &parent, &child).expect_err("duplicate rejected");
-        assert!(duplicate.contains("already a child"), "{duplicate}");
+        assert!(
+            duplicate.to_string().contains("already a child"),
+            "{duplicate}"
+        );
 
         let cycle = link_existing_child(&mut conn, &child, &parent).expect_err("cycle rejected");
-        assert!(cycle.contains("cycle"), "{cycle}");
+        assert!(cycle.to_string().contains("cycle"), "{cycle}");
     }
 
     #[test]
@@ -1505,10 +1507,10 @@ mod tests {
         assert_eq!(family_count(&conn), 1);
         let error =
             link_existing_spouse(&mut conn, &person, &spouse).expect_err("duplicate rejected");
-        assert!(error.contains("already spouses"), "{error}");
+        assert!(error.to_string().contains("already spouses"), "{error}");
         let self_link =
             link_existing_spouse(&mut conn, &person, &person).expect_err("self rejected");
-        assert!(self_link.contains("own spouse"), "{self_link}");
+        assert!(self_link.to_string().contains("own spouse"), "{self_link}");
 
         let single = insert_person(&mut conn, &details("Solo", "M")).expect("single");
         let partner = insert_person(&mut conn, &details("Other", "F")).expect("partner");
@@ -1553,7 +1555,7 @@ mod tests {
         blank.surname = String::new();
 
         let error = update_person(&mut conn, &id, &blank).expect_err("blank name rejected");
-        assert!(error.contains("first or last name"), "{error}");
+        assert!(error.to_string().contains("first or last name"), "{error}");
         let stored: String = conn
             .query_row(
                 "SELECT given_name FROM people WHERE id = ?1",
@@ -1572,11 +1574,11 @@ mod tests {
 
         let error = link_parent(&mut conn, &child, ParentRole::Father, &blank)
             .expect_err("blank parent rejected");
-        assert!(error.contains("first or last name"), "{error}");
+        assert!(error.to_string().contains("first or last name"), "{error}");
         let error = link_spouse(&mut conn, &child, &blank).expect_err("blank spouse rejected");
-        assert!(error.contains("first or last name"), "{error}");
+        assert!(error.to_string().contains("first or last name"), "{error}");
         let error = link_child(&mut conn, &child, &blank).expect_err("blank child rejected");
-        assert!(error.contains("first or last name"), "{error}");
+        assert!(error.to_string().contains("first or last name"), "{error}");
         assert_eq!(
             count(&conn, "SELECT COUNT(*) FROM people"),
             1,
@@ -1675,7 +1677,10 @@ mod tests {
             Some(draft.base_payload.as_str()),
         )
         .expect_err("stale base is rejected");
-        assert!(error.contains("changed since the draft"));
+        assert!(
+            matches!(error, DbError::Conflict(_)),
+            "message says why: {error}"
+        );
         assert_eq!(
             crate::db::audit::count(&conn, &crate::model::audit::AuditFilter::default())
                 .expect("count"),
@@ -1704,10 +1709,7 @@ mod tests {
 }
 
 /// Loads a person's editable profile together with their birth and death data.
-pub fn load_person_details(
-    conn: &Connection,
-    person_id: &str,
-) -> Result<Option<PersonDetails>, String> {
+pub fn load_person_details(conn: &Connection, person_id: &str) -> DbResult<Option<PersonDetails>> {
     let row = conn
         .query_row(
             "SELECT given_name, middle_name, surname, nickname,
@@ -1730,12 +1732,11 @@ pub fn load_person_details(
                 })
             },
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some(mut details) = row else {
         return Ok(None);
     };
-    let vitals = load_vital_dates_for(conn, person_id).map_err(|error| error.to_string())?;
+    let vitals = load_vital_dates_for(conn, person_id)?;
     details.birth_date = vitals.birth;
     details.birth_place = vitals.birth_place;
     details.death_date = vitals.death;
@@ -1758,26 +1759,22 @@ pub struct PersonExtras {
 }
 
 /// Loads grouped People-list extras for every person.
-pub fn load_person_extras(conn: &Connection) -> Result<HashMap<String, PersonExtras>, String> {
+pub fn load_person_extras(conn: &Connection) -> DbResult<HashMap<String, PersonExtras>> {
     let mut extras: HashMap<String, PersonExtras> = HashMap::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT person_id, body, COUNT(*) OVER (PARTITION BY person_id)
+    let mut stmt = conn.prepare(
+        "SELECT person_id, body, COUNT(*) OVER (PARTITION BY person_id)
              FROM notes WHERE person_id IS NOT NULL
              ORDER BY person_id, sort_order, rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    })?;
     for row in rows {
-        let (person_id, body, _) = row.map_err(|error| error.to_string())?;
+        let (person_id, body, _) = row?;
         let entry = extras.entry(person_id).or_default();
         if entry.notes_preview.is_none() {
             entry.notes_preview = Some(body.clone());
@@ -1788,29 +1785,25 @@ pub fn load_person_extras(conn: &Connection) -> Result<HashMap<String, PersonExt
         entry.notes_text.push_str(&body);
     }
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT person_id, prefix, given_name, middle_name, surname, suffix, nickname
+    let mut stmt = conn.prepare(
+        "SELECT person_id, prefix, given_name, middle_name, surname, suffix, nickname
              FROM alternate_names ORDER BY person_id, sort_order, rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                crate::model::name::full_name(
-                    &row.get::<_, String>(1)?,
-                    &row.get::<_, String>(2)?,
-                    &row.get::<_, String>(3)?,
-                    &row.get::<_, String>(4)?,
-                    &row.get::<_, String>(5)?,
-                ),
-                row.get::<_, String>(6)?,
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            crate::model::name::full_name(
+                &row.get::<_, String>(1)?,
+                &row.get::<_, String>(2)?,
+                &row.get::<_, String>(3)?,
+                &row.get::<_, String>(4)?,
+                &row.get::<_, String>(5)?,
+            ),
+            row.get::<_, String>(6)?,
+        ))
+    })?;
     for row in rows {
-        let (person_id, name, nickname) = row.map_err(|error| error.to_string())?;
+        let (person_id, name, nickname) = row?;
         let entry = extras.entry(person_id).or_default();
         if !entry.alternate_names.is_empty() {
             entry.alternate_names.push(' ');
@@ -1844,14 +1837,12 @@ pub fn load_person_extras(conn: &Connection) -> Result<HashMap<String, PersonExt
             "associations",
         ),
     ] {
-        let mut stmt = conn.prepare(column).map_err(|error| error.to_string())?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .map_err(|error| error.to_string())?;
+        let mut stmt = conn.prepare(column)?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
         for row in rows {
-            let (person_id, count) = row.map_err(|error| error.to_string())?;
+            let (person_id, count) = row?;
             let entry = extras.entry(person_id).or_default();
             match field {
                 "events" => entry.event_count = count,
@@ -1864,39 +1855,31 @@ pub fn load_person_extras(conn: &Connection) -> Result<HashMap<String, PersonExt
         }
     }
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT e.person_id, COUNT(DISTINCT cl.citation_id)
+    let mut stmt = conn.prepare(
+        "SELECT e.person_id, COUNT(DISTINCT cl.citation_id)
              FROM events e JOIN citation_links cl ON cl.event_id = e.id
              WHERE e.person_id IS NOT NULL GROUP BY e.person_id",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
     for row in rows {
-        let (person_id, count) = row.map_err(|error| error.to_string())?;
+        let (person_id, count) = row?;
         extras.entry(person_id).or_default().citation_count += count;
     }
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, COUNT(DISTINCT cl.citation_id)
+    let mut stmt = conn.prepare(
+        "SELECT p.id, COUNT(DISTINCT cl.citation_id)
              FROM people p
              JOIN families f ON f.husband_id = p.id OR f.wife_id = p.id
              JOIN events e ON e.family_id = f.id
              JOIN citation_links cl ON cl.event_id = e.id
              GROUP BY p.id",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
     for row in rows {
-        let (person_id, count) = row.map_err(|error| error.to_string())?;
+        let (person_id, count) = row?;
         extras.entry(person_id).or_default().citation_count += count;
     }
     Ok(extras)

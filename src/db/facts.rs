@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::db::participants::EventParticipant;
+use crate::db::{DbError, DbResult};
 use crate::model::fact::{FactKind, FactScope, builtin_facts};
 
 /// A stored fact type.
@@ -132,7 +133,7 @@ impl FactLookup {
 }
 
 /// Loads a DB-backed lookup for GEDCOM.
-pub fn load_fact_lookup(conn: &Connection) -> Result<FactLookup, String> {
+pub fn load_fact_lookup(conn: &Connection) -> DbResult<FactLookup> {
     Ok(FactLookup {
         rows: load_fact_types(conn)?,
     })
@@ -172,14 +173,12 @@ pub fn seed_fact_types(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Loads the fact catalogue ordered by category and label.
-pub fn load_fact_types(conn: &Connection) -> Result<Vec<FactTypeRow>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT key, label, category, gedcom_tag, scope, kind, is_builtin
+pub fn load_fact_types(conn: &Connection) -> DbResult<Vec<FactTypeRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT key, label, category, gedcom_tag, scope, kind, is_builtin
              FROM fact_types
              ORDER BY category COLLATE NOCASE, label COLLATE NOCASE, key",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             let scope: String = row.get(4)?;
@@ -193,10 +192,8 @@ pub fn load_fact_types(conn: &Connection) -> Result<Vec<FactTypeRow>, String> {
                 kind: parse_kind(&kind),
                 is_builtin: row.get::<_, i64>(6)? != 0,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -246,7 +243,7 @@ pub fn suggested_key(label: &str) -> String {
     }
 }
 
-fn unique_key(conn: &Connection, label: &str) -> Result<String, String> {
+fn unique_key(conn: &Connection, label: &str) -> DbResult<String> {
     let base = suggested_key(label);
     let mut candidate = base.clone();
     let mut suffix = 2;
@@ -257,8 +254,7 @@ fn unique_key(conn: &Connection, label: &str) -> Result<String, String> {
                 params![candidate],
                 |row| row.get::<_, i64>(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         if exists.is_none() {
             return Ok(candidate);
         }
@@ -267,36 +263,39 @@ fn unique_key(conn: &Connection, label: &str) -> Result<String, String> {
     }
 }
 
-fn validate_tag(tag: &str) -> Result<String, String> {
-    let tag = clean_text(tag).ok_or_else(|| "GEDCOM tag is required".to_string())?;
+fn validate_tag(tag: &str) -> DbResult<String> {
+    let tag = clean_text(tag).ok_or_else(|| DbError::validation("GEDCOM tag is required"))?;
     if tag.len() > 31 {
-        return Err("GEDCOM tag must be at most 31 characters".to_string());
+        return Err(DbError::validation(
+            "GEDCOM tag must be at most 31 characters",
+        ));
     }
     let mut chars = tag.chars();
     let Some(first) = chars.next() else {
-        return Err("GEDCOM tag is required".to_string());
+        return Err(DbError::validation("GEDCOM tag is required"));
     };
     if !(first.is_ascii_alphabetic() || first == '_') {
-        return Err("GEDCOM tag must start with a letter or underscore".to_string());
+        return Err(DbError::validation(
+            "GEDCOM tag must start with a letter or underscore",
+        ));
     }
     if !tag
         .chars()
         .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
     {
-        return Err("GEDCOM tag must use uppercase letters, digits and underscores".to_string());
+        return Err(DbError::validation(
+            "GEDCOM tag must use uppercase letters, digits and underscores",
+        ));
     }
     Ok(tag)
 }
 
-fn save_roles_tx(
-    conn: &Connection,
-    fact_type_key: &str,
-    roles: &[FactRoleDraft],
-) -> Result<(), String> {
+fn save_roles_tx(conn: &Connection, fact_type_key: &str, roles: &[FactRoleDraft]) -> DbResult<()> {
     let mut used: HashSet<String> = HashSet::new();
     let mut final_roles: Vec<(String, String)> = Vec::with_capacity(roles.len());
     for role in roles {
-        let label = clean_text(&role.label).ok_or_else(|| "Role label is required".to_string())?;
+        let label =
+            clean_text(&role.label).ok_or_else(|| DbError::validation("Role label is required"))?;
         let role_key = match role
             .key
             .as_deref()
@@ -305,7 +304,7 @@ fn save_roles_tx(
         {
             Some(key) => {
                 if !used.insert(key.to_string()) {
-                    return Err(format!("role key {key} is duplicated"));
+                    return Err(DbError::validation(format!("role key {key} is duplicated")));
                 }
                 key.to_string()
             }
@@ -332,60 +331,52 @@ fn save_roles_tx(
     }
 
     let final_keys: HashSet<&str> = final_roles.iter().map(|(key, _)| key.as_str()).collect();
-    let mut stmt = conn
-        .prepare("SELECT role_key FROM fact_type_roles WHERE fact_type_key = ?1")
-        .map_err(|error| error.to_string())?;
+    let mut stmt = conn.prepare("SELECT role_key FROM fact_type_roles WHERE fact_type_key = ?1")?;
     let existing = stmt
-        .query_map(params![fact_type_key], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map(params![fact_type_key], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
     for key in existing {
         if final_keys.contains(key.as_str()) {
             continue;
         }
-        let used: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM event_participants ep
+        let used: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM event_participants ep
                  JOIN events e ON e.id = ep.event_id
                  WHERE e.event_type = ?1 AND ep.role_key = ?2",
-                params![fact_type_key, key],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
+            params![fact_type_key, key],
+            |row| row.get(0),
+        )?;
         if used > 0 {
-            return Err(format!("role {key} is used by {used} participants"));
+            return Err(DbError::validation(format!(
+                "role {key} is used by {used} participants"
+            )));
         }
     }
 
     conn.execute(
         "DELETE FROM fact_type_roles WHERE fact_type_key = ?1",
         params![fact_type_key],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     for (index, (role_key, label)) in final_roles.iter().enumerate() {
         conn.execute(
             "INSERT INTO fact_type_roles (fact_type_key, role_key, label, sort_order)
              VALUES (?1, ?2, ?3, ?4)",
             params![fact_type_key, role_key, label, index as i64],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
     Ok(())
 }
 
 /// Lists the fact catalogue with role and event counts.
-pub fn list_fact_type_summaries(conn: &Connection) -> Result<Vec<FactTypeSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT f.key, f.label, f.category, f.gedcom_tag, f.scope, f.kind, f.is_builtin,
+pub fn list_fact_type_summaries(conn: &Connection) -> DbResult<Vec<FactTypeSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT f.key, f.label, f.category, f.gedcom_tag, f.scope, f.kind, f.is_builtin,
                     (SELECT COUNT(*) FROM fact_type_roles r WHERE r.fact_type_key = f.key),
                     (SELECT COUNT(*) FROM events e WHERE e.event_type = f.key)
              FROM fact_types f
              ORDER BY f.label COLLATE NOCASE, f.key",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             let scope: String = row.get(4)?;
@@ -401,15 +392,13 @@ pub fn list_fact_type_summaries(conn: &Connection) -> Result<Vec<FactTypeSummary
                 role_count: row.get(7)?,
                 event_count: row.get(8)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads one fact type and its roles.
-pub fn load_fact_type(conn: &Connection, key: &str) -> Result<Option<FactTypeRecord>, String> {
+pub fn load_fact_type(conn: &Connection, key: &str) -> DbResult<Option<FactTypeRecord>> {
     let record = conn
         .query_row(
             "SELECT key, label, category, gedcom_tag, scope, kind, is_builtin
@@ -430,17 +419,14 @@ pub fn load_fact_type(conn: &Connection, key: &str) -> Result<Option<FactTypeRec
                 })
             },
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some(mut record) = record else {
         return Ok(None);
     };
-    let mut stmt = conn
-        .prepare(
-            "SELECT role_key, label, sort_order FROM fact_type_roles
+    let mut stmt = conn.prepare(
+        "SELECT role_key, label, sort_order FROM fact_type_roles
              WHERE fact_type_key = ?1 ORDER BY sort_order, role_key",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let roles = stmt
         .query_map(params![key], |row| {
             Ok(FactTypeRole {
@@ -448,20 +434,19 @@ pub fn load_fact_type(conn: &Connection, key: &str) -> Result<Option<FactTypeRec
                 label: row.get(1)?,
                 sort_order: row.get(2)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     record.roles = roles;
     Ok(Some(record))
 }
 
 /// Inserts or updates a custom fact type and its roles.
-pub fn save_fact_type(conn: &mut Connection, draft: &FactTypeDraft) -> Result<String, String> {
-    let label = clean_text(&draft.label).ok_or_else(|| "Fact label is required".to_string())?;
+pub fn save_fact_type(conn: &mut Connection, draft: &FactTypeDraft) -> DbResult<String> {
+    let label =
+        clean_text(&draft.label).ok_or_else(|| DbError::validation("Fact label is required"))?;
     let category = clean_text(&draft.category);
     let tag = validate_tag(&draft.gedcom_tag)?;
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn)?;
 
     let key = if let Some(key) = draft.key.as_deref() {
         let builtin: Option<i64> = tx
@@ -470,12 +455,15 @@ pub fn save_fact_type(conn: &mut Connection, draft: &FactTypeDraft) -> Result<St
                 params![key],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         match builtin {
-            Some(1) => return Err("Built-in fact types cannot be edited".to_string()),
+            Some(1) => {
+                return Err(DbError::validation("Built-in fact types cannot be edited"));
+            }
             Some(_) => key.to_string(),
-            None => return Err(format!("no fact type with key {key}")),
+            None => {
+                return Err(DbError::validation(format!("no fact type with key {key}")));
+            }
         }
     } else {
         unique_key(&tx, &label)?
@@ -487,27 +475,26 @@ pub fn save_fact_type(conn: &mut Connection, draft: &FactTypeDraft) -> Result<St
             params![tag, key],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if let Some(other) = duplicate {
-        return Err(format!("GEDCOM tag {tag} is already used by {other}"));
+        return Err(DbError::conflict(format!(
+            "GEDCOM tag {tag} is already used by {other}"
+        )));
     }
 
-    let updated = tx
-        .execute(
-            "UPDATE fact_types
+    let updated = tx.execute(
+        "UPDATE fact_types
              SET label = ?1, category = ?2, gedcom_tag = ?3, scope = ?4, kind = ?5
              WHERE key = ?6 AND is_builtin = 0",
-            params![
-                label,
-                category,
-                tag,
-                draft.scope.as_str(),
-                draft.kind.as_str(),
-                key
-            ],
-        )
-        .map_err(|error| error.to_string())?;
+        params![
+            label,
+            category,
+            tag,
+            draft.scope.as_str(),
+            draft.kind.as_str(),
+            key
+        ],
+    )?;
     if updated == 0 {
         tx.execute(
             "INSERT INTO fact_types
@@ -521,20 +508,15 @@ pub fn save_fact_type(conn: &mut Connection, draft: &FactTypeDraft) -> Result<St
                 draft.scope.as_str(),
                 draft.kind.as_str()
             ],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
     save_roles_tx(&tx, &key, &draft.roles)?;
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(key)
 }
 
 /// Finds a role by label or creates it for an imported witness.
-pub fn ensure_role_label(
-    conn: &Connection,
-    fact_type_key: &str,
-    label: &str,
-) -> Result<String, String> {
+pub fn ensure_role_label(conn: &Connection, fact_type_key: &str, label: &str) -> DbResult<String> {
     let label = clean_text(label).unwrap_or_else(|| "Witness".to_string());
     let exists: Option<i64> = conn
         .query_row(
@@ -542,21 +524,19 @@ pub fn ensure_role_label(
             params![fact_type_key],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if exists.is_none() {
-        return Err(format!("no fact type with key {fact_type_key}"));
+        return Err(DbError::validation(format!(
+            "no fact type with key {fact_type_key}"
+        )));
     }
-    let mut stmt = conn
-        .prepare("SELECT role_key, label FROM fact_type_roles WHERE fact_type_key = ?1")
-        .map_err(|error| error.to_string())?;
+    let mut stmt =
+        conn.prepare("SELECT role_key, label FROM fact_type_roles WHERE fact_type_key = ?1")?;
     let roles = stmt
         .query_map(params![fact_type_key], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
     if let Some((key, _)) = roles
         .iter()
@@ -579,72 +559,66 @@ pub fn ensure_role_label(
         candidate = format!("{base}_{suffix}");
         suffix += 1;
     }
-    let sort_order: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM fact_type_roles
+    let sort_order: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM fact_type_roles
              WHERE fact_type_key = ?1",
-            params![fact_type_key],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+        params![fact_type_key],
+        |row| row.get(0),
+    )?;
     conn.execute(
         "INSERT INTO fact_type_roles (fact_type_key, role_key, label, sort_order)
          VALUES (?1, ?2, ?3, ?4)",
         params![fact_type_key, candidate, label, sort_order],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(candidate)
 }
 
 /// Replaces the roles of any fact type, including built-ins.
-pub fn save_fact_roles(
-    conn: &mut Connection,
-    key: &str,
-    roles: &[FactRoleDraft],
-) -> Result<(), String> {
+pub fn save_fact_roles(conn: &mut Connection, key: &str, roles: &[FactRoleDraft]) -> DbResult<()> {
     let exists: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM fact_types WHERE key = ?1",
             params![key],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if exists.is_none() {
-        return Err(format!("no fact type with key {key}"));
+        return Err(DbError::validation(format!("no fact type with key {key}")));
     }
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn)?;
     save_roles_tx(&tx, key, roles)?;
-    tx.commit().map_err(|error| error.to_string())
+    Ok(tx.commit()?)
 }
 
 /// Deletes a custom fact type when no events use it.
-pub fn delete_fact_type(conn: &mut Connection, key: &str) -> Result<(), String> {
+pub fn delete_fact_type(conn: &mut Connection, key: &str) -> DbResult<()> {
     let builtin: Option<i64> = conn
         .query_row(
             "SELECT is_builtin FROM fact_types WHERE key = ?1",
             params![key],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     match builtin {
-        Some(1) => return Err("Built-in fact types cannot be deleted".to_string()),
+        Some(1) => {
+            return Err(DbError::validation("Built-in fact types cannot be deleted"));
+        }
         Some(_) => {}
-        None => return Err(format!("no fact type with key {key}")),
+        None => {
+            return Err(DbError::validation(format!("no fact type with key {key}")));
+        }
     }
-    let events: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM events WHERE event_type = ?1",
-            params![key],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+    let events: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM events WHERE event_type = ?1",
+        params![key],
+        |row| row.get(0),
+    )?;
     if events > 0 {
-        return Err(format!("{events} events still use this fact type"));
+        return Err(DbError::conflict(format!(
+            "{events} events still use this fact type"
+        )));
     }
-    conn.execute("DELETE FROM fact_types WHERE key = ?1", params![key])
-        .map_err(|error| error.to_string())?;
+    conn.execute("DELETE FROM fact_types WHERE key = ?1", params![key])?;
     Ok(())
 }
 
@@ -652,13 +626,12 @@ pub fn delete_fact_type(conn: &mut Connection, key: &str) -> Result<(), String> 
 pub fn load_person_facts(
     conn: &Connection,
     surname_first: bool,
-) -> Result<HashMap<String, Vec<PersonFact>>, String> {
+) -> DbResult<HashMap<String, Vec<PersonFact>>> {
     let participants = load_participants_map(conn, surname_first)?;
     let mut facts: HashMap<String, Vec<PersonFact>> = HashMap::new();
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT e.person_id, e.id, e.event_type,
+    let mut stmt = conn.prepare(
+        "SELECT e.person_id, e.id, e.event_type,
                     COALESCE(f.label, e.event_type), e.date, p.name, e.description
              FROM events e
              LEFT JOIN fact_types f ON f.key = e.event_type
@@ -668,38 +641,34 @@ pub fn load_person_facts(
                     OR EXISTS (SELECT 1 FROM event_participants ep
                                WHERE ep.event_id = e.id))
              ORDER BY e.person_id, e.event_type, e.date, e.rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                PersonFact {
-                    event_id: row.get(1)?,
-                    event_type: row.get(2)?,
-                    label: row.get(3)?,
-                    date: row.get(4)?,
-                    place: row.get(5)?,
-                    value: row.get(6)?,
-                    role: None,
-                    principal: None,
-                    principal_id: None,
-                    participants: Vec::new(),
-                },
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            PersonFact {
+                event_id: row.get(1)?,
+                event_type: row.get(2)?,
+                label: row.get(3)?,
+                date: row.get(4)?,
+                place: row.get(5)?,
+                value: row.get(6)?,
+                role: None,
+                principal: None,
+                principal_id: None,
+                participants: Vec::new(),
+            },
+        ))
+    })?;
     for row in rows {
-        let (person_id, mut fact) = row.map_err(|error| error.to_string())?;
+        let (person_id, mut fact) = row?;
         if let Some(event_participants) = participants.get(&fact.event_id) {
             fact.participants = event_participants.clone();
         }
         facts.entry(person_id).or_default().push(fact);
     }
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT ep.person_id, e.id, e.event_type,
+    let mut stmt = conn.prepare(
+        "SELECT ep.person_id, e.id, e.event_type,
                     COALESCE(f.label, e.event_type), e.date, pl.name, e.description,
                     COALESCE(r.label, ep.role_key),
                     e.person_id, person.name_prefix, person.given_name,
@@ -722,62 +691,59 @@ pub fn load_person_facts(
              WHERE ep.person_id IS NOT NULL
                AND (e.person_id IS NULL OR e.person_id <> ep.person_id)
              ORDER BY ep.person_id, e.event_type, e.date, e.rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            let event_person = display_name(
-                row.get(9)?,
-                row.get(10)?,
-                row.get(11)?,
-                row.get(12)?,
-                row.get(13)?,
-                surname_first,
-            );
-            let husband = display_name(
-                row.get(16)?,
-                row.get(17)?,
-                row.get(18)?,
-                row.get(19)?,
-                row.get(20)?,
-                surname_first,
-            );
-            let wife = display_name(
-                row.get(22)?,
-                row.get(23)?,
-                row.get(24)?,
-                row.get(25)?,
-                row.get(26)?,
-                surname_first,
-            );
-            let principal = if event_person.is_some() {
-                event_person
-            } else {
-                match (husband.as_deref(), wife.as_deref()) {
-                    (Some(husband), Some(wife)) => Some(format!("{husband} & {wife}")),
-                    (Some(name), None) | (None, Some(name)) => Some(name.to_string()),
-                    (None, None) => Some("Family".to_string()),
-                }
-            };
-            Ok((
-                row.get::<_, String>(0)?,
-                PersonFact {
-                    event_id: row.get(1)?,
-                    event_type: row.get(2)?,
-                    label: row.get(3)?,
-                    date: row.get(4)?,
-                    place: row.get(5)?,
-                    value: row.get(6)?,
-                    role: row.get(7)?,
-                    principal,
-                    principal_id: row.get(8)?,
-                    participants: Vec::new(),
-                },
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let event_person = display_name(
+            row.get(9)?,
+            row.get(10)?,
+            row.get(11)?,
+            row.get(12)?,
+            row.get(13)?,
+            surname_first,
+        );
+        let husband = display_name(
+            row.get(16)?,
+            row.get(17)?,
+            row.get(18)?,
+            row.get(19)?,
+            row.get(20)?,
+            surname_first,
+        );
+        let wife = display_name(
+            row.get(22)?,
+            row.get(23)?,
+            row.get(24)?,
+            row.get(25)?,
+            row.get(26)?,
+            surname_first,
+        );
+        let principal = if event_person.is_some() {
+            event_person
+        } else {
+            match (husband.as_deref(), wife.as_deref()) {
+                (Some(husband), Some(wife)) => Some(format!("{husband} & {wife}")),
+                (Some(name), None) | (None, Some(name)) => Some(name.to_string()),
+                (None, None) => Some("Family".to_string()),
+            }
+        };
+        Ok((
+            row.get::<_, String>(0)?,
+            PersonFact {
+                event_id: row.get(1)?,
+                event_type: row.get(2)?,
+                label: row.get(3)?,
+                date: row.get(4)?,
+                place: row.get(5)?,
+                value: row.get(6)?,
+                role: row.get(7)?,
+                principal,
+                principal_id: row.get(8)?,
+                participants: Vec::new(),
+            },
+        ))
+    })?;
     for row in rows {
-        let (person_id, mut fact) = row.map_err(|error| error.to_string())?;
+        let (person_id, mut fact) = row?;
         if let Some(event_participants) = participants.get(&fact.event_id) {
             fact.participants = event_participants.clone();
         }
@@ -798,10 +764,9 @@ pub fn load_person_facts(
 fn load_participants_map(
     conn: &Connection,
     surname_first: bool,
-) -> Result<HashMap<String, Vec<EventParticipant>>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT ep.event_id, ep.person_id, p.name_prefix, p.given_name,
+) -> DbResult<HashMap<String, Vec<EventParticipant>>> {
+    let mut stmt = conn.prepare(
+        "SELECT ep.event_id, ep.person_id, p.name_prefix, p.given_name,
                     p.middle_name, p.surname, p.name_suffix,
                     ep.role_key, COALESCE(r.label, ep.role_key), ep.sort_order
              FROM event_participants ep
@@ -811,33 +776,30 @@ fn load_participants_map(
                  ON r.fact_type_key = e.event_type AND r.role_key = ep.role_key
              ORDER BY ep.event_id, ep.sort_order, p.surname COLLATE NOCASE,
                       p.given_name COLLATE NOCASE, ep.person_id",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                EventParticipant {
-                    person_id: row.get(1)?,
-                    person_name: display_name(
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        surname_first,
-                    )
-                    .unwrap_or_else(|| "(unnamed)".to_string()),
-                    role_key: row.get(7)?,
-                    role_label: row.get(8)?,
-                    sort_order: row.get(9)?,
-                },
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            EventParticipant {
+                person_id: row.get(1)?,
+                person_name: display_name(
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    surname_first,
+                )
+                .unwrap_or_else(|| "(unnamed)".to_string()),
+                role_key: row.get(7)?,
+                role_label: row.get(8)?,
+                sort_order: row.get(9)?,
+            },
+        ))
+    })?;
     let mut participants: HashMap<String, Vec<EventParticipant>> = HashMap::new();
     for row in rows {
-        let (event_id, participant) = row.map_err(|error| error.to_string())?;
+        let (event_id, participant) = row?;
         participants.entry(event_id).or_default().push(participant);
     }
     Ok(participants)
@@ -1069,7 +1031,7 @@ mod tests {
         )
         .expect("event insert");
         let error = delete_fact_type(&mut conn, &key).expect_err("used type is blocked");
-        assert!(error.contains("1 events"), "{error}");
+        assert!(error.to_string().contains("1 events"), "{error}");
         conn.execute("DELETE FROM events", [])
             .expect("event delete");
         delete_fact_type(&mut conn, &key).expect("custom fact deletes");
@@ -1154,7 +1116,7 @@ mod tests {
         .expect("participant saves");
 
         let error = save_fact_roles(&mut conn, "BIRTH", &[]).expect_err("used role blocked");
-        assert!(error.contains("1 participants"), "{error}");
+        assert!(error.to_string().contains("1 participants"), "{error}");
         save_fact_roles(
             &mut conn,
             "BIRTH",

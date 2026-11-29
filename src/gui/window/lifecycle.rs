@@ -43,10 +43,10 @@ struct LoadedData {
     settings: TreeSettings,
 }
 
-fn load_scene_data(conn: &Connection) -> Result<LoadedData, String> {
-    let tree = db::load_family_tree(conn).map_err(|error| error.to_string())?;
-    let dates = db::people::load_vital_dates(conn).map_err(|error| error.to_string())?;
-    let marriages = db::load_marriage_details(conn).map_err(|error| error.to_string())?;
+fn load_scene_data(conn: &Connection) -> Result<LoadedData, db::DbError> {
+    let tree = db::load_family_tree(conn)?;
+    let dates = db::people::load_vital_dates(conn)?;
+    let marriages = db::load_marriage_details(conn)?;
     let mut settings = db::settings::load_tree_settings(conn)?;
     if let Some(root) = settings.root_person_id.as_deref()
         && !tree.people.iter().any(|person| person.id == root)
@@ -134,19 +134,17 @@ impl TreeWindow {
         let loaded = self.app.with_conn(|conn| {
             ids.iter()
                 .map(|id| {
-                    let person = crate::db::people::load_person(conn, id)
-                        .map_err(|error| error.to_string())?
-                        .ok_or_else(|| format!("no person with id {id}"))?;
-                    let vitals = crate::db::people::load_vital_dates_for(conn, id)
-                        .map_err(|error| error.to_string())?;
+                    let person = crate::db::people::load_person(conn, id)?
+                        .ok_or_else(|| db::DbError::not_found("person", id))?;
+                    let vitals = crate::db::people::load_vital_dates_for(conn, id)?;
                     Ok((person, vitals))
                 })
-                .collect::<Result<Vec<_>, String>>()
+                .collect::<Result<Vec<_>, db::DbError>>()
         });
         let loaded = match loaded {
             Ok(loaded) => loaded,
-            Err(message) => {
-                self.app.set_status(UiStatus::Error(message));
+            Err(error) => {
+                self.app.set_status(UiStatus::Error(error.to_string()));
                 self.reload_rows();
                 return;
             }
@@ -225,9 +223,9 @@ impl TreeWindow {
         let data = match active.as_deref() {
             Some(path) => match self.app.with_conn(load_scene_data) {
                 Ok(data) => data,
-                Err(message) => {
+                Err(error) => {
                     self.app.set_status(UiStatus::Error(format!(
-                        "Could not load {}: {message}",
+                        "Could not load {}: {error}",
                         path.display()
                     )));
                     self.seen_db = active;

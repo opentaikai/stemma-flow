@@ -7,6 +7,7 @@ pub mod bookmarks;
 pub mod citations;
 pub mod dataclean;
 pub mod drafts;
+mod error;
 pub mod events;
 pub mod facts;
 pub mod find;
@@ -33,6 +34,7 @@ pub mod sources;
 pub mod statistics;
 pub mod tasks;
 
+pub use error::{DbError, DbResult};
 pub use models::{Citation, Event, Family, Person};
 pub use schema::init_db;
 

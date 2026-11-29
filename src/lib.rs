@@ -17,6 +17,7 @@ pub mod app;
 pub mod backup;
 pub mod config;
 pub mod db;
+pub mod error;
 pub mod gedcom;
 pub mod geocode;
 pub mod gui;
@@ -24,3 +25,5 @@ pub mod i18n;
 pub mod media_path;
 pub mod model;
 pub mod report;
+
+pub use error::AppError;
