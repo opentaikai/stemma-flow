@@ -34,6 +34,8 @@ unsafe_code = "forbid"
 [lints.clippy]
 # Tests may unwrap and panic; production targets may not (see `src/lib.rs`).
 unwrap_used = "deny"
+# Write into the destination buffer instead of allocating a throwaway String.
+format_push_string = "warn"
 expect_used = "deny"
 panic = "deny"
 unreachable = "deny"

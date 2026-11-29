@@ -1,5 +1,7 @@
 //! Rendering the inspector panel: framed cards and the profile editors.
 
+use std::fmt::Write as _;
+
 use crate::gui::citations::{self, CitationsEvent, CitationsState};
 use crate::gui::names::{self, NamesEvent, NamesState};
 
@@ -677,10 +679,8 @@ pub fn show(
                                 ));
                             }
                             if !marriage_facts.is_empty() {
-                                text.push_str(&format!(
-                                    " \u{00b7} {}",
-                                    marriage_facts.join(" \u{00b7} ")
-                                ));
+                                let _ =
+                                    write!(text, " \u{00b7} {}", marriage_facts.join(" \u{00b7} "));
                             }
                         }
                         let event_id = relative

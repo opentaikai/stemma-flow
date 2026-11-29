@@ -1,6 +1,7 @@
 // Build-time failures must be loud; build scripts are not shipped code.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -24,10 +25,11 @@ fn main() {
             .and_then(|stem| stem.to_str())
             .expect("locale filename");
         let absolute = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        generated.push_str(&format!(
-            "    ({code:?}, include_str!(r#\"{}\"#)),\n",
+        let _ = writeln!(
+            generated,
+            "    ({code:?}, include_str!(r#\"{}\"#)),",
             absolute.display()
-        ));
+        );
         let _ = Path::new(&path);
     }
     generated.push_str("];\n");
