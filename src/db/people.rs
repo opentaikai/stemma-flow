@@ -1735,15 +1735,11 @@ pub fn load_person_details(
     let Some(mut details) = row else {
         return Ok(None);
     };
-    if let Some(vitals) = load_vital_dates(conn)
-        .map_err(|error| error.to_string())?
-        .get(person_id)
-    {
-        details.birth_date = vitals.birth.clone();
-        details.birth_place = vitals.birth_place.clone();
-        details.death_date = vitals.death.clone();
-        details.death_place = vitals.death_place.clone();
-    }
+    let vitals = load_vital_dates_for(conn, person_id).map_err(|error| error.to_string())?;
+    details.birth_date = vitals.birth;
+    details.birth_place = vitals.birth_place;
+    details.death_date = vitals.death;
+    details.death_place = vitals.death_place;
     Ok(Some(details))
 }
 
