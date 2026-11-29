@@ -217,7 +217,7 @@ pub fn save_event_participants(
     event_id: &str,
     participants: &[ParticipantDraft],
 ) -> Result<(), String> {
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     let context = load_event_context(&tx, event_id, false)?
         .ok_or_else(|| format!("no event with id {event_id}"))?;
     let roles: std::collections::HashSet<&str> = context

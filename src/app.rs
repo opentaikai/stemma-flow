@@ -862,7 +862,7 @@ impl StemmaApp {
     /// Writes coordinates from approved geocoding results.
     pub fn apply_geocode_results(&mut self, results: &[GeocodeResult]) -> Result<usize, String> {
         let mut conn = self.conn_mut()?;
-        let tx = conn.transaction().map_err(|error| error.to_string())?;
+        let tx = db::write_transaction(&mut conn).map_err(|error| error.to_string())?;
         let mut changed = 0;
         for result in results {
             if let Some((latitude, longitude)) = result.coordinates() {

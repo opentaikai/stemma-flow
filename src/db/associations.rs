@@ -277,7 +277,7 @@ pub fn save_association(conn: &mut Connection, draft: &AssociationDraft) -> Resu
         return Err("choose a person to associate".to_string());
     }
     let relationship = clean_relationship(&draft.relationship);
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     for id in [&draft.person_id, &draft.associate_id] {
         let exists: Option<i64> = tx
             .query_row("SELECT 1 FROM people WHERE id = ?1", params![id], |row| {

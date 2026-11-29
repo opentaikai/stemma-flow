@@ -264,8 +264,7 @@ pub fn move_album_media(
     if before_id == Some(media_id) {
         return Ok(());
     }
-    let tx = conn
-        .unchecked_transaction()
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
         .map_err(|error| error.to_string())?;
     let mut ids: Vec<String> = {
         let mut stmt = tx

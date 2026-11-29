@@ -150,7 +150,7 @@ pub fn save_repository(conn: &mut Connection, draft: &RepositoryDraft) -> Result
         }
     }
 
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     for link in &draft.links {
         let exists = tx
             .query_row(

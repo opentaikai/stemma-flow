@@ -38,7 +38,7 @@ pub fn apply_plan(
     plan: &DataCleanPlan,
     selection: &DataCleanSelection,
 ) -> Result<DataCleanReport, String> {
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
     let mut report = DataCleanReport::default();
 
     for cleanup in &plan.names {
