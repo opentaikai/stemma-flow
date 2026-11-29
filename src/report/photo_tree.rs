@@ -1,5 +1,6 @@
 //! Printable ancestor photo chart.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::gui::layout::TreeScene;
@@ -85,7 +86,7 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
     let map_y = |value: f32| value - bounds.min.y + padding;
 
     html.push_str("<main class=\"chart\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ");
-    html.push_str(&format!("{width:.1} {height:.1}"));
+    let _ = write!(html, "{width:.1} {height:.1}");
     html.push_str("\" role=\"img\" aria-label=\"");
     html.push_str(&escape_html(&report.title));
     html.push_str("\">");
@@ -128,9 +129,10 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let y = map_y(node.bounds.min.y);
         let w = node.bounds.width();
         let h = node.bounds.height();
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<g class=\"card\"><rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"8\" />"
-        ));
+        );
         let show_photo = report.include_photos;
         let photo_x = x + 8.0;
         let photo_y = y + 8.0;
@@ -144,26 +146,30 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
             if let Some(photo) = person.and_then(|person| person.photo.as_deref())
                 && let Some(uri) = image_data_uri(photo)
             {
-                html.push_str(&format!(
+                let _ = write!(
+                    html,
                     "<defs><clipPath id=\"photo-{index}\"><rect x=\"{photo_x:.1}\" y=\"{photo_y:.1}\" width=\"{photo_size:.1}\" height=\"{photo_size:.1}\" rx=\"6\" /></clipPath></defs>"
-                ));
-                html.push_str(&format!(
+                );
+                let _ = write!(
+                    html,
                     "<image href=\"{}\" x=\"{photo_x:.1}\" y=\"{photo_y:.1}\" width=\"{photo_size:.1}\" height=\"{photo_size:.1}\" preserveAspectRatio=\"xMidYMid slice\" clip-path=\"url(#photo-{index})\" />",
                     escape_html(&uri)
-                ));
+                );
             } else {
-                html.push_str(&format!(
+                let _ = write!(
+                    html,
                     "<rect x=\"{photo_x:.1}\" y=\"{photo_y:.1}\" width=\"{photo_size:.1}\" height=\"{photo_size:.1}\" rx=\"6\" fill=\"#e2e8f0\" />"
-                ));
+                );
                 let initial = person
                     .map(|person| first_letter(&person.name))
                     .unwrap_or_default();
-                html.push_str(&format!(
+                let _ = write!(
+                    html,
                     "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" class=\"initial\">{}</text>",
                     photo_x + photo_size / 2.0,
                     photo_y + photo_size / 2.0 + 4.0,
                     escape_html(&initial)
-                ));
+                );
             }
         }
         let number = person.and_then(|person| person.number);
@@ -173,45 +179,50 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
             text_x
         };
         if let Some(number) = number {
-            html.push_str(&format!(
+            let _ = write!(
+                html,
                 "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"number\">{number}</text>",
                 y + 20.0
-            ));
+            );
         }
         let name = person
             .map(|person| truncate(&person.name, if report.show_places { 22 } else { 26 }))
             .unwrap_or_else(|| node.display_name.clone());
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<text x=\"{name_x:.1}\" y=\"{:.1}\" class=\"name\">{}</text>",
             y + 20.0,
             escape_html(&name)
-        ));
+        );
         if let Some(person) = person {
             if report.show_places {
                 let birth = event_line("b.", &person.birth, &person.birth_place);
                 let death = event_line("d.", &person.death, &person.death_place);
                 if !birth.is_empty() {
-                    html.push_str(&format!(
+                    let _ = write!(
+                        html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
                         y + 34.0,
                         escape_html(&birth)
-                    ));
+                    );
                 }
                 if !death.is_empty() {
-                    html.push_str(&format!(
+                    let _ = write!(
+                        html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
                         y + 47.0,
                         escape_html(&death)
-                    ));
+                    );
                 }
             } else {
                 let dates = dates(&person.birth, &person.death);
                 if !dates.is_empty() {
-                    html.push_str(&format!(
+                    let _ = write!(
+                        html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
                         y + 40.0,
                         escape_html(&dates)
-                    ));
+                    );
                 }
             }
         }

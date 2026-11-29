@@ -1,6 +1,7 @@
 //! Print-only header, footer, margin and font decoration for report HTML.
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 
 use crate::model::print_profile::{PrintProfile, PrintProfiles, ReportKind};
 use crate::report::html::escape_html;
@@ -40,17 +41,19 @@ pub fn apply(
     }
     let mut style = String::from("<style id=\"stemma-print-options\">");
     if let Some(margin) = profile.margin_mm {
-        style.push_str(&format!("@page {{ margin: {margin}mm; }}"));
+        let _ = write!(style, "@page {{ margin: {margin}mm; }}");
     }
     if let Some(family) = profile.font.css_family() {
-        style.push_str(&format!(
+        let _ = write!(
+            style,
             "body, p, li, td, th {{ font-family: {family}; }} svg text {{ font-family: {family}; }}"
-        ));
+        );
     }
     if let Some(size) = profile.font_size_pt {
-        style.push_str(&format!(
+        let _ = write!(
+            style,
             "body {{ font-size: {size}pt; }} p, li, td, th {{ font-size: {size}pt; }}"
-        ));
+        );
     }
     let header = template(&profile.header, kind, tree, date);
     let footer = template(&profile.footer, kind, tree, date);
