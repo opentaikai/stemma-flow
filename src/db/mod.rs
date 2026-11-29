@@ -2,9 +2,11 @@
 
 pub mod albums;
 pub mod associations;
+pub mod audit;
 pub mod bookmarks;
 pub mod citations;
 pub mod dataclean;
+pub mod drafts;
 pub mod events;
 pub mod facts;
 pub mod find;

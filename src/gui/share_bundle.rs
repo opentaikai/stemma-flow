@@ -9,17 +9,26 @@ use crate::i18n::tr;
 pub struct ShareBundleState {
     pub open: bool,
     pub name: String,
+    pub include_audit: bool,
+}
+
+/// What the dialog asks the shell to create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareBundleRequest {
+    pub name: String,
+    pub include_audit: bool,
 }
 
 impl ShareBundleState {
     pub fn open_with(&mut self, name: String) {
         self.open = true;
         self.name = name;
+        self.include_audit = false;
     }
 }
 
 /// Draws the share bundle options window, returning the bundle name.
-pub fn show(ctx: &Context, state: &mut ShareBundleState) -> Option<String> {
+pub fn show(ctx: &Context, state: &mut ShareBundleState) -> Option<ShareBundleRequest> {
     if !state.open {
         return None;
     }
@@ -39,6 +48,12 @@ pub fn show(ctx: &Context, state: &mut ShareBundleState) -> Option<String> {
             });
             ui.label(RichText::new(tr("share_bundle.folder_hint")).weak().small());
             ui.label(RichText::new(tr("share_bundle.privacy")).weak().small());
+            ui.checkbox(&mut state.include_audit, tr("share_bundle.include_audit"));
+            ui.label(
+                RichText::new(tr("share_bundle.include_audit_hint"))
+                    .weak()
+                    .small(),
+            );
             ui.horizontal(|ui| {
                 let name = state.name.trim();
                 if ui
@@ -49,7 +64,10 @@ pub fn show(ctx: &Context, state: &mut ShareBundleState) -> Option<String> {
                     .clicked()
                 {
                     state.open = false;
-                    event = Some(name.to_string());
+                    event = Some(ShareBundleRequest {
+                        name: name.to_string(),
+                        include_audit: state.include_audit,
+                    });
                 }
                 if ui.button(tr("common.cancel")).clicked() {
                     state.open = false;

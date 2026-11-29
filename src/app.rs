@@ -63,6 +63,9 @@ use crate::db::tasks::{
 use crate::gedcom::{ExportOptions, ImportReport, export_to_gedcom_with_bases};
 use crate::geocode;
 use crate::gui::dialogs;
+use crate::model::audit::{
+    AuditAction, AuditEntry, AuditExportFormat, AuditFilter, AuditInput, AuditLogRow, person_diff,
+};
 use crate::model::book::BookDefinition;
 use crate::model::dataclean::{DataCleanPlan, build_plan};
 use crate::model::geocode::{GeocodeReport, GeocodeRequest, GeocodeResult};
@@ -72,6 +75,7 @@ use crate::model::search_replace::{ReplacePlan, ReplaceRequest};
 use crate::model::source_template::SourceTemplate;
 use crate::report::administrative::AdministrativeReport;
 use crate::report::ahnentafel_list::AhnentafelListReport;
+use crate::report::audit::{self as audit_report, AuditReport};
 use crate::report::book::BookReport;
 use crate::report::calendar::CalendarReport;
 use crate::report::cleanup::CleanupReport;
@@ -123,6 +127,11 @@ pub enum JobEvent {
         path: PathBuf,
         bytes: usize,
         tasks: usize,
+    },
+    AuditLogExported {
+        path: PathBuf,
+        bytes: usize,
+        rows: usize,
     },
     GroupRosterExported {
         path: PathBuf,
@@ -397,6 +406,11 @@ enum Job {
         backup_first: bool,
     },
     ResearchLog(Box<ResearchLogReport>),
+    AuditLog {
+        filter: AuditFilter,
+        tree_name: String,
+        format: AuditExportFormat,
+    },
     GroupRoster(Box<GroupRosterReport>),
     PhotoTree(Box<PhotoTreeReport>),
     Scrapbook(Box<ScrapbookReport>),
@@ -419,6 +433,7 @@ enum Job {
     Website(Box<WebsiteReport>),
     ShareBundle {
         name: String,
+        include_audit: bool,
     },
     Svg {
         default_name: String,
@@ -645,6 +660,23 @@ impl StemmaApp {
         self.begin(Job::ResearchLog(Box::new(report)), self.active_db.clone());
     }
 
+    /// Writes the filtered change history as HTML, PDF or CSV on a worker thread.
+    pub fn begin_audit_log_export(
+        &mut self,
+        filter: AuditFilter,
+        tree_name: String,
+        format: AuditExportFormat,
+    ) {
+        self.begin(
+            Job::AuditLog {
+                filter,
+                tree_name,
+                format,
+            },
+            self.active_db.clone(),
+        );
+    }
+
     /// Writes a print-ready HTML group roster on a worker thread.
     pub fn begin_group_roster_export(&mut self, report: GroupRosterReport) {
         self.begin(Job::GroupRoster(Box::new(report)), self.active_db.clone());
@@ -772,8 +804,14 @@ impl StemmaApp {
     }
 
     /// Writes a portable folder share bundle on a worker thread.
-    pub fn begin_share_bundle(&mut self, name: String) {
-        self.begin(Job::ShareBundle { name }, self.active_db.clone());
+    pub fn begin_share_bundle(&mut self, name: String, include_audit: bool) {
+        self.begin(
+            Job::ShareBundle {
+                name,
+                include_audit,
+            },
+            self.active_db.clone(),
+        );
     }
 
     /// Starts a cache-first place geocoding batch.
@@ -963,6 +1001,90 @@ impl StemmaApp {
             &[("name", details.display_name())],
         ));
         Ok(())
+    }
+
+    /// Applies an audited profile update; audit mode must be enabled.
+    pub fn edit_person_audited(
+        &mut self,
+        person_id: &str,
+        details: &PersonDetails,
+        input: AuditInput,
+        expected_base: Option<String>,
+    ) -> Result<(), String> {
+        let audit_mode = self.with_conn(db::settings::audit_mode)?;
+        if !audit_mode {
+            return self.edit_person(person_id, details);
+        }
+        if !input.can_commit() {
+            return Err("a change explanation is required".to_string());
+        }
+        let previous = self.with_conn(|conn| {
+            people::load_person_details(conn, person_id)?
+                .ok_or_else(|| format!("no person with id {person_id}"))
+        })?;
+        let entry = AuditEntry {
+            user_id: crate::model::audit::author(&input.user_id),
+            entity_type: "person".to_string(),
+            entity_id: person_id.to_string(),
+            entity_label: details.display_name(),
+            action: AuditAction::Updated,
+            category: input.category,
+            explanation: input.explanation.trim().to_string(),
+            diff: person_diff(&previous, details),
+        };
+        {
+            let mut conn = self.conn_mut()?;
+            people::update_person_audited(
+                &mut conn,
+                person_id,
+                details,
+                Some(&entry),
+                expected_base.as_deref(),
+            )?;
+        }
+        self.mark_people_changed([person_id.to_string()]);
+        self.set_status(UiStatus::success_args(
+            "status.person_saved",
+            &[("name", details.display_name())],
+        ));
+        Ok(())
+    }
+
+    /// Stores a person's work-in-progress edit without touching the live record.
+    pub fn save_person_draft(
+        &self,
+        person_id: &str,
+        details: &PersonDetails,
+    ) -> Result<(), String> {
+        self.with_conn(|conn| db::drafts::save(conn, person_id, details))
+    }
+
+    /// Loads a stored person draft, if any.
+    pub fn person_draft(&self, person_id: &str) -> Result<Option<db::drafts::PersonDraft>, String> {
+        self.with_conn(|conn| db::drafts::load(conn, person_id))
+    }
+
+    /// Removes a stored person draft.
+    pub fn delete_person_draft(&self, person_id: &str) -> Result<(), String> {
+        self.with_conn(|conn| db::drafts::delete(conn, person_id))
+    }
+
+    /// Enables or disables the audit-mode requirement for the active tree.
+    pub fn set_audit_mode(&self, enabled: bool) -> Result<(), String> {
+        self.with_conn(|conn| db::settings::set_audit_mode(conn, enabled))
+    }
+
+    /// Loads audit rows and the total count for a filter.
+    pub fn load_audit_logs(
+        &self,
+        filter: &AuditFilter,
+        limit: Option<usize>,
+    ) -> Result<(Vec<AuditLogRow>, usize), String> {
+        self.with_conn(|conn| {
+            let rows = db::audit::list(conn, filter, limit)?;
+            let total = db::audit::count(conn, filter)?;
+            Ok((rows, total))
+        })
     }
 
     /// Creates a new parent of `child_id` under `role` in one step.
@@ -2055,6 +2177,7 @@ impl StemmaApp {
             Job::Restore => RunningJob::ChoosingRestoreSource,
             Job::Maintenance { .. } => RunningJob::RunningMaintenance,
             Job::ResearchLog(_)
+            | Job::AuditLog { .. }
             | Job::GroupRoster(_)
             | Job::PhotoTree(_)
             | Job::Scrapbook(_)
@@ -2142,6 +2265,11 @@ impl StemmaApp {
             JobEvent::ResearchLogExported { path, bytes, tasks } => {
                 report_status(ReportKind::ResearchLog, path, bytes, tasks)
             }
+            JobEvent::AuditLogExported {
+                path: _,
+                bytes: _,
+                rows,
+            } => UiStatus::success_args("status.audit_log_exported", &[("rows", rows.to_string())]),
             JobEvent::GroupRosterExported {
                 path,
                 bytes,
@@ -2512,6 +2640,68 @@ impl Job {
                         }
                         Err(message) => JobEvent::Failed(message),
                     },
+                }
+            }
+            Job::AuditLog {
+                filter,
+                tree_name,
+                format,
+            } => {
+                let Some(db_path) = db_path else {
+                    return JobEvent::Failed("No tree is open".to_string());
+                };
+                let timestamp = match backup::timestamp_suffix() {
+                    Ok(timestamp) => timestamp,
+                    Err(message) => return JobEvent::Failed(message),
+                };
+                let default_name = audit_report::file_name(&tree_name, &timestamp);
+                let directory = db_path.parent();
+                let path = match format {
+                    AuditExportFormat::Csv => dialogs::prompt_csv_path(&default_name, directory),
+                    AuditExportFormat::Html | AuditExportFormat::Pdf => {
+                        let report_format = if format == AuditExportFormat::Pdf {
+                            ReportFormat::Pdf
+                        } else {
+                            ReportFormat::Html
+                        };
+                        dialogs::prompt_report_path(&default_name, directory, report_format)
+                    }
+                };
+                let Some(dest) = path else {
+                    return JobEvent::Cancelled;
+                };
+                let conn = match db::open_connection(&db_path) {
+                    Ok(conn) => conn,
+                    Err(error) => return JobEvent::Failed(error.to_string()),
+                };
+                let rows = match db::audit::list(&conn, &filter, None) {
+                    Ok(rows) => rows,
+                    Err(message) => return JobEvent::Failed(message),
+                };
+                let report = AuditReport {
+                    tree_name,
+                    generated_at: backup::timestamp_text()
+                        .unwrap_or_else(|_| "unknown".to_string()),
+                    filter,
+                    rows,
+                };
+                let result = match format {
+                    AuditExportFormat::Csv => audit_report::write_csv(&dest, &report),
+                    AuditExportFormat::Html | AuditExportFormat::Pdf => {
+                        let html = audit_report::render_html(&report);
+                        crate::report::output::write(&dest, &html)
+                    }
+                };
+                match result {
+                    Ok(bytes) => {
+                        let _ = open::that(&dest);
+                        JobEvent::AuditLogExported {
+                            path: dest,
+                            bytes,
+                            rows: report.rows.len(),
+                        }
+                    }
+                    Err(message) => JobEvent::Failed(message),
                 }
             }
             Job::GroupRoster(report) => {
@@ -2973,7 +3163,10 @@ impl Job {
                     },
                 }
             }
-            Job::ShareBundle { name } => {
+            Job::ShareBundle {
+                name,
+                include_audit,
+            } => {
                 let Some(db_path) = db_path else {
                     return JobEvent::Failed("No tree is open".to_string());
                 };
@@ -2984,7 +3177,7 @@ impl Job {
                     Ok(timestamp) => timestamp,
                     Err(message) => return JobEvent::Failed(message),
                 };
-                match backup::share_folder(&db_path, &parent, &name, &timestamp) {
+                match backup::share_folder(&db_path, &parent, &name, &timestamp, include_audit) {
                     Ok(report) => {
                         let _ = open::that(&report.path);
                         JobEvent::ShareBundleExported {

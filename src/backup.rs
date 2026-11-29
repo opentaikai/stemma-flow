@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
@@ -26,7 +26,7 @@ const DATABASE_ENTRY: &str = "tree.db";
 /// Marker stored in share-bundle manifests.
 pub const SHARE_FORMAT: &str = "stemma-flow-share";
 /// Current share-bundle manifest version.
-pub const SHARE_VERSION: u32 = 2;
+pub const SHARE_VERSION: u32 = 3;
 
 /// Summary of a completed backup.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,6 +89,8 @@ struct ShareManifest {
     app_version: String,
     schema_version: i64,
     database: String,
+    #[serde(default)]
+    audit_included: bool,
     media: Vec<ShareMediaEntry>,
 }
 
@@ -290,6 +292,7 @@ pub fn share_folder(
     parent: &Path,
     name: &str,
     timestamp: &str,
+    include_audit: bool,
 ) -> Result<ShareReport, String> {
     if !db_path.is_file() {
         return Err(format!("no tree database at {}", db_path.display()));
@@ -312,7 +315,7 @@ pub fn share_folder(
         }
         Err(error) => return Err(error.to_string()),
     }
-    let result = write_share_folder(db_path, &directory, &safe_name);
+    let result = write_share_folder(db_path, &directory, &safe_name, include_audit);
     if result.is_err() {
         let _ = fs::remove_dir_all(&directory);
     }
@@ -326,21 +329,56 @@ struct MediaCopy {
     included: usize,
 }
 
-fn write_share_folder(db_path: &Path, directory: &Path, name: &str) -> Result<ShareReport, String> {
+fn write_share_folder(
+    db_path: &Path,
+    directory: &Path,
+    name: &str,
+    include_audit: bool,
+) -> Result<ShareReport, String> {
     let database_name = format!("{name}.db");
     let snapshot_path = directory.join(&database_name);
     snapshot_database(db_path, &snapshot_path)?;
+    if !include_audit {
+        clear_audit_history(&snapshot_path)?;
+    }
     let schema_version = read_schema_version(&snapshot_path)?;
     let media = copy_media(db_path, directory, media_rows(&snapshot_path)?)?;
     rewrite_media_paths(&snapshot_path, &media.rewritten_paths)?;
-    write_share_manifest(directory, &database_name, schema_version, media.entries)?;
+    write_share_manifest(
+        directory,
+        &database_name,
+        schema_version,
+        include_audit,
+        media.entries,
+    )?;
     write_share_readme(
         directory,
         &database_name,
         media.included,
         media.missing.len(),
+        include_audit,
     )?;
     share_report(directory, &snapshot_path, media.included, media.missing)
+}
+
+fn clear_audit_history(path: &Path) -> Result<(), String> {
+    let conn = Connection::open(path).map_err(|error| error.to_string())?;
+    for table in ["audit_logs", "person_drafts"] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .is_some();
+        if exists {
+            conn.execute(&format!("DELETE FROM {table}"), [])
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn read_schema_version(snapshot_path: &Path) -> Result<i64, String> {
@@ -439,6 +477,7 @@ fn write_share_manifest(
     directory: &Path,
     database_name: &str,
     schema_version: i64,
+    audit_included: bool,
     media: Vec<ShareMediaEntry>,
 ) -> Result<(), String> {
     let manifest = ShareManifest {
@@ -448,6 +487,7 @@ fn write_share_manifest(
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         schema_version,
         database: database_name.to_string(),
+        audit_included,
         media,
     };
     let manifest_text = toml::to_string_pretty(&manifest).map_err(|error| error.to_string())?;
@@ -460,9 +500,15 @@ fn write_share_readme(
     database_name: &str,
     included: usize,
     missing: usize,
+    audit_included: bool,
 ) -> Result<(), String> {
+    let audit = if audit_included {
+        "Research change history and drafts are included."
+    } else {
+        "Research change history and drafts are not included."
+    };
     let readme = format!(
-        "Stemma Flow family tree share\n=============================\n\nOpen \"{database_name}\" in Stemma Flow.\nKeep the \"media\" folder next to the database; its paths are relative.\nMissing media stay in the database as relative \"missing/...\" placeholders.\n\nGenerated: {}\nMedia included: {included}\nMedia missing: {missing}\n",
+        "Stemma Flow family tree share\n=============================\n\nOpen \"{database_name}\" in Stemma Flow.\nKeep the \"media\" folder next to the database; its paths are relative.\nMissing media stay in the database as relative \"missing/...\" placeholders.\n{audit}\nGenerated: {}\nMedia included: {included}\nMedia missing: {missing}\n",
         timestamp_text()?,
     );
     fs::write(directory.join("README.txt"), readme).map_err(|error| error.to_string())
@@ -844,7 +890,8 @@ mod tests {
         drop(conn);
         let parent = dir.join("usb");
         fs::create_dir_all(&parent).expect("usb dir");
-        let report = share_folder(&db_path, &parent, "Family Tree", "20260101").expect("share");
+        let report =
+            share_folder(&db_path, &parent, "Family Tree", "20260101", false).expect("share");
         assert!(report.path.is_dir());
         assert_eq!(report.media_included, 1, "shared media copied once");
         assert!(report.media_missing.is_empty());
@@ -902,7 +949,7 @@ mod tests {
         drop(conn);
         let parent = dir.join("usb");
         fs::create_dir_all(&parent).expect("usb dir");
-        let report = share_folder(&db_path, &parent, "Tree", "20260101").expect("share");
+        let report = share_folder(&db_path, &parent, "Tree", "20260101", false).expect("share");
         assert_eq!(report.media_included, 0);
         assert_eq!(report.media_missing, vec!["missing.jpg".to_string()]);
         assert!(report.total_bytes > report.database_bytes);
@@ -924,7 +971,7 @@ mod tests {
         assert_eq!(entry.file_name.as_deref(), Some("missing.jpg"));
         assert!(entry.bundle_path.is_none());
         assert!(entry.missing);
-        let error = share_folder(&db_path, &parent, "Tree", "20260101")
+        let error = share_folder(&db_path, &parent, "Tree", "20260101", false)
             .expect_err("existing bundle is not overwritten");
         assert!(error.contains("already exists"), "{error}");
         let _ = fs::remove_dir_all(dir);
@@ -940,7 +987,7 @@ mod tests {
         let existing = parent.join("Tree-share-20260101");
         fs::create_dir(&existing).expect("existing bundle dir");
         fs::write(existing.join("sentinel.txt"), b"keep").expect("sentinel");
-        let error = share_folder(&db_path, &parent, "Tree", "20260101")
+        let error = share_folder(&db_path, &parent, "Tree", "20260101", false)
             .expect_err("existing bundle is rejected");
         assert!(error.contains("already exists"), "{error}");
         assert_eq!(
@@ -988,7 +1035,7 @@ mod tests {
         drop(conn);
         let parent = dir.join("usb");
         fs::create_dir_all(&parent).expect("usb dir");
-        let report = share_folder(&db_path, &parent, "Tree", "20260101").expect("share");
+        let report = share_folder(&db_path, &parent, "Tree", "20260101", false).expect("share");
         assert_eq!(report.media_included, 1);
         assert_eq!(report.media_missing.len(), 2);
         for name in &report.media_missing {
@@ -1160,7 +1207,7 @@ mod tests {
         let media_bytes = fs::metadata(&media_path).expect("media metadata").len();
         let parent = dir.join("usb");
         fs::create_dir_all(&parent).expect("usb dir");
-        let report = share_folder(&db_path, &parent, "Tree", "20260101").expect("share");
+        let report = share_folder(&db_path, &parent, "Tree", "20260101", false).expect("share");
         let bundled_media: u64 = fs::read_dir(report.path.join("media"))
             .expect("media dir")
             .map(|entry| {
@@ -1375,5 +1422,53 @@ mod tests {
         assert!(safe_media_name("media/../portrait.jpg").is_none());
         assert!(safe_media_name("/media/portrait.jpg").is_none());
         assert!(safe_media_name("media/sub/portrait.jpg").is_none());
+    }
+    #[test]
+    fn share_bundle_strips_or_keeps_audit_history() {
+        use crate::model::audit::{AuditAction, AuditEntry};
+        use serde_json::json;
+
+        let dir = temp_dir();
+        let db_path = dir.join("tree.db");
+        let mut conn = connection(&db_path);
+        let details = crate::db::people::PersonDetails::new("Ada", "", "King", "", "F", None, None);
+        let id = crate::db::people::insert_person(&mut conn, &details).expect("person");
+        crate::db::drafts::save(&conn, &id, &details).expect("draft");
+        let entry = AuditEntry {
+            user_id: "Ada".to_string(),
+            entity_type: "person".to_string(),
+            entity_id: id,
+            entity_label: "Ada King".to_string(),
+            action: AuditAction::Updated,
+            category: Some("typos".to_string()),
+            explanation: "fixed".to_string(),
+            diff: json!({"fields": {}}),
+        };
+        crate::db::audit::insert(&conn, &entry).expect("audit");
+        drop(conn);
+
+        let stripped = share_folder(&db_path, &dir, "Tree", "20260101", false).expect("share");
+        let conn = Connection::open(stripped.path.join("Tree.db")).expect("snapshot");
+        for table in ["audit_logs", "person_drafts"] {
+            let count: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .expect("count");
+            assert_eq!(count, 0, "{table} stripped from the share");
+        }
+        let manifest =
+            fs::read_to_string(stripped.path.join("share-manifest.toml")).expect("manifest");
+        assert!(manifest.contains("audit_included = false"));
+
+        let kept = share_folder(&db_path, &dir, "Tree", "20260102", true).expect("share");
+        let conn = Connection::open(kept.path.join("Tree.db")).expect("snapshot");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM audit_logs", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(count, 1, "audit history is kept when requested");
+        let manifest = fs::read_to_string(kept.path.join("share-manifest.toml")).expect("manifest");
+        assert!(manifest.contains("audit_included = true"));
+        let _ = fs::remove_dir_all(dir);
     }
 }

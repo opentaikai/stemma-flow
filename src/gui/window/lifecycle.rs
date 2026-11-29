@@ -326,6 +326,7 @@ impl TreeWindow {
             self.administrative_lists =
                 crate::gui::administrative_lists::AdministrativeListsState::default();
             self.cleanup_report = crate::gui::cleanup_report::CleanupReportState::default();
+            self.audit_report = crate::gui::audit_report::AuditReportState::default();
             self.fan_chart = crate::gui::fan_chart::FanChartState::default();
             self.hourglass_chart = crate::gui::hourglass_chart::HourglassChartState::default();
             self.associations.clear();

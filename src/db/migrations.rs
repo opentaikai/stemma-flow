@@ -300,6 +300,19 @@ pub(super) fn migrate_v22_to_v23(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Adds the audit log and person draft tables, plus a stable tree id.
+pub(super) fn migrate_v23_to_v24(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute_batch(super::schema::AUDIT_LOGS_TABLE_SQL)?;
+    tx.execute_batch(super::schema::PERSON_DRAFTS_TABLE_SQL)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO tree_settings (key, value) VALUES ('tree_id', ?1)",
+        params![Uuid::new_v4().to_string()],
+    )?;
+    tx.pragma_update(None, "user_version", 24)?;
+    tx.commit()
+}
+
 /// Copies distinct event places into `places` and links the events.
 fn migrate_places(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(

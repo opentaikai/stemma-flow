@@ -35,14 +35,15 @@ exempt so a failing test still fails loudly.
 - The application keeps one UI-thread connection for the active tree;
   background jobs (import, export, backup, restore, geocoding) open their
   own connections for the paths they work on.
-- `db::init_db(&conn)` creates or upgrades the schema (34 tables, 49
-  indexes) and records its version in `PRAGMA user_version` (currently 23):
+- `db::init_db(&conn)` creates or upgrades the schema (36 tables, 50
+  indexes) and records its version in `PRAGMA user_version` (currently 24):
   `people`, `alternate_names`, `tree_settings`, `notes`, `associations`, `families`, `family_children`, `repositories`, `sources`,
   `source_fields`, `source_repositories`, `source_templates`,
   `source_template_fields`, `places`, `geocode_cache`, `fact_types`, `fact_type_roles`,
   `events`, `event_participants`, `citations`, `citation_links`, `media`,
   `media_links`, `albums`, `album_media`, `tasks`, `task_links`, `groups`, `group_members`, `labels`,
-  `person_labels`, `bookmarks` and `problem_dismissals`. A v1 database is migrated in place: citation titles
+  `person_labels`, `bookmarks`, `problem_dismissals`, `audit_logs` and
+  `person_drafts`. A v1 database is migrated in place: citation titles
   become `sources`, event places become `places`, and the new links are
   backfilled. v2 databases gain the v3 source/citation metadata, v4 the
   source template catalogue, v5 the free-form citation outputs, v6 the
@@ -990,6 +991,43 @@ and family events. The merged record is then deleted. Records that are
 directly linked as parent/child or as spouses are refused so the tree
 structure must be corrected first. Unsaved changes in the pinned person
 editor also block merging until they are saved or discarded.
+
+## Change history and audit trail
+
+Audit mode is optional per tree (**Settings → Audit trail → Require Change
+Explanation on Save (Audit Mode)**). It is off by default, so casual edits
+save immediately. The **Researcher name** beside it is stamped on audit
+entries; leaving it blank uses `Local User`.
+
+When enabled, the person editor and inspector replace the single Save button
+with an explanation field, quick reason presets (adding sources, bio
+improvement, changes from a new source, categorization, fixing typos,
+formatting, minor corrections, research notes), **Save Draft** and **Full
+Save: Commit Changes**. Full Save stays disabled until text or a preset is
+provided and writes the profile change, its field-level JSON diff and the
+explanation in one transaction. The diff covers names, gender and the
+BIRTH/DEATH dates and places (including their `events` rows); notes,
+citations, media links, tasks, groups, labels, associations, alternate names
+and non-vital events are not audited yet.
+
+**Save Draft** stores a snapshot in `person_drafts` without touching the live
+person or writing an audit entry. The draft carries the live profile it was
+based on; if that profile changed in the meantime (another save, merge or
+place cleanup), the editor warns and Full Save is blocked until the draft is
+saved again (rebasing it) or discarded. Deleting a person cascades their
+draft.
+
+**Reports → Change History / Audit Log…** lists committed saves with UTC
+timestamp, author, affected record, action, changed fields and explanation.
+Filter by date range, record text, explanation category or include drafts,
+then export the filtered rows as HTML, PDF or CSV. CSV cells are quoted and
+formula-prefixed. Historical rows are never deleted when audit mode is turned
+off, and they are not included in GEDCOM or website exports.
+
+Backups include audit logs and drafts because they snapshot the tree
+database. **Share bundles** ask whether to include research history; the
+default is off, in which case the bundled database has `audit_logs` and
+`person_drafts` cleared and its manifest records the choice.
 
 ## Settings & appearance
 

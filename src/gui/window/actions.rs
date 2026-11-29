@@ -18,6 +18,7 @@ use crate::gui::advanced_search::{self as advanced_search_ui, AdvancedSearchEven
 use crate::gui::ahnentafel_list as ahnentafel_list_ui;
 use crate::gui::associations::{self as associations_dialog, AssociationOutcome};
 use crate::gui::associations_view::{self as association_view_ui, AssociationViewEvent};
+use crate::gui::audit_report::{self as audit_report_ui, AuditReportEvent};
 use crate::gui::calendar_report as calendar_report_ui;
 use crate::gui::citations::CitationDraft;
 use crate::gui::cleanup_report as cleanup_report_ui;
@@ -78,6 +79,7 @@ use crate::gui::watchlist;
 use crate::gui::watchlist::WatchEvent;
 use crate::gui::website_export as website_export_ui;
 use crate::gui::welcome;
+use crate::model::audit::AuditFilter;
 use crate::model::dataclean::DataCleanPlan;
 use crate::model::geocode::GeocodeResult;
 use crate::model::media_repair::MediaRepairMatch;
@@ -1882,7 +1884,15 @@ impl TreeWindow {
             .people
             .iter()
             .find(|person| person.id == person_id)?;
-        let form = crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
+        let saved_form = crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
+        let mut form = saved_form.clone();
+        let mut audit = crate::gui::audit::AuditDraft::default();
+        let mut draft_base = None;
+        if let Ok(Some(draft)) = self.app.person_draft(person_id) {
+            form = crate::gui::inspector::InspectorForm::from_details(&draft.details);
+            audit.stale = draft.stale;
+            draft_base = Some(draft.base_payload);
+        }
         let mut names = crate::gui::names::NamesState {
             person_id: Some(person_id.to_string()),
             loaded: true,
@@ -1910,8 +1920,10 @@ impl TreeWindow {
             .unwrap_or_default();
         Some(PersonEditor {
             person_id: person_id.to_string(),
-            saved_form: form.clone(),
+            saved_form,
             form,
+            audit,
+            draft_base,
             names,
             citations,
             associations,
@@ -2031,14 +2043,9 @@ impl TreeWindow {
     ) {
         let person_id = editor.person_id.clone();
         match action {
-            InspectorAction::Save(details) => match self.app.edit_person(&person_id, &details) {
-                Ok(()) => {
-                    editor.saved_form = editor.form.clone();
-                    self.apply_pending_changes();
-                    self.refresh_editor_privacy(editor);
-                }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
-            },
+            InspectorAction::Save(details) => self.commit_editor_profile(editor, &details),
+            InspectorAction::SaveDraft(details) => self.save_editor_draft(editor, &details),
+            InspectorAction::DiscardDraft => self.discard_editor_draft(editor),
             InspectorAction::Close => editor.prompt = Some(EditorPrompt::Close),
             InspectorAction::OpenEditor => {}
             InspectorAction::SetRoot => self.set_root_person(Some(&person_id)),
@@ -2216,6 +2223,7 @@ impl TreeWindow {
             .map(|kinship| kinship.label());
         let is_root = self.tree_settings.root_person_id.as_deref() == Some(person_id.as_str());
         let surname_first = self.tree_settings.surname_first;
+        let audit_mode = self.tree_settings.audit_mode;
         let mut action = None;
         let mut open = true;
         egui::Window::new(format!(
@@ -2247,6 +2255,8 @@ impl TreeWindow {
                 is_root,
                 surname_first,
                 true,
+                audit_mode,
+                &mut editor.audit,
             );
         });
         if !open {
@@ -4673,6 +4683,46 @@ impl TreeWindow {
         }
     }
 
+    pub(super) fn open_audit_report(&mut self) {
+        self.audit_report.open = true;
+        self.reload_audit_report();
+    }
+
+    pub(super) fn show_audit_report(&mut self, ctx: &egui::Context) {
+        if !self.audit_report.open {
+            return;
+        }
+        match audit_report_ui::show(ctx, &mut self.audit_report) {
+            Some(AuditReportEvent::Apply(filter)) => self.load_audit_report(filter),
+            Some(AuditReportEvent::Export(filter, format)) => {
+                let tree_name = self.tree_name();
+                self.app.begin_audit_log_export(filter, tree_name, format);
+            }
+            None => {}
+        }
+    }
+
+    fn reload_audit_report(&mut self) {
+        match self.audit_report.filter() {
+            Ok(filter) => self.load_audit_report(filter),
+            Err(message) => self.audit_report.error = Some(message),
+        }
+    }
+
+    fn load_audit_report(&mut self, filter: AuditFilter) {
+        match self
+            .app
+            .load_audit_logs(&filter, crate::gui::audit_report::preview_limit())
+        {
+            Ok((rows, total)) => {
+                self.audit_report.rows = rows;
+                self.audit_report.total = total;
+                self.audit_report.error = None;
+            }
+            Err(message) => self.audit_report.error = Some(message),
+        }
+    }
+
     pub(super) fn build_cleanup_report(
         &self,
         mode: crate::report::cleanup::CleanupMode,
@@ -5750,8 +5800,9 @@ impl TreeWindow {
         if !self.share_bundle.open {
             return;
         }
-        if let Some(name) = share_bundle_ui::show(ctx, &mut self.share_bundle) {
-            self.app.begin_share_bundle(name);
+        if let Some(request) = share_bundle_ui::show(ctx, &mut self.share_bundle) {
+            self.app
+                .begin_share_bundle(request.name, request.include_audit);
         }
     }
 
@@ -5935,6 +5986,7 @@ impl TreeWindow {
         }
         let associations = &self.associations;
         let is_root = self.tree_settings.root_person_id.as_deref() == Some(person_id);
+        let audit_mode = self.tree_settings.audit_mode;
         let facts = self
             .person_facts
             .get(person_id)
@@ -5959,6 +6011,8 @@ impl TreeWindow {
             is_root,
             self.tree_settings.surname_first,
             false,
+            audit_mode,
+            &mut self.inspector_audit,
         );
         if let Some(action) = action {
             let person_id = person_id.to_string();
@@ -5970,6 +6024,8 @@ impl TreeWindow {
     pub(super) fn apply_inspector_action(&mut self, action: InspectorAction, person_id: &str) {
         match action {
             InspectorAction::Save(details) => self.edit_person(&details),
+            InspectorAction::SaveDraft(details) => self.save_inspector_draft(&details),
+            InspectorAction::DiscardDraft => self.discard_inspector_draft(),
             InspectorAction::AddParentAs(role) => {
                 self.open_relation_with_role(person_id, RelationKind::Parent, role)
             }
@@ -6375,6 +6431,15 @@ impl TreeWindow {
         self.inspector = person
             .map(|person| InspectorForm::from_person(person, &self.dates))
             .unwrap_or_default();
+        self.inspector_audit = crate::gui::audit::AuditDraft::default();
+        self.inspector_draft_base = None;
+        if let Some(person_id) = self.inspected.clone()
+            && let Ok(Some(draft)) = self.app.person_draft(&person_id)
+        {
+            self.inspector = InspectorForm::from_details(&draft.details);
+            self.inspector_audit.stale = draft.stale;
+            self.inspector_draft_base = Some(draft.base_payload);
+        }
         self.reload_person_privacy();
     }
 
@@ -6383,13 +6448,164 @@ impl TreeWindow {
         let Some(person_id) = self.app.selected_person_id().map(str::to_string) else {
             return;
         };
+        if self.tree_settings.audit_mode {
+            let input = self
+                .inspector_audit
+                .input(self.config.researcher_name.clone());
+            if !input.can_commit() {
+                self.inspector_audit.error =
+                    Some(crate::i18n::tr("audit.explanation_required").to_string());
+                return;
+            }
+            let expected = self.inspector_draft_base.clone();
+            match self
+                .app
+                .edit_person_audited(&person_id, details, input, expected)
+            {
+                Ok(()) => {
+                    self.inspector_audit.clear();
+                    self.inspector_draft_base = None;
+                    self.places.loaded = false;
+                    self.apply_pending_changes();
+                    self.reload_person_privacy();
+                }
+                Err(message) => {
+                    self.inspector_audit.error = Some(message.clone());
+                    self.app.set_status(UiStatus::Error(message));
+                }
+            }
+            return;
+        }
         match self.app.edit_person(&person_id, details) {
             Ok(()) => {
+                self.inspector_audit.clear();
+                self.inspector_draft_base = None;
                 self.places.loaded = false;
                 self.apply_pending_changes();
                 self.reload_person_privacy();
             }
             Err(message) => self.app.set_status(UiStatus::Error(message)),
+        }
+    }
+
+    fn commit_editor_profile(&mut self, editor: &mut PersonEditor, details: &PersonDetails) {
+        let person_id = editor.person_id.clone();
+        let result = if self.tree_settings.audit_mode {
+            let input = editor.audit.input(self.config.researcher_name.clone());
+            if !input.can_commit() {
+                editor.audit.error =
+                    Some(crate::i18n::tr("audit.explanation_required").to_string());
+                return;
+            }
+            self.app
+                .edit_person_audited(&person_id, details, input, editor.draft_base.clone())
+        } else {
+            self.app.edit_person(&person_id, details)
+        };
+        match result {
+            Ok(()) => {
+                editor.saved_form = editor.form.clone();
+                editor.audit.clear();
+                editor.draft_base = None;
+                self.places.loaded = false;
+                self.apply_pending_changes();
+                self.refresh_editor_privacy(editor);
+            }
+            Err(message) => {
+                editor.audit.error = Some(message.clone());
+                self.app.set_status(UiStatus::Error(message));
+            }
+        }
+    }
+
+    fn save_editor_draft(&mut self, editor: &mut PersonEditor, details: &PersonDetails) {
+        let person_id = editor.person_id.clone();
+        match self.app.save_person_draft(&person_id, details) {
+            Ok(()) => {
+                editor.audit.error = None;
+                if let Ok(Some(draft)) = self.app.person_draft(&person_id) {
+                    editor.draft_base = Some(draft.base_payload);
+                    editor.audit.stale = draft.stale;
+                }
+                self.app.set_status(UiStatus::success("status.draft_saved"));
+            }
+            Err(message) => {
+                editor.audit.error = Some(message.clone());
+                self.app.set_status(UiStatus::Error(message));
+            }
+        }
+    }
+
+    fn discard_editor_draft(&mut self, editor: &mut PersonEditor) {
+        let person_id = editor.person_id.clone();
+        match self.app.delete_person_draft(&person_id) {
+            Ok(()) => {
+                if let Some(person) = self
+                    .tree
+                    .people
+                    .iter()
+                    .find(|person| person.id == person_id)
+                {
+                    editor.form =
+                        crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
+                    editor.saved_form = editor.form.clone();
+                }
+                editor.audit.clear();
+                editor.draft_base = None;
+                self.app
+                    .set_status(UiStatus::success("status.draft_discarded"));
+            }
+            Err(message) => {
+                editor.audit.error = Some(message.clone());
+                self.app.set_status(UiStatus::Error(message));
+            }
+        }
+    }
+
+    fn save_inspector_draft(&mut self, details: &PersonDetails) {
+        let Some(person_id) = self.app.selected_person_id().map(str::to_string) else {
+            return;
+        };
+        match self.app.save_person_draft(&person_id, details) {
+            Ok(()) => {
+                self.inspector_audit.error = None;
+                if let Ok(Some(draft)) = self.app.person_draft(&person_id) {
+                    self.inspector_draft_base = Some(draft.base_payload);
+                    self.inspector_audit.stale = draft.stale;
+                }
+                self.app.set_status(UiStatus::success("status.draft_saved"));
+            }
+            Err(message) => {
+                self.inspector_audit.error = Some(message.clone());
+                self.app.set_status(UiStatus::Error(message));
+            }
+        }
+    }
+
+    fn discard_inspector_draft(&mut self) {
+        let Some(person_id) = self.app.selected_person_id().map(str::to_string) else {
+            return;
+        };
+        match self.app.delete_person_draft(&person_id) {
+            Ok(()) => {
+                if let Some(person) = self
+                    .tree
+                    .people
+                    .iter()
+                    .find(|person| person.id == person_id)
+                {
+                    self.inspector =
+                        crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
+                }
+                self.inspector_audit.clear();
+                self.inspector_draft_base = None;
+                self.app
+                    .set_status(UiStatus::success("status.draft_discarded"));
+            }
+            Err(message) => {
+                self.inspector_audit.error = Some(message.clone());
+                self.app.set_status(UiStatus::Error(message));
+            }
         }
     }
 

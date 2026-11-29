@@ -154,6 +154,8 @@ pub fn show(
     is_root: bool,
     surname_first: bool,
     editor_mode: bool,
+    audit_mode: bool,
+    audit: &mut crate::gui::audit::AuditDraft,
 ) -> Option<InspectorAction> {
     let Some(person) = person else {
         ui.label(RichText::new(tr("inspector.not_found")).weak());
@@ -176,7 +178,38 @@ pub fn show(
             });
         });
     }
-    let footer_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 5.0;
+    let can_save = form.has_name() && form.dates_valid();
+    if audit_mode {
+        egui::Panel::bottom("audit_save_panel").show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("audit_save_panel_scroll")
+                .max_height(320.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if let Some(choice) = crate::gui::audit::save_panel(ui, audit, can_save) {
+                        action = Some(match choice {
+                            crate::gui::audit::AuditChoice::SaveDraft => {
+                                InspectorAction::SaveDraft(Box::new(form.to_details()))
+                            }
+                            crate::gui::audit::AuditChoice::Commit => {
+                                InspectorAction::Save(Box::new(form.to_details()))
+                            }
+                            crate::gui::audit::AuditChoice::DiscardDraft => {
+                                InspectorAction::DiscardDraft
+                            }
+                        });
+                    }
+                });
+            if !editor_mode && ui.button(tr("editor.open")).clicked() {
+                action = Some(InspectorAction::OpenEditor);
+            }
+        });
+    }
+    let footer_height = if audit_mode {
+        0.0
+    } else {
+        ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 5.0
+    };
     let body_height = (ui.available_height() - footer_height).max(120.0);
     egui::ScrollArea::vertical()
         .id_salt("person_inspector_body")
@@ -743,19 +776,21 @@ pub fn show(
                 }
             });
         });
-    ui.separator();
-    let can_save = form.has_name() && form.dates_valid();
-    if ui
-        .add_enabled(
-            can_save,
-            egui::Button::new(RichText::new(tr("inspector.save_changes")).strong()).fill(ACCENT),
-        )
-        .clicked()
-    {
-        action = Some(InspectorAction::Save(Box::new(form.to_details())));
-    }
-    if !editor_mode && ui.button(tr("editor.open")).clicked() {
-        action = Some(InspectorAction::OpenEditor);
+    if !audit_mode {
+        ui.separator();
+        if ui
+            .add_enabled(
+                can_save,
+                egui::Button::new(RichText::new(tr("inspector.save_changes")).strong())
+                    .fill(ACCENT),
+            )
+            .clicked()
+        {
+            action = Some(InspectorAction::Save(Box::new(form.to_details())));
+        }
+        if !editor_mode && ui.button(tr("editor.open")).clicked() {
+            action = Some(InspectorAction::OpenEditor);
+        }
     }
     action
 }
