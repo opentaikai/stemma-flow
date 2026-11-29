@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::book::BookDefinition;
 
 /// Preferences stored in the tree itself.
@@ -14,23 +15,21 @@ pub struct TreeSettings {
 }
 
 /// Loads the preferences, defaulting to normal name order.
-pub fn load_tree_settings(conn: &Connection) -> Result<TreeSettings, String> {
+pub fn load_tree_settings(conn: &Connection) -> DbResult<TreeSettings> {
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM tree_settings WHERE key = 'surname_first'",
             [],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let root_person_id: Option<String> = conn
         .query_row(
             "SELECT value FROM tree_settings WHERE key = 'root_person_id'",
             [],
             |row| row.get::<_, Option<String>>(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?
+        .optional()?
         .flatten()
         .filter(|value| !value.trim().is_empty());
     let audit_mode: Option<String> = conn
@@ -39,8 +38,7 @@ pub fn load_tree_settings(conn: &Connection) -> Result<TreeSettings, String> {
             [],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     Ok(TreeSettings {
         surname_first: matches!(value.as_deref(), Some("1" | "true" | "TRUE")),
         root_person_id,
@@ -49,50 +47,46 @@ pub fn load_tree_settings(conn: &Connection) -> Result<TreeSettings, String> {
 }
 
 /// Stores the surname-first preference in the tree.
-pub fn set_surname_first(conn: &Connection, surname_first: bool) -> Result<(), String> {
+pub fn set_surname_first(conn: &Connection, surname_first: bool) -> DbResult<()> {
     conn.execute(
         "INSERT INTO tree_settings (key, value) VALUES ('surname_first', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![if surname_first { "1" } else { "0" }],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Enables or disables the change-explanation requirement for this tree.
-pub fn set_audit_mode(conn: &Connection, enabled: bool) -> Result<(), String> {
+pub fn set_audit_mode(conn: &Connection, enabled: bool) -> DbResult<()> {
     conn.execute(
         "INSERT INTO tree_settings (key, value) VALUES ('audit_mode', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![if enabled { "1" } else { "0" }],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Current audit mode for this tree.
-pub fn audit_mode(conn: &Connection) -> Result<bool, String> {
+pub fn audit_mode(conn: &Connection) -> DbResult<bool> {
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM tree_settings WHERE key = 'audit_mode'",
             [],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     Ok(matches!(value.as_deref(), Some("1" | "true" | "TRUE")))
 }
 
 /// Stable identifier for this tree, creating it on first use.
-pub fn tree_id(conn: &Connection) -> Result<String, String> {
+pub fn tree_id(conn: &Connection) -> DbResult<String> {
     if let Some(value) = conn
         .query_row(
             "SELECT value FROM tree_settings WHERE key = 'tree_id'",
             [],
             |row| row.get::<_, Option<String>>(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?
+        .optional()?
         .flatten()
         .filter(|value| !value.trim().is_empty())
     {
@@ -102,18 +96,17 @@ pub fn tree_id(conn: &Connection) -> Result<String, String> {
     conn.execute(
         "INSERT OR IGNORE INTO tree_settings (key, value) VALUES ('tree_id', ?1)",
         params![id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.query_row(
         "SELECT value FROM tree_settings WHERE key = 'tree_id'",
         [],
         |row| row.get(0),
     )
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Stores or clears the tree's root person.
-pub fn set_root_person(conn: &Connection, person_id: Option<&str>) -> Result<(), String> {
+pub fn set_root_person(conn: &Connection, person_id: Option<&str>) -> DbResult<()> {
     match person_id {
         Some(id) => conn.execute(
             "INSERT INTO tree_settings (key, value) VALUES ('root_person_id', ?1)
@@ -121,26 +114,24 @@ pub fn set_root_person(conn: &Connection, person_id: Option<&str>) -> Result<(),
             params![id],
         ),
         None => conn.execute("DELETE FROM tree_settings WHERE key = 'root_person_id'", []),
-    }
-    .map_err(|error| error.to_string())?;
+    }?;
     Ok(())
 }
 
 /// Loads the tree's saved family history books.
-pub fn load_books(conn: &Connection) -> Result<Vec<BookDefinition>, String> {
+pub fn load_books(conn: &Connection) -> DbResult<Vec<BookDefinition>> {
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM tree_settings WHERE key = 'books'",
             [],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
         return Ok(Vec::new());
     };
-    let mut books: Vec<BookDefinition> =
-        serde_json::from_str(&value).map_err(|error| format!("invalid saved books: {error}"))?;
+    let mut books: Vec<BookDefinition> = serde_json::from_str(&value)
+        .map_err(|error| DbError::validation(format!("invalid saved books: {error}")))?;
     for book in &mut books {
         book.sanitize();
     }
@@ -148,19 +139,17 @@ pub fn load_books(conn: &Connection) -> Result<Vec<BookDefinition>, String> {
 }
 
 /// Stores the tree's family history books.
-pub fn save_books(conn: &Connection, books: &[BookDefinition]) -> Result<(), String> {
+pub fn save_books(conn: &Connection, books: &[BookDefinition]) -> DbResult<()> {
     if books.is_empty() {
-        conn.execute("DELETE FROM tree_settings WHERE key = 'books'", [])
-            .map_err(|error| error.to_string())?;
+        conn.execute("DELETE FROM tree_settings WHERE key = 'books'", [])?;
         return Ok(());
     }
-    let value = serde_json::to_string(books).map_err(|error| error.to_string())?;
+    let value = serde_json::to_string(books)?;
     conn.execute(
         "INSERT INTO tree_settings (key, value) VALUES ('books', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![value],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 

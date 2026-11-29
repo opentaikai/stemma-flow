@@ -118,7 +118,7 @@ impl TreeWindow {
                 self.app.activate_tree(path.clone());
                 self.note_recent(path, frame);
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -422,7 +422,7 @@ impl TreeWindow {
                     self.association_view.loaded = true;
                     self.association_view.mark_dirty();
                 }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
         let events =
@@ -455,7 +455,7 @@ impl TreeWindow {
                         self.associations_owner = None;
                         self.sync_associations();
                     }
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 },
             }
         }
@@ -1111,7 +1111,7 @@ impl TreeWindow {
     pub(super) fn reload_bookmarks(&mut self) {
         match self.app.list_bookmarks(self.tree_settings.surname_first) {
             Ok(bookmarks) => self.bookmarks = bookmarks,
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -1136,7 +1136,7 @@ impl TreeWindow {
                 self.reload_bookmarks();
                 self.refresh_editor_bookmark(person_id);
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -1158,7 +1158,7 @@ impl TreeWindow {
                 self.reload_bookmarks();
                 self.refresh_editor_bookmark(person_id);
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -1797,7 +1797,7 @@ impl TreeWindow {
     pub(super) fn open_media_repair(&mut self) {
         match self.app.list_media() {
             Ok(media) => self.media_repair.set_missing(media),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -1998,7 +1998,7 @@ impl TreeWindow {
             .list_associations(&editor.person_id, self.tree_settings.surname_first)
         {
             Ok(associations) => editor.associations = associations,
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -2144,19 +2144,19 @@ impl TreeWindow {
             InspectorAction::SetPersonPrivate(private) => {
                 match self.app.set_person_private(&person_id, private) {
                     Ok(()) => self.refresh_editor_privacy(editor),
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 }
             }
             InspectorAction::SetLivingOverride(value) => {
                 match self.app.set_living_override(&person_id, value) {
                     Ok(()) => self.refresh_editor_privacy(editor),
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 }
             }
             InspectorAction::SetEventPrivate { event_id, private } => {
                 match self.app.set_event_private(&event_id, private) {
                     Ok(()) => self.refresh_editor_privacy(editor),
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 }
             }
             InspectorAction::SaveAlternateName(draft) => {
@@ -2185,7 +2185,7 @@ impl TreeWindow {
             }
             InspectorAction::DeleteAssociation(id) => match self.app.delete_association(&id) {
                 Ok(()) => self.refresh_editor_associations(editor),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             },
         }
     }
@@ -2358,7 +2358,7 @@ impl TreeWindow {
                 self.tree_settings.root_person_id = person_id.map(str::to_string);
                 self.reload_rows();
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -2377,7 +2377,7 @@ impl TreeWindow {
         ) {
             match self.build_relationship_report(&from, &to) {
                 Ok(report) => self.app.begin_relationship_report_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -2737,7 +2737,7 @@ impl TreeWindow {
     pub(super) fn open_data_clean(&mut self) {
         match self.app.data_clean_plan() {
             Ok(plan) => self.data_clean.set_plan(plan),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -2776,7 +2776,7 @@ impl TreeWindow {
     pub(super) fn open_place_clean(&mut self) {
         match self.app.list_places() {
             Ok(places) => self.place_clean.set_places(places),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -2837,7 +2837,7 @@ impl TreeWindow {
         }
         match self.app.list_places() {
             Ok(places) => self.geocode.set_places(places),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -2943,15 +2943,15 @@ impl TreeWindow {
     fn export_chart_svg(&mut self, html: String, name: impl FnOnce(&str) -> String) {
         let timestamp = match crate::backup::timestamp_suffix() {
             Ok(timestamp) => timestamp,
-            Err(message) => {
-                self.app.set_status(UiStatus::Error(message));
+            Err(error) => {
+                self.app.set_status(UiStatus::Error(error.to_string()));
                 return;
             }
         };
         let default_name = name(&timestamp);
         match crate::report::svg::standalone(&html) {
             Ok(svg) => self.app.begin_svg_export(default_name, svg),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -2986,7 +2986,7 @@ impl TreeWindow {
                         self.app.begin_photo_tree_export(report);
                     }
                 }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3055,7 +3055,7 @@ impl TreeWindow {
     pub(super) fn open_scrapbook(&mut self) {
         match self.app.list_albums(self.tree_settings.surname_first) {
             Ok(albums) => self.scrapbook.open_with(albums),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -3066,7 +3066,7 @@ impl TreeWindow {
         if let Some(ids) = scrapbook_ui::show(ctx, &mut self.scrapbook) {
             match self.build_scrapbook_report(&ids) {
                 Ok(report) => self.app.begin_scrapbook_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3149,7 +3149,7 @@ impl TreeWindow {
                         self.app.begin_pedigree_export(report);
                     }
                 }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3270,7 +3270,7 @@ impl TreeWindow {
         if let Some(family_id) = family_sheet_ui::show(ctx, &mut self.family_sheet) {
             match self.build_family_sheet_report(&family_id) {
                 Ok(report) => self.app.begin_family_sheet_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3457,7 +3457,7 @@ impl TreeWindow {
             } = event;
             match self.build_individual_summary_report(&person_id, include_notes) {
                 Ok(report) => self.app.begin_individual_summary_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3588,7 +3588,7 @@ impl TreeWindow {
         if individual_list_ui::show(ctx, &mut self.individual_list, &preview).is_some() {
             match self.build_individual_list_report() {
                 Ok(report) => self.app.begin_individual_list_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3676,7 +3676,7 @@ impl TreeWindow {
         ) {
             match self.build_ahnentafel_list_report(&event.root_id, event.generations) {
                 Ok(report) => self.app.begin_ahnentafel_list_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3792,7 +3792,7 @@ impl TreeWindow {
                 target_id.as_deref(),
             ) {
                 Ok(report) => self.app.begin_descendant_list_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -3930,7 +3930,7 @@ impl TreeWindow {
         ) {
             match self.build_kinship_report(&event.subject_id, event.only_relatives) {
                 Ok(report) => self.app.begin_kinship_report_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -4064,7 +4064,7 @@ impl TreeWindow {
         if let Some(event) = calendar_report_ui::show(ctx, &mut self.calendar_report) {
             match self.build_calendar_report(event.mode, event.year) {
                 Ok(report) => self.app.begin_calendar_report_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -4247,7 +4247,7 @@ impl TreeWindow {
                 event.group_id.as_deref(),
             ) {
                 Ok(report) => self.app.begin_timeline_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -4449,7 +4449,7 @@ impl TreeWindow {
         if let Some(mode) = administrative_lists_ui::show(ctx, &mut self.administrative_lists) {
             match self.build_administrative_report(mode) {
                 Ok(report) => self.app.begin_administrative_list_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -4682,7 +4682,7 @@ impl TreeWindow {
         if let Some(mode) = cleanup_report_ui::show(ctx, &mut self.cleanup_report) {
             match self.build_cleanup_report(mode) {
                 Ok(report) => self.app.begin_cleanup_report_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -4709,7 +4709,7 @@ impl TreeWindow {
     fn reload_audit_report(&mut self) {
         match self.audit_report.filter() {
             Ok(filter) => self.load_audit_report(filter),
-            Err(message) => self.audit_report.error = Some(message),
+            Err(error) => self.audit_report.error = Some(error.to_string()),
         }
     }
 
@@ -4723,7 +4723,7 @@ impl TreeWindow {
                 self.audit_report.total = total;
                 self.audit_report.error = None;
             }
-            Err(message) => self.audit_report.error = Some(message),
+            Err(error) => self.audit_report.error = Some(error.to_string()),
         }
     }
 
@@ -4894,7 +4894,7 @@ impl TreeWindow {
                         self.app.begin_fan_chart_export(report);
                     }
                 }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -4990,7 +4990,7 @@ impl TreeWindow {
                         self.app.begin_combined_chart_export(report);
                     }
                 }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -5123,7 +5123,7 @@ impl TreeWindow {
                         self.app.begin_wall_chart_export(report);
                     }
                 }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -5233,8 +5233,8 @@ impl TreeWindow {
     pub(super) fn open_family_book(&mut self) {
         let books = match self.app.list_books() {
             Ok(books) => books,
-            Err(message) => {
-                self.app.set_status(UiStatus::Error(message));
+            Err(error) => {
+                self.app.set_status(UiStatus::Error(error.to_string()));
                 return;
             }
         };
@@ -5293,14 +5293,14 @@ impl TreeWindow {
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
-            if let Err(message) = self.app.save_books(&outcome.books) {
-                self.app.set_status(UiStatus::Error(message));
+            if let Err(error) = self.app.save_books(&outcome.books) {
+                self.app.set_status(UiStatus::Error(error.to_string()));
                 return;
             }
             match outcome.export {
                 Some(book) => match self.build_book_report(&book) {
                     Ok(report) => self.app.begin_book_export(report),
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 },
                 None => self.app.set_status(UiStatus::success("status.books_saved")),
             }
@@ -5460,7 +5460,7 @@ impl TreeWindow {
                 event.include_chart,
             ) {
                 Ok(report) => self.app.begin_website_export(report),
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
         }
     }
@@ -5935,7 +5935,7 @@ impl TreeWindow {
                 self.app.set_selected_person(Some(person_id));
                 self.apply_pending_changes();
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -5946,7 +5946,7 @@ impl TreeWindow {
                 self.app.set_selected_person(Some(person_id));
                 self.apply_pending_changes();
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -5958,7 +5958,7 @@ impl TreeWindow {
                 self.research.groups.loaded = false;
                 self.apply_pending_changes();
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -6110,19 +6110,19 @@ impl TreeWindow {
             InspectorAction::SetPersonPrivate(private) => {
                 match self.app.set_person_private(person_id, private) {
                     Ok(()) => self.reload_person_privacy(),
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 }
             }
             InspectorAction::SetLivingOverride(value) => {
                 match self.app.set_living_override(person_id, value) {
                     Ok(()) => self.reload_person_privacy(),
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 }
             }
             InspectorAction::SetEventPrivate { event_id, private } => {
                 match self.app.set_event_private(&event_id, private) {
                     Ok(()) => self.reload_person_privacy(),
-                    Err(message) => self.app.set_status(UiStatus::Error(message)),
+                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
                 }
             }
             InspectorAction::AddAssociation => {
@@ -6140,7 +6140,7 @@ impl TreeWindow {
                     self.associations_owner = None;
                     self.sync_associations();
                 }
-                Err(message) => self.app.set_status(UiStatus::Error(message)),
+                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             },
             InspectorAction::ManageMedia { owner, title } => self.open_media(owner, title),
             InspectorAction::ManageTasks { owner, title } => self.open_tasks(owner, title),
@@ -6165,7 +6165,7 @@ impl TreeWindow {
     pub(super) fn open_notes(&mut self, owner: NoteOwner, title: String) {
         match self.app.list_notes(&owner) {
             Ok(notes) => self.notes.open(owner, title, notes),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -6216,7 +6216,7 @@ impl TreeWindow {
             .list_associations(&person_id, self.tree_settings.surname_first)
         {
             Ok(associations) => self.associations = associations,
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -6289,7 +6289,7 @@ impl TreeWindow {
             Ok(None) => self
                 .app
                 .set_status(UiStatus::Error(format!("no event with id {event_id}"))),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -6480,7 +6480,8 @@ impl TreeWindow {
                     self.apply_pending_changes();
                     self.reload_person_privacy();
                 }
-                Err(message) => {
+                Err(error) => {
+                    let message = error.to_string();
                     self.inspector_audit.error = Some(message.clone());
                     self.app.set_status(UiStatus::Error(message));
                 }
@@ -6495,7 +6496,7 @@ impl TreeWindow {
                 self.apply_pending_changes();
                 self.reload_person_privacy();
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -6522,7 +6523,8 @@ impl TreeWindow {
                 self.apply_pending_changes();
                 self.refresh_editor_privacy(editor);
             }
-            Err(message) => {
+            Err(error) => {
+                let message = error.to_string();
                 editor.audit.error = Some(message.clone());
                 self.app.set_status(UiStatus::Error(message));
             }
@@ -6540,7 +6542,8 @@ impl TreeWindow {
                 }
                 self.app.set_status(UiStatus::success("status.draft_saved"));
             }
-            Err(message) => {
+            Err(error) => {
+                let message = error.to_string();
                 editor.audit.error = Some(message.clone());
                 self.app.set_status(UiStatus::Error(message));
             }
@@ -6566,7 +6569,8 @@ impl TreeWindow {
                 self.app
                     .set_status(UiStatus::success("status.draft_discarded"));
             }
-            Err(message) => {
+            Err(error) => {
+                let message = error.to_string();
                 editor.audit.error = Some(message.clone());
                 self.app.set_status(UiStatus::Error(message));
             }
@@ -6592,7 +6596,8 @@ impl TreeWindow {
                 }
                 self.app.set_status(UiStatus::success("status.draft_saved"));
             }
-            Err(message) => {
+            Err(error) => {
+                let message = error.to_string();
                 self.inspector_audit.error = Some(message.clone());
                 self.app.set_status(UiStatus::Error(message));
             }
@@ -6619,7 +6624,8 @@ impl TreeWindow {
                 self.app
                     .set_status(UiStatus::success("status.draft_discarded"));
             }
-            Err(message) => {
+            Err(error) => {
+                let message = error.to_string();
                 self.inspector_audit.error = Some(message.clone());
                 self.app.set_status(UiStatus::Error(message));
             }
@@ -6639,7 +6645,7 @@ impl TreeWindow {
                 self.pending_participants = None;
                 self.reload_scene_quiet();
             }
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -6704,7 +6710,7 @@ impl TreeWindow {
         };
         match result {
             Ok(_) => self.apply_pending_changes(),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
@@ -6723,7 +6729,7 @@ impl TreeWindow {
         };
         match result {
             Ok(()) => self.apply_pending_changes(),
-            Err(message) => self.app.set_status(UiStatus::Error(message)),
+            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 }

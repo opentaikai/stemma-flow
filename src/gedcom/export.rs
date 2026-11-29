@@ -404,8 +404,7 @@ pub fn export_to_gedcom_with_bases(
     options: &ExportOptions,
     tree_base: Option<&Path>,
 ) -> Result<String, GedcomError> {
-    let facts = crate::db::facts::load_fact_lookup(conn)
-        .map_err(|error| GedcomError::Db(rusqlite::Error::InvalidParameterName(error)))?;
+    let facts = crate::db::facts::load_fact_lookup(conn)?;
     let mut out = String::new();
     out.push_str("0 HEAD\n");
     out.push_str("1 SOUR STEMMA_FLOW\n");

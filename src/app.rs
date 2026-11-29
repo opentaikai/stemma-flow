@@ -60,6 +60,7 @@ use crate::db::statistics::{self as statistics_store, TreeStatistics};
 use crate::db::tasks::{
     self as task_store, TaskDraft, TaskLinkSummary, TaskOwner, TaskRecord, TaskSummary,
 };
+use crate::error::AppError;
 use crate::gedcom::{ExportOptions, ImportReport, export_to_gedcom_with_bases};
 use crate::geocode;
 use crate::gui::dialogs;
@@ -965,40 +966,45 @@ impl StemmaApp {
     }
 
     /// Shared access to the active tree's UI-thread connection.
-    fn conn(&self) -> Result<Ref<'_, Connection>, String> {
+    fn conn(&self) -> Result<Ref<'_, Connection>, AppError> {
         let slot = self
             .conn
             .try_borrow()
-            .map_err(|_| "database connection is busy".to_string())?;
+            .map_err(|_| AppError::ConnectionBusy)?;
         Ref::filter_map(slot, |slot| slot.as_ref()).map_err(|_| self.no_connection_error())
     }
 
     /// Exclusive access to the active tree's UI-thread connection.
-    fn conn_mut(&self) -> Result<RefMut<'_, Connection>, String> {
+    fn conn_mut(&self) -> Result<RefMut<'_, Connection>, AppError> {
         let slot = self
             .conn
             .try_borrow_mut()
-            .map_err(|_| "database connection is busy".to_string())?;
+            .map_err(|_| AppError::ConnectionBusy)?;
         RefMut::filter_map(slot, |slot| slot.as_mut()).map_err(|_| self.no_connection_error())
     }
 
-    fn no_connection_error(&self) -> String {
-        self.conn_error
-            .clone()
-            .unwrap_or_else(|| "No tree is open".to_string())
+    fn no_connection_error(&self) -> AppError {
+        match &self.conn_error {
+            Some(message) => AppError::Unavailable(message.clone()),
+            None => AppError::NoTree,
+        }
     }
 
     /// Runs `f` with shared access to the active tree's UI-thread connection.
     pub(crate) fn with_conn<T>(
         &self,
-        f: impl FnOnce(&Connection) -> Result<T, String>,
-    ) -> Result<T, String> {
+        f: impl FnOnce(&Connection) -> Result<T, crate::db::DbError>,
+    ) -> Result<T, AppError> {
         let conn = self.conn()?;
-        f(&conn)
+        f(&conn).map_err(AppError::from)
     }
 
     /// Writes edited profile fields back over `person_id`.
-    pub fn edit_person(&mut self, person_id: &str, details: &PersonDetails) -> Result<(), String> {
+    pub fn edit_person(
+        &mut self,
+        person_id: &str,
+        details: &PersonDetails,
+    ) -> Result<(), AppError> {
         let mut conn = self.conn_mut()?;
         people::update_person(&mut conn, person_id, details)?;
         drop(conn);
@@ -1017,17 +1023,17 @@ impl StemmaApp {
         details: &PersonDetails,
         input: AuditInput,
         expected_base: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let audit_mode = self.with_conn(db::settings::audit_mode)?;
         if !audit_mode {
             return self.edit_person(person_id, details);
         }
         if !input.can_commit() {
-            return Err("a change explanation is required".to_string());
+            return Err(AppError::validation("a change explanation is required"));
         }
         let previous = self.with_conn(|conn| {
             people::load_person_details(conn, person_id)?
-                .ok_or_else(|| format!("no person with id {person_id}"))
+                .ok_or_else(|| db::DbError::not_found("person", person_id))
         })?;
         let entry = AuditEntry {
             user_id: crate::model::audit::author(&input.user_id),
@@ -1062,22 +1068,25 @@ impl StemmaApp {
         &self,
         person_id: &str,
         details: &PersonDetails,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         self.with_conn(|conn| db::drafts::save(conn, person_id, details))
     }
 
     /// Loads a stored person draft, if any.
-    pub fn person_draft(&self, person_id: &str) -> Result<Option<db::drafts::PersonDraft>, String> {
+    pub fn person_draft(
+        &self,
+        person_id: &str,
+    ) -> Result<Option<db::drafts::PersonDraft>, AppError> {
         self.with_conn(|conn| db::drafts::load(conn, person_id))
     }
 
     /// Removes a stored person draft.
-    pub fn delete_person_draft(&self, person_id: &str) -> Result<(), String> {
+    pub fn delete_person_draft(&self, person_id: &str) -> Result<(), AppError> {
         self.with_conn(|conn| db::drafts::delete(conn, person_id))
     }
 
     /// Enables or disables the audit-mode requirement for the active tree.
-    pub fn set_audit_mode(&self, enabled: bool) -> Result<(), String> {
+    pub fn set_audit_mode(&self, enabled: bool) -> Result<(), AppError> {
         self.with_conn(|conn| db::settings::set_audit_mode(conn, enabled))
     }
 
@@ -1086,7 +1095,7 @@ impl StemmaApp {
         &self,
         filter: &AuditFilter,
         limit: Option<usize>,
-    ) -> Result<(Vec<AuditLogRow>, usize), String> {
+    ) -> Result<(Vec<AuditLogRow>, usize), AppError> {
         self.with_conn(|conn| {
             let rows = db::audit::list(conn, filter, limit)?;
             let total = db::audit::count(conn, filter)?;
@@ -1360,15 +1369,15 @@ impl StemmaApp {
     }
 
     /// Lists the tree's saved family history books.
-    pub fn list_books(&self) -> Result<Vec<BookDefinition>, String> {
+    pub fn list_books(&self) -> Result<Vec<BookDefinition>, AppError> {
         let conn = self.conn()?;
-        settings_store::load_books(&conn)
+        Ok(settings_store::load_books(&conn)?)
     }
 
     /// Stores the tree's family history books.
-    pub fn save_books(&mut self, books: &[BookDefinition]) -> Result<(), String> {
+    pub fn save_books(&mut self, books: &[BookDefinition]) -> Result<(), AppError> {
         let conn = self.conn()?;
-        settings_store::save_books(&conn, books)
+        Ok(settings_store::save_books(&conn, books)?)
     }
 
     /// Lists bookmarked people in insertion order.
@@ -1925,13 +1934,13 @@ impl StemmaApp {
     }
 
     /// Loads the active tree's display settings.
-    pub fn tree_settings(&self) -> Result<TreeSettings, String> {
+    pub fn tree_settings(&self) -> Result<TreeSettings, AppError> {
         let conn = self.conn()?;
-        settings_store::load_tree_settings(&conn)
+        Ok(settings_store::load_tree_settings(&conn)?)
     }
 
     /// Updates the active tree's surname-first preference.
-    pub fn set_surname_first(&mut self, surname_first: bool) -> Result<(), String> {
+    pub fn set_surname_first(&mut self, surname_first: bool) -> Result<(), AppError> {
         let conn = self.conn()?;
         settings_store::set_surname_first(&conn, surname_first)?;
         drop(conn);
@@ -1940,9 +1949,9 @@ impl StemmaApp {
     }
 
     /// Stores or clears the active tree's root person.
-    pub fn set_root_person(&mut self, person_id: Option<&str>) -> Result<(), String> {
+    pub fn set_root_person(&mut self, person_id: Option<&str>) -> Result<(), AppError> {
         let conn = self.conn()?;
-        settings_store::set_root_person(&conn, person_id)
+        Ok(settings_store::set_root_person(&conn, person_id)?)
     }
 
     /// Lists a person's alternate names.
@@ -2046,13 +2055,13 @@ impl StemmaApp {
     /// Lists fact types with role/event counts.
     pub fn list_fact_types(&self) -> Result<Vec<FactTypeSummary>, String> {
         let conn = self.conn()?;
-        fact_store::list_fact_type_summaries(&conn)
+        Ok(fact_store::list_fact_type_summaries(&conn)?)
     }
 
     /// Loads one fact type and its roles.
     pub fn load_fact_type(&self, key: &str) -> Result<Option<FactTypeRecord>, String> {
         let conn = self.conn()?;
-        fact_store::load_fact_type(&conn, key)
+        Ok(fact_store::load_fact_type(&conn, key)?)
     }
 
     /// Inserts or updates a custom fact type.
@@ -2683,7 +2692,7 @@ impl Job {
                 };
                 let rows = match db::audit::list(&conn, &filter, None) {
                     Ok(rows) => rows,
-                    Err(message) => return JobEvent::Failed(message),
+                    Err(error) => return JobEvent::Failed(error.to_string()),
                 };
                 let report = AuditReport {
                     tree_name,

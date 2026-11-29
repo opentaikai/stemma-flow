@@ -1935,8 +1935,7 @@ pub fn import_gedcom_with_bases<R: BufRead>(
     base_dir: Option<&Path>,
     tree_base: Option<&Path>,
 ) -> Result<ImportReport, GedcomError> {
-    let facts = crate::db::facts::load_fact_lookup(conn)
-        .map_err(|error| GedcomError::Db(rusqlite::Error::InvalidParameterName(error)))?;
+    let facts = crate::db::facts::load_fact_lookup(conn)?;
     let mut reader = RecordReader::new(reader, facts);
     let tx = crate::db::write_transaction(conn)?;
     let mut report = ImportReport::default();
@@ -2445,8 +2444,7 @@ pub fn import_gedcom_with_bases<R: BufRead>(
             &tx,
             &event_type,
             participant.role.as_deref().unwrap_or("Witness"),
-        )
-        .map_err(|error| GedcomError::Db(rusqlite::Error::InvalidParameterName(error)))?;
+        )?;
         let sort_order: i64 = tx.query_row(
             "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM event_participants
              WHERE event_id = ?1",
