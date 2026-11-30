@@ -2799,6 +2799,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "xkbcommon-dl",
  "zip",
 ]
 
