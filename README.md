@@ -64,6 +64,18 @@ newer) and an X11 or Wayland session with OpenGL. The prebuilt binary is
 dynamically linked against glibc and is not compatible with musl-based
 distributions such as Alpine Linux.
 
+The desktop stack (XKB, X11/Wayland and OpenGL) is loaded at runtime, so it
+does not appear in `ldd`. On Debian/Ubuntu, install the runtime libraries:
+
+```bash
+sudo apt install libxkbcommon0 libxkbcommon-x11-0 \
+    libwayland-client0 libwayland-egl1 \
+    libegl1 libgl1 libx11-6 libx11-xcb1 libxcb1 \
+    libxcursor1 libxrender1 libxi6 libdbus-1-3
+```
+
+Use the equivalent packages on other distributions.
+
 Download `stemma-flow_linux-x86_64`, make it executable, and run it:
 
 ```bash
@@ -155,6 +167,32 @@ Stemma Flow has no command-line flags. Start the binary (or use
 - After that, the most recently opened tree is reopened automatically.
 - Family data stays on your machine. Online place lookups and map tiles are
   off until you enable them in **Settings**.
+
+## Troubleshooting
+
+### `XKBNotFound` or "libxkbcommon could not be loaded" on startup
+
+Stemma Flow needs the XKB runtime libraries:
+
+- `libxkbcommon.so.0` on every Linux session;
+- `libxkbcommon-x11.so.0` when using X11.
+
+On Debian/Ubuntu:
+
+```bash
+sudo apt install libxkbcommon0 libxkbcommon-x11-0
+```
+
+Use the equivalent packages on other distributions. On NixOS, prebuilt
+binaries cannot find store libraries through `dlopen`; enable
+`programs.nix-ld.enable = true` or build from source.
+
+winit prefers Wayland whenever `WAYLAND_DISPLAY` is set. If an X11 session
+inherits that variable, install both XKB libraries and force X11 with:
+
+```bash
+env -u WAYLAND_DISPLAY ./stemma-flow_linux-x86_64
+```
 
 ## Keyboard and mouse
 
