@@ -187,12 +187,29 @@ Use the equivalent packages on other distributions. On NixOS, prebuilt
 binaries cannot find store libraries through `dlopen`; enable
 `programs.nix-ld.enable = true` or build from source.
 
-winit prefers Wayland whenever `WAYLAND_DISPLAY` is set. If an X11 session
-inherits that variable, install both XKB libraries and force X11 with:
+### `libwayland-egl.so` or `libwayland-client.so` could not be loaded
+
+The Wayland backend needs the Wayland client libraries. On Debian/Ubuntu:
 
 ```bash
-env -u WAYLAND_DISPLAY ./stemma-flow_linux-x86_64
+sudo apt install libwayland-client0 libwayland-egl1
 ```
+
+Use the equivalent packages on other distributions.
+
+### X11 sessions and `WAYLAND_DISPLAY`
+
+Stemma Flow selects the backend from `XDG_SESSION_TYPE`: an X11 session uses
+X11 even when `WAYLAND_DISPLAY` is still set in the environment. To override
+the detected backend, use `STEMMA_FLOW_BACKEND`:
+
+```bash
+STEMMA_FLOW_BACKEND=x11 ./stemma-flow_linux-x86_64
+STEMMA_FLOW_BACKEND=wayland ./stemma-flow_linux-x86_64
+```
+
+Older releases that do not read this variable can be forced with
+`env -u WAYLAND_DISPLAY ./stemma-flow_linux-x86_64`.
 
 ## Keyboard and mouse
 
