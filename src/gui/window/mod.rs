@@ -67,6 +67,7 @@ use super::sources;
 use super::tabs;
 use super::tasks;
 use super::timeline;
+use super::tree_path_prompt;
 use super::wall_chart;
 use super::watchlist;
 use super::watchlist::PersonRow;
@@ -199,6 +200,7 @@ pub struct TreeWindow {
     pub(super) config: AppConfig,
     pub(super) show_settings: bool,
     pub(super) show_about: bool,
+    pub(super) tree_path_prompt: tree_path_prompt::TreePathPrompt,
     pub(super) show_export: bool,
     pub(super) export_options: crate::gedcom::ExportOptions,
     pub(super) pending_apply: bool,
@@ -306,6 +308,7 @@ impl TreeWindow {
             config: AppConfig::load(),
             show_settings: false,
             show_about: false,
+            tree_path_prompt: tree_path_prompt::TreePathPrompt::default(),
             show_export: false,
             export_options: crate::gedcom::ExportOptions::default(),
             pending_apply: true,
@@ -504,6 +507,7 @@ impl App for TreeWindow {
             }
         }
         about::show(ui.ctx(), &mut self.show_about);
+        self.show_tree_path_prompt(ui.ctx(), frame);
         if self.show_import_report
             && let Some(report) = self.import_report.as_ref()
         {

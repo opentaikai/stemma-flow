@@ -74,6 +74,7 @@ use crate::gui::sources::{self, SourcesEvent};
 use crate::gui::tabs;
 use crate::gui::tasks::{self as task_ui, TaskAttachOutcome, TaskAttachState, TaskEvent};
 use crate::gui::timeline as timeline_ui;
+use crate::gui::tree_path_prompt::{self as tree_path_prompt_ui, TreePathEvent, TreePathMode};
 use crate::gui::wall_chart as wall_chart_ui;
 use crate::gui::watchlist;
 use crate::gui::watchlist::WatchEvent;
@@ -97,29 +98,64 @@ use super::loading::{load_error, pan_centering};
 use super::TreeWindow;
 
 impl TreeWindow {
-    /// Inline open flow: pick an existing database file and switch to it.
-    pub(super) fn open_tree(&mut self, frame: &mut Frame) {
-        let Some(path) = dialogs::pick_tree_open_path() else {
-            self.app.set_status(UiStatus::Cancelled);
-            return;
-        };
-        self.open_tree_at(path, frame);
+    /// Opens the in-app open prompt, which also offers a native Browse button.
+    pub(super) fn open_tree(&mut self, _frame: &mut Frame) {
+        self.tree_path_prompt.open_tree();
     }
 
-    /// Inline create flow: pick a destination, initialise the schema and
-    /// switch to the canvas within the same frame.
-    pub(super) fn create_new_tree(&mut self, frame: &mut Frame) {
-        let Some(path) = dialogs::prompt_new_tree_path() else {
-            self.app.set_status(UiStatus::Cancelled);
+    /// Opens the in-app create prompt, which also offers a native Browse button.
+    pub(super) fn create_new_tree(&mut self, _frame: &mut Frame) {
+        self.tree_path_prompt.new_tree();
+    }
+
+    pub(super) fn show_tree_path_prompt(&mut self, ctx: &egui::Context, frame: &mut Frame) {
+        let Some(event) = tree_path_prompt_ui::show(ctx, &mut self.tree_path_prompt) else {
             return;
         };
+        match event {
+            TreePathEvent::Create(path) => self.create_new_tree_at(path, frame),
+            TreePathEvent::Open(path) => self.open_tree_prompt_at(path, frame),
+            TreePathEvent::Browse => self.browse_tree_prompt_path(),
+            TreePathEvent::Cancel => {
+                self.tree_path_prompt.close();
+                self.app.set_status(UiStatus::Cancelled);
+            }
+        }
+    }
+
+    fn browse_tree_prompt_path(&mut self) {
+        let picked = match self.tree_path_prompt.mode() {
+            Some(TreePathMode::New) => dialogs::prompt_new_tree_path(),
+            Some(TreePathMode::Open) => dialogs::pick_tree_open_path(),
+            None => None,
+        };
+        if let Some(path) = picked {
+            self.tree_path_prompt.set_path(path);
+        }
+    }
+
+    fn create_new_tree_at(&mut self, path: PathBuf, frame: &mut Frame) {
+        if path.exists() {
+            self.tree_path_prompt.error = Some(crate::i18n::tr("tree_path.exists").to_string());
+            return;
+        }
         match app::create_tree(&path) {
             Ok(()) => {
+                self.tree_path_prompt.close();
                 self.app.activate_tree(path.clone());
                 self.note_recent(path, frame);
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.tree_path_prompt.error = Some(error.to_string()),
         }
+    }
+
+    fn open_tree_prompt_at(&mut self, path: PathBuf, frame: &mut Frame) {
+        if let Some(reason) = load_error(&path) {
+            self.tree_path_prompt.error = Some(format!("Cannot open {}: {reason}", path.display()));
+            return;
+        }
+        self.tree_path_prompt.close();
+        self.open_tree_at(path, frame);
     }
 
     /// Opens the tree at `path`, dropping recent entries whose file no

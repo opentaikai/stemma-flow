@@ -68,6 +68,7 @@ pub mod tabs;
 pub mod tasks;
 pub mod theme;
 pub mod timeline;
+pub mod tree_path_prompt;
 pub mod wall_chart;
 pub mod watchlist;
 pub mod website_export;
