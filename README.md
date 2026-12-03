@@ -76,6 +76,14 @@ sudo apt install libxkbcommon0 libxkbcommon-x11-0 \
 
 Use the equivalent packages on other distributions.
 
+Native file dialogs use the XDG desktop portal and fall back to Zenity. On minimal X11 installations, install one of them:
+
+```bash
+sudo apt install zenity
+# or
+sudo apt install xdg-desktop-portal xdg-desktop-portal-gtk
+```
+
 Download `stemma-flow_linux-x86_64`, make it executable, and run it:
 
 ```bash
@@ -210,6 +218,22 @@ STEMMA_FLOW_BACKEND=wayland ./stemma-flow_linux-x86_64
 
 Older releases that do not read this variable can be forced with
 `env -u WAYLAND_DISPLAY ./stemma-flow_linux-x86_64`.
+
+### File dialogs do not open
+
+Stemma Flow uses the XDG desktop portal for native dialogs, with a Zenity
+fallback. If **New Family Tree**, **Open Tree** or the import/export pickers
+do nothing, install one of the backends:
+
+```bash
+sudo apt install zenity
+# or
+sudo apt install xdg-desktop-portal xdg-desktop-portal-gtk
+```
+
+**New Family Tree** and **Open Tree** also offer an in-app path field, so
+those two actions work without any native dialog backend. The import,
+export, backup, restore and media pickers still need Zenity or the portal.
 
 ## Keyboard and mouse
 
