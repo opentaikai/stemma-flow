@@ -35,6 +35,8 @@ pub struct FanChartReport {
 const CENTER: f64 = 500.0;
 const RADIUS: f64 = 460.0;
 const PADDING: f64 = 24.0;
+const MAX_NAME_LINES: usize = 3;
+const MAX_LABEL_LINES: usize = 4;
 
 /// Default timestamped HTML file name.
 pub fn file_name(root_name: &str, timestamp: &str) -> String {
@@ -135,8 +137,23 @@ pub fn render_html(report: &FanChartReport) -> String {
         let font = if sector.generation <= 3 { 12.0 } else { 10.0 };
         let available = (sector.outer_radius - sector.inner_radius - 10.0).max(12.0);
         let max_chars = (available / (font * 0.55)).floor().max(3.0) as usize;
-        let label = sector_label(person, max_chars);
         let years = year_range(person.birth_year, person.death_year);
+        let line_height = font + 2.0;
+        // Use the narrowest part of the sector for the number of stacked
+        // lines, so a label cannot cross into its neighbours.
+        let arc_width = sector.inner_radius * (sector.end_angle - sector.start_angle).to_radians();
+        let total_lines =
+            (((arc_width - 4.0) / line_height).floor() as usize).clamp(1, MAX_LABEL_LINES);
+        let name_line_limit = if years.is_empty() {
+            total_lines
+        } else {
+            total_lines.saturating_sub(1).max(1)
+        }
+        .min(MAX_NAME_LINES);
+        let lines = label_lines(person, max_chars, name_line_limit);
+        let show_years = !years.is_empty() && lines.len() < total_lines;
+        let content_lines = lines.len() + usize::from(show_years);
+        let start_y = -((content_lines as f64 - 1.0) * line_height) / 2.0;
         let _ = write!(
             html,
             "<g class=\"label\" transform=\"translate({x:.1} {y:.1}) rotate({rotation:.1})\">"
@@ -146,16 +163,19 @@ pub fn render_html(report: &FanChartReport) -> String {
             "<title>{}</title>",
             escape_html(&tooltip_text(person, &years))
         );
-        let _ = write!(
-            html,
-            "<text text-anchor=\"middle\" y=\"-2\" font-size=\"{font:.0}\">{}</text>",
-            escape_html(&label)
-        );
-        if !years.is_empty() {
+        for (index, line) in lines.iter().enumerate() {
+            let baseline = start_y + index as f64 * line_height;
             let _ = write!(
                 html,
-                "<text class=\"years\" text-anchor=\"middle\" y=\"{:.0}\" font-size=\"{:.0}\">{}</text>",
-                font + 1.0,
+                "<text text-anchor=\"middle\" y=\"{baseline:.1}\" font-size=\"{font:.0}\">{}</text>",
+                escape_html(line)
+            );
+        }
+        if show_years {
+            let baseline = start_y + lines.len() as f64 * line_height;
+            let _ = write!(
+                html,
+                "<text class=\"years\" text-anchor=\"middle\" y=\"{baseline:.1}\" font-size=\"{:.0}\">{}</text>",
                 (font - 1.5).max(8.0),
                 escape_html(&years)
             );
@@ -179,18 +199,25 @@ pub fn render_html(report: &FanChartReport) -> String {
     );
     if let Some(root) = people.get(&1) {
         let max_chars = (root_radius * 2.0 / (14.0 * 0.62)).floor().max(3.0) as usize;
-        let _ = write!(
-            html,
-            "<text x=\"{CENTER:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"14\" class=\"root-name\">{}</text>",
-            CENTER - 2.0,
-            escape_html(&sector_label(root, max_chars))
-        );
         let years = year_range(root.birth_year, root.death_year);
-        if !years.is_empty() {
+        let lines = label_lines(root, max_chars, MAX_NAME_LINES);
+        let show_years = !years.is_empty();
+        let content_lines = lines.len() + usize::from(show_years);
+        let line_height = 16.0;
+        let start_y = CENTER - ((content_lines as f64 - 1.0) * line_height) / 2.0 + 4.0;
+        for (index, line) in lines.iter().enumerate() {
+            let baseline = start_y + index as f64 * line_height;
             let _ = write!(
                 html,
-                "<text x=\"{CENTER:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11\" class=\"years\">{}</text>",
-                CENTER + 16.0,
+                "<text x=\"{CENTER:.1}\" y=\"{baseline:.1}\" text-anchor=\"middle\" font-size=\"14\" class=\"root-name\">{}</text>",
+                escape_html(line)
+            );
+        }
+        if show_years {
+            let baseline = start_y + lines.len() as f64 * line_height;
+            let _ = write!(
+                html,
+                "<text x=\"{CENTER:.1}\" y=\"{baseline:.1}\" text-anchor=\"middle\" font-size=\"11\" class=\"years\">{}</text>",
                 escape_html(&years)
             );
         }
@@ -255,20 +282,70 @@ fn year_range(birth: Option<i32>, death: Option<i32>) -> String {
     }
 }
 
-/// Picks the most complete label that fits the sector.
-fn sector_label(person: &FanChartPerson, max_chars: usize) -> String {
-    [&person.name, &person.short_name, &person.surname]
+/// Picks the most complete name form that wraps into the available lines.
+fn label_lines(person: &FanChartPerson, max_chars: usize, max_lines: usize) -> Vec<String> {
+    for candidate in [&person.name, &person.short_name, &person.surname] {
+        if candidate.is_empty() {
+            continue;
+        }
+        let words: Vec<&str> = candidate
+            .split_whitespace()
+            .map(|word| word.trim_end_matches([',', ';']))
+            .filter(|word| !word.is_empty())
+            .collect();
+        if words.is_empty() {
+            continue;
+        }
+        if words.iter().any(|word| word.chars().count() > max_chars) {
+            continue;
+        }
+        if let Some(lines) = wrap_words(&words, max_chars, max_lines) {
+            return lines;
+        }
+    }
+    let fallback = [&person.surname, &person.short_name, &person.name]
         .into_iter()
-        .find(|candidate| !candidate.is_empty() && candidate.chars().count() <= max_chars)
-        .cloned()
-        .unwrap_or_else(|| {
-            let fallback = [&person.surname, &person.short_name, &person.name]
-                .into_iter()
-                .find(|candidate| !candidate.is_empty())
-                .map(String::as_str)
-                .unwrap_or_default();
-            truncate(fallback, max_chars)
-        })
+        .find(|candidate| !candidate.is_empty())
+        .map(String::as_str)
+        .unwrap_or_default();
+    vec![truncate(fallback, max_chars)]
+}
+
+/// Greedily wraps words into at most `max_lines` lines. Returns `None` when
+/// the words do not fit, so the caller can try a shorter name form.
+fn wrap_words(words: &[&str], max_chars: usize, max_lines: usize) -> Option<Vec<String>> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in words {
+        if word.chars().count() > max_chars {
+            return None;
+        }
+        let candidate_len =
+            current.chars().count() + usize::from(!current.is_empty()) + word.chars().count();
+        if candidate_len <= max_chars {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+            continue;
+        }
+        if current.is_empty() {
+            return None;
+        }
+        lines.push(current);
+        current = (*word).to_string();
+        if lines.len() == max_lines {
+            return None;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.len() <= max_lines {
+        Some(lines)
+    } else {
+        None
+    }
 }
 
 fn tooltip_text(person: &FanChartPerson, years: &str) -> String {
@@ -451,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_sectors_use_short_then_surname_labels() {
+    fn label_lines_prefer_the_full_name_then_abbreviate() {
         let person = FanChartPerson {
             number: 16,
             name: "Анастасия Аристарховна Гробовская".to_string(),
@@ -460,9 +537,13 @@ mod tests {
             birth_year: Some(1862),
             death_year: Some(1941),
         };
-        assert_eq!(sector_label(&person, 20), "А. Гробовская");
-        assert_eq!(sector_label(&person, 10), "Гробовская");
-        assert_eq!(sector_label(&person, 5), "Гроб…");
+        assert_eq!(
+            label_lines(&person, 20, 3),
+            vec!["Анастасия", "Аристарховна", "Гробовская"]
+        );
+        assert_eq!(label_lines(&person, 10, 2), vec!["А.", "Гробовская"]);
+        assert_eq!(label_lines(&person, 10, 1), vec!["Гробовская"]);
+        assert_eq!(label_lines(&person, 5, 3), vec!["Гроб…"]);
     }
 
     #[test]
@@ -478,7 +559,12 @@ mod tests {
             death_year: Some(1941),
         });
         let html = render_html(&report);
-        assert!(html.contains(">Гробовская</text>"), "{html}");
+        for line in ["Анастасия", "Аристарховна", "Гробовская"] {
+            assert!(
+                html.contains(&format!(">{line}</text>")),
+                "full-name line missing: {html}"
+            );
+        }
         assert!(
             !html.contains(">Анастасия Аристарховна Гробовская</text>"),
             "{html}"
@@ -492,16 +578,43 @@ mod tests {
     }
 
     #[test]
-    fn root_uses_the_short_name_when_the_full_name_does_not_fit() {
+    fn root_wraps_a_long_name_inside_the_circle() {
         let mut report = report(360.0, 0.0);
         report.generations = 6;
         report.people[0].name = "Sergei Rastompakhov".to_string();
         report.people[0].short_name = "S. Rastompakhov".to_string();
         report.people[0].surname = "Rastompakhov".to_string();
         let html = render_html(&report);
-        assert!(html.contains(">S. Rastompakhov</text>"), "{html}");
+        assert!(html.contains(">Sergei</text>"), "{html}");
+        assert!(html.contains(">Rastompakhov</text>"), "{html}");
         assert!(
             html.contains("<title>Sergei Rastompakhov \u{2014} 1815\u{2013}1852</title>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn quarter_span_falls_back_to_a_single_label_line() {
+        let mut report = report(90.0, 0.0);
+        report.generations = 6;
+        report.people.push(FanChartPerson {
+            number: 32,
+            name: "Анастасия Аристарховна Гробовская".to_string(),
+            short_name: "А. Гробовская".to_string(),
+            surname: "Гробовская".to_string(),
+            birth_year: Some(1862),
+            death_year: Some(1941),
+        });
+        let html = render_html(&report);
+        assert!(html.contains(">Гробовская</text>"), "{html}");
+        assert!(
+            !html.contains(">Анастасия</text>"),
+            "a narrow sector must not stack the full name: {html}"
+        );
+        assert!(
+            html.contains(
+                "<title>Анастасия Аристарховна Гробовская \u{2014} 1862\u{2013}1941</title>"
+            ),
             "{html}"
         );
     }
