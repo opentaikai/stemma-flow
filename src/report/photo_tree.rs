@@ -131,9 +131,14 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let y = map_y(node.bounds.min.y);
         let w = node.bounds.width();
         let h = node.bounds.height();
+        // Pedigree charts use a taller card for a second name line and keep
+        // it centred on the original 56-unit node footprint.
+        let pedigree = report.show_places;
+        let card_h = if pedigree { PEDIGREE_CARD_HEIGHT } else { h };
+        let card_y = y - (card_h - h) * 0.5;
         let _ = write!(
             html,
-            "<g class=\"card\"><rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"8\" />"
+            "<g class=\"card\"><rect x=\"{x:.1}\" y=\"{card_y:.1}\" width=\"{w:.1}\" height=\"{card_h:.1}\" rx=\"8\" />"
         );
         let photo_uri = if report.include_photos {
             person
@@ -146,8 +151,8 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         // when a real photo exists. The photo tree keeps its initials.
         let show_photo = report.include_photos && (photo_uri.is_some() || !report.show_places);
         let photo_x = x + 8.0;
-        let photo_y = y + 8.0;
-        let photo_size = (h - 16.0).clamp(20.0, 40.0);
+        let photo_y = card_y + 8.0;
+        let photo_size = (card_h - 16.0).clamp(20.0, 40.0);
         let text_x = if show_photo {
             photo_x + photo_size + 10.0
         } else {
@@ -190,25 +195,36 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let text_width = (text_right - text_x).max(1.0);
         let _ = write!(
             html,
-            "<defs><clipPath id=\"text-{index}\"><rect x=\"{text_x:.1}\" y=\"{y:.1}\" width=\"{text_width:.1}\" height=\"{h:.1}\" /></clipPath></defs><g clip-path=\"url(#text-{index})\">"
+            "<defs><clipPath id=\"text-{index}\"><rect x=\"{text_x:.1}\" y=\"{card_y:.1}\" width=\"{text_width:.1}\" height=\"{card_h:.1}\" /></clipPath></defs><g clip-path=\"url(#text-{index})\">"
         );
+        let name_y = if pedigree { card_y + 18.0 } else { y + 20.0 };
         if let Some(number) = number {
             let _ = write!(
                 html,
-                "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"number\">{number}</text>",
-                y + 20.0
+                "<text x=\"{text_x:.1}\" y=\"{name_y:.1}\" class=\"number\">{number}</text>"
             );
         }
         let raw_name = person
             .map(|person| person.name.as_str())
             .unwrap_or(node.display_name.as_str());
-        let name = fit_text(raw_name, name_width, NAME_FONT_SIZE);
+        let (name, second_name) = if pedigree {
+            split_name(raw_name, name_width)
+        } else {
+            (fit_text(raw_name, name_width, NAME_FONT_SIZE), None)
+        };
         let _ = write!(
             html,
-            "<text x=\"{name_x:.1}\" y=\"{:.1}\" class=\"name\">{}</text>",
-            y + 20.0,
+            "<text x=\"{name_x:.1}\" y=\"{name_y:.1}\" class=\"name\">{}</text>",
             escape_html(&name)
         );
+        if let Some(second) = second_name {
+            let _ = write!(
+                html,
+                "<text x=\"{name_x:.1}\" y=\"{:.1}\" class=\"name\">{}</text>",
+                card_y + 31.0,
+                escape_html(&second)
+            );
+        }
         if let Some(person) = person {
             if report.show_places {
                 let birth = event_line("b.", &person.birth, &person.birth_place);
@@ -217,7 +233,7 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                     let _ = write!(
                         html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        y + 34.0,
+                        card_y + 45.0,
                         escape_html(&fit_text(&birth, detail_width, DATE_FONT_SIZE))
                     );
                 }
@@ -225,7 +241,7 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                     let _ = write!(
                         html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        y + 47.0,
+                        card_y + 58.0,
                         escape_html(&fit_text(&death, detail_width, DATE_FONT_SIZE))
                     );
                 }
@@ -288,15 +304,46 @@ fn dates(birth: &str, death: &str) -> String {
 
 const NAME_FONT_SIZE: f32 = 12.0;
 const DATE_FONT_SIZE: f32 = 10.0;
+/// Taller pedigree card that fits two name lines plus two date lines.
+const PEDIGREE_CARD_HEIGHT: f32 = 64.0;
 /// Conservative average glyph width relative to the font size. Cyrillic and
 /// long place names need the extra margin.
 const AVG_GLYPH_WIDTH: f32 = 0.66;
 
+fn max_chars(width: f32, font_size: f32) -> usize {
+    let per_char = (font_size * AVG_GLYPH_WIDTH).max(1.0);
+    ((width / per_char).floor() as usize).max(1)
+}
+
 /// Shortens `value` so it fits inside `width` at `font_size`.
 fn fit_text(value: &str, width: f32, font_size: f32) -> String {
-    let per_char = (font_size * AVG_GLYPH_WIDTH).max(1.0);
-    let max = (width / per_char).floor() as usize;
-    truncate(value, max.max(1))
+    truncate(value, max_chars(width, font_size))
+}
+
+/// Splits a long name at a word boundary near the first-line budget.
+fn split_name(value: &str, width: f32) -> (String, Option<String>) {
+    let max = max_chars(width, NAME_FONT_SIZE);
+    let chars: Vec<char> = value.chars().collect();
+    if chars.len() <= max {
+        return (value.to_string(), None);
+    }
+    let mut split = max.min(chars.len());
+    for index in (max / 3..split).rev() {
+        if chars.get(index) == Some(&' ') {
+            split = index;
+            break;
+        }
+    }
+    let first: String = chars[..split].iter().collect();
+    let rest: String = chars[split..].iter().collect();
+    let rest = rest.trim_start();
+    if rest.is_empty() {
+        return (fit_text(value, width, NAME_FONT_SIZE), None);
+    }
+    (
+        first.trim_end().to_string(),
+        Some(fit_text(rest, width, NAME_FONT_SIZE)),
+    )
 }
 
 fn truncate(value: &str, max: usize) -> String {
@@ -468,6 +515,8 @@ mod tests {
         let html = render_html(&report);
         assert!(html.contains("clip-path=\"url(#text-0)\""), "{html}");
         assert!(!html.contains("Александра Напиловская"), "{html}");
+        assert!(html.contains("class=\"name\">Александра</text>"), "{html}");
+        assert!(html.contains("class=\"name\">Напиловская</text>"), "{html}");
         assert!(
             !html.contains("Очень длинное название места рождения"),
             "{html}"
@@ -489,6 +538,21 @@ mod tests {
         if let Some(path) = report.people[0].photo.as_ref() {
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn split_name_prefers_a_word_boundary() {
+        let (first, second) = split_name("Александра Напиловская", 128.0);
+        assert_eq!(first, "Александра");
+        assert_eq!(second.as_deref(), Some("Напиловская"));
+
+        let (first, second) = split_name("Ada King", 128.0);
+        assert_eq!(first, "Ada King");
+        assert!(second.is_none());
+
+        let (first, second) = split_name("Оченьдлинноеимябезпробелов", 128.0);
+        assert!(!first.is_empty());
+        assert!(second.is_some());
     }
 
     #[test]
