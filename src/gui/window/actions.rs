@@ -5012,6 +5012,12 @@ impl TreeWindow {
                 Some(FanChartPerson {
                     number,
                     name: inspector::person_label(person, self.tree_settings.surname_first),
+                    short_name: crate::model::name::short_name(
+                        &person.given_name,
+                        &person.surname,
+                        self.tree_settings.surname_first,
+                    ),
+                    surname: person.surname.trim().to_string(),
                     birth_year: crate::model::person_search::year_of(
                         dates.and_then(|dates| dates.birth.as_deref()),
                     ),

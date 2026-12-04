@@ -60,6 +60,24 @@ pub fn format_name(
     out
 }
 
+/// Formats a compact given-initial plus surname label for space-limited charts.
+pub fn short_name(given_name: &str, surname: &str, surname_first: bool) -> String {
+    let given_name = given_name.trim();
+    let surname = surname.trim();
+    let initial = given_name
+        .chars()
+        .next()
+        .map(|character| character.to_uppercase().to_string())
+        .unwrap_or_default();
+    match (initial.is_empty(), surname.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => surname.to_string(),
+        (false, true) => given_name.to_string(),
+        (false, false) if surname_first => format!("{surname}, {initial}."),
+        (false, false) => format!("{initial}. {surname}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +153,15 @@ mod tests {
         assert_eq!(format_name(" ", "Ada", " ", "King", " ", true), "King, Ada");
         assert_eq!(format_name(" ", " ", " ", " ", " ", true), "");
         assert_eq!(format_name(" ", " ", " ", " ", " ", false), "");
+    }
+
+    #[test]
+    fn short_names_keep_the_surname_and_an_initial() {
+        assert_eq!(short_name("Анна", "Гробовская", false), "А. Гробовская");
+        assert_eq!(short_name("Анна", "Гробовская", true), "Гробовская, А.");
+        assert_eq!(short_name("", "Гробовская", false), "Гробовская");
+        assert_eq!(short_name("Анна", "", false), "Анна");
+        assert_eq!(short_name("", "", false), "");
     }
 
     #[test]
