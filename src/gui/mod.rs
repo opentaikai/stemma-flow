@@ -26,6 +26,7 @@ pub mod fact_types;
 pub mod family_book;
 pub mod family_sheet;
 pub mod fan_chart;
+pub mod file_prompt;
 pub mod find_everywhere;
 pub mod gazetteer;
 pub mod geocode;

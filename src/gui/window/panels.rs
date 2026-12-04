@@ -29,9 +29,9 @@ impl TreeWindow {
                 if ui.button(tr("menu.import_gedcom")).clicked() {
                     ui.close();
                     if self.app.active_db().is_some() {
-                        self.app.begin_import();
+                        self.import_gedcom();
                     } else {
-                        self.app.begin_import_new();
+                        self.import_gedcom_new();
                     }
                 }
                 let can_export = self.app.active_db().is_some() && !self.app.is_busy();
@@ -437,7 +437,7 @@ impl TreeWindow {
         match action {
             WelcomeAction::CreateNew => self.create_new_tree(frame),
             WelcomeAction::OpenTree => self.open_tree(frame),
-            WelcomeAction::ImportGedcom => self.app.begin_import_new(),
+            WelcomeAction::ImportGedcom => self.import_gedcom_new(),
             WelcomeAction::RestoreBackup => self.app.begin_restore(),
             WelcomeAction::OpenRecent(path) => self.open_tree_at(path, frame),
         }
@@ -453,8 +453,8 @@ fn status_message_text(message: &StatusMessage) -> String {
 
 fn running_text(job: RunningJob) -> &'static str {
     tr(match job {
-        RunningJob::ChoosingImportFile => "running.choosing_import_file",
-        RunningJob::ChoosingExportDestination => "running.choosing_export_destination",
+        RunningJob::Importing => "running.importing",
+        RunningJob::Exporting => "running.exporting",
         RunningJob::ChoosingBackupDestination => "running.choosing_backup_destination",
         RunningJob::ChoosingRestoreSource => "running.choosing_restore_source",
         RunningJob::RunningMaintenance => "running.running_maintenance",
@@ -697,8 +697,8 @@ mod tests {
     #[test]
     fn every_running_job_has_localized_text() {
         let jobs = [
-            RunningJob::ChoosingImportFile,
-            RunningJob::ChoosingExportDestination,
+            RunningJob::Importing,
+            RunningJob::Exporting,
             RunningJob::ChoosingBackupDestination,
             RunningJob::ChoosingRestoreSource,
             RunningJob::RunningMaintenance,

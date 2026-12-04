@@ -30,6 +30,7 @@ use super::fact_types;
 use super::family_book;
 use super::family_sheet;
 use super::fan_chart;
+use super::file_prompt;
 use super::find_everywhere;
 use super::gazetteer;
 use super::geocode;
@@ -199,6 +200,7 @@ pub struct TreeWindow {
     pub(super) config: AppConfig,
     pub(super) show_settings: bool,
     pub(super) show_about: bool,
+    pub(super) file_prompt: file_prompt::FilePrompt,
     pub(super) show_export: bool,
     pub(super) export_options: crate::gedcom::ExportOptions,
     pub(super) pending_apply: bool,
@@ -306,6 +308,7 @@ impl TreeWindow {
             config: AppConfig::load(),
             show_settings: false,
             show_about: false,
+            file_prompt: file_prompt::FilePrompt::default(),
             show_export: false,
             export_options: crate::gedcom::ExportOptions::default(),
             pending_apply: true,
@@ -504,6 +507,7 @@ impl App for TreeWindow {
             }
         }
         about::show(ui.ctx(), &mut self.show_about);
+        self.show_file_prompt(ui.ctx(), frame);
         if self.show_import_report
             && let Some(report) = self.import_report.as_ref()
         {
