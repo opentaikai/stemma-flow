@@ -136,7 +136,8 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let pedigree = report.show_places;
         let card_h = if pedigree { PEDIGREE_CARD_HEIGHT } else { h };
         let card_y = y - (card_h - h) * 0.5;
-        let tooltip = person
+        let number = person.and_then(|person| person.number);
+        let mut tooltip = person
             .map(|person| {
                 [
                     event_line("b.", &person.birth, &person.birth_place),
@@ -148,6 +149,13 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                 .join(" | ")
             })
             .unwrap_or_default();
+        if let Some(number) = number {
+            tooltip = if tooltip.is_empty() {
+                format!("#{number}")
+            } else {
+                format!("#{number} \u{00b7} {tooltip}")
+            };
+        }
         let _ = write!(html, "<g class=\"card\">");
         if !tooltip.is_empty() {
             let _ = write!(html, "<title>{}</title>", escape_html(&tooltip));
@@ -202,9 +210,7 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                 );
             }
         }
-        let number = person.and_then(|person| person.number);
-        let number_width = if number.is_some() { 18.0 } else { 0.0 };
-        let name_x = text_x + number_width;
+        let name_x = text_x;
         let text_right = x + w - 4.0;
         let name_width = (text_right - name_x).max(18.0);
         let detail_width = (text_right - text_x).max(18.0);
@@ -213,32 +219,21 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
             html,
             "<defs><clipPath id=\"text-{index}\"><rect x=\"{text_x:.1}\" y=\"{card_y:.1}\" width=\"{text_width:.1}\" height=\"{card_h:.1}\" /></clipPath></defs><g clip-path=\"url(#text-{index})\">"
         );
-        let name_y = if pedigree { card_y + 18.0 } else { y + 20.0 };
-        if let Some(number) = number {
-            let _ = write!(
-                html,
-                "<text x=\"{text_x:.1}\" y=\"{name_y:.1}\" class=\"number\">{number}</text>"
-            );
-        }
+        let name_y = if pedigree { card_y + 16.0 } else { y + 20.0 };
         let raw_name = person
             .map(|person| person.name.as_str())
             .unwrap_or(node.display_name.as_str());
-        let (name, second_name) = if pedigree {
-            split_name(raw_name, name_width)
+        let names = if pedigree {
+            wrap_name(raw_name, name_width)
         } else {
-            (fit_text(raw_name, name_width, NAME_FONT_SIZE), None)
+            vec![fit_text(raw_name, name_width, NAME_FONT_SIZE)]
         };
-        let _ = write!(
-            html,
-            "<text x=\"{name_x:.1}\" y=\"{name_y:.1}\" class=\"name\">{}</text>",
-            escape_html(&name)
-        );
-        if let Some(second) = second_name {
+        for (line, name) in names.iter().enumerate() {
+            let baseline = name_y + line as f32 * NAME_LINE_HEIGHT;
             let _ = write!(
                 html,
-                "<text x=\"{name_x:.1}\" y=\"{:.1}\" class=\"name\">{}</text>",
-                card_y + 31.0,
-                escape_html(&second)
+                "<text x=\"{name_x:.1}\" y=\"{baseline:.1}\" class=\"name\">{}</text>",
+                escape_html(name)
             );
         }
         if let Some(person) = person {
@@ -251,7 +246,7 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                     let _ = write!(
                         html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        card_y + 45.0,
+                        card_y + 53.0,
                         escape_html(&fit_text(&birth, detail_width, DATE_FONT_SIZE))
                     );
                 }
@@ -259,7 +254,7 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                     let _ = write!(
                         html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        card_y + 58.0,
+                        card_y + 65.0,
                         escape_html(&fit_text(&death, detail_width, DATE_FONT_SIZE))
                     );
                 }
@@ -332,8 +327,10 @@ fn dates(birth: &str, death: &str) -> String {
 
 const NAME_FONT_SIZE: f32 = 12.0;
 const DATE_FONT_SIZE: f32 = 10.0;
-/// Taller pedigree card that fits two name lines plus two date lines.
-const PEDIGREE_CARD_HEIGHT: f32 = 64.0;
+/// Taller pedigree card that fits three name lines plus two date lines.
+const PEDIGREE_CARD_HEIGHT: f32 = 70.0;
+const MAX_NAME_LINES: usize = 3;
+const NAME_LINE_HEIGHT: f32 = 12.0;
 /// Conservative average glyph width relative to the font size. Cyrillic and
 /// long place names need the extra margin.
 const AVG_GLYPH_WIDTH: f32 = 0.66;
@@ -348,30 +345,40 @@ fn fit_text(value: &str, width: f32, font_size: f32) -> String {
     truncate(value, max_chars(width, font_size))
 }
 
-/// Splits a long name at a word boundary near the first-line budget.
-fn split_name(value: &str, width: f32) -> (String, Option<String>) {
+/// Wraps a name across at most [`MAX_NAME_LINES`] lines, fitting the last
+/// line with an ellipsis when words remain.
+fn wrap_name(value: &str, width: f32) -> Vec<String> {
     let max = max_chars(width, NAME_FONT_SIZE);
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() <= max {
-        return (value.to_string(), None);
+    let mut remaining = value.trim().to_string();
+    let mut lines = Vec::new();
+    if remaining.is_empty() {
+        return lines;
     }
-    let mut split = max.min(chars.len());
-    for index in (max / 3..split).rev() {
-        if chars.get(index) == Some(&' ') {
-            split = index;
-            break;
+    loop {
+        if lines.len() + 1 == MAX_NAME_LINES {
+            lines.push(fit_text(&remaining, width, NAME_FONT_SIZE));
+            return lines;
+        }
+        if remaining.chars().count() <= max {
+            lines.push(remaining);
+            return lines;
+        }
+        let chars: Vec<char> = remaining.chars().collect();
+        let mut split = max.min(chars.len());
+        for index in (1..split).rev() {
+            if chars[index] == ' ' {
+                split = index;
+                break;
+            }
+        }
+        let first: String = chars[..split].iter().collect();
+        lines.push(first.trim_end().to_string());
+        remaining = chars[split..].iter().collect::<String>();
+        remaining = remaining.trim_start().to_string();
+        if remaining.is_empty() {
+            return lines;
         }
     }
-    let first: String = chars[..split].iter().collect();
-    let rest: String = chars[split..].iter().collect();
-    let rest = rest.trim_start();
-    if rest.is_empty() {
-        return (fit_text(value, width, NAME_FONT_SIZE), None);
-    }
-    (
-        first.trim_end().to_string(),
-        Some(fit_text(rest, width, NAME_FONT_SIZE)),
-    )
 }
 
 fn truncate(value: &str, max: usize) -> String {
@@ -595,18 +602,44 @@ mod tests {
     }
 
     #[test]
-    fn split_name_prefers_a_word_boundary() {
-        let (first, second) = split_name("Александра Напиловская", 128.0);
-        assert_eq!(first, "Александра");
-        assert_eq!(second.as_deref(), Some("Напиловская"));
+    fn wrap_name_uses_word_boundaries() {
+        assert_eq!(
+            wrap_name("Александра Напиловская", 128.0),
+            vec!["Александра", "Напиловская"]
+        );
+        assert_eq!(wrap_name("Ada King", 128.0), vec!["Ada King"]);
+        assert_eq!(
+            wrap_name("Михаил Андреевич Соловьёв", 78.0),
+            vec!["Михаил", "Андреевич", "Соловьёв"]
+        );
+        let lines = wrap_name("Михаил Андреевич Соловьёв Иванович", 78.0);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].ends_with('…'));
+    }
 
-        let (first, second) = split_name("Ada King", 128.0);
-        assert_eq!(first, "Ada King");
-        assert!(second.is_none());
-
-        let (first, second) = split_name("Оченьдлинноеимябезпробелов", 128.0);
-        assert!(!first.is_empty());
-        assert!(second.is_some());
+    #[test]
+    fn three_line_names_render_without_a_number_column() {
+        let mut report = report();
+        report.people[0].name = "Михаил Андреевич Соловьёв".to_string();
+        report.people[0].number = Some(22);
+        report.show_places = true;
+        report.include_photos = false;
+        let html = render_html(&report);
+        for line in ["Михаил", "Андреевич", "Соловьёв"] {
+            assert!(
+                html.contains(&format!("class=\"name\">{line}</text>")),
+                "{html}"
+            );
+        }
+        assert!(!html.contains("class=\"number\""), "{html}");
+        assert!(
+            html.contains("#22"),
+            "the number stays in the tooltip: {html}"
+        );
+        assert!(html.contains("height=\"70.0\""), "{html}");
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[test]

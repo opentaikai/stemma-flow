@@ -100,7 +100,8 @@ mod tests {
         let html = render_html(&report());
         assert!(html.contains("<h1>Pedigree Chart</h1>"), "{html}");
         assert!(html.contains("Ada &amp; King"));
-        assert!(html.contains("class=\"number\">1</text>"));
+        assert!(!html.contains("class=\"number\""));
+        assert!(html.contains("#1"));
         assert!(html.contains("b. 1815 \u{00b7} London"));
         assert!(html.contains("d. 1852 \u{00b7} Bath"));
         assert!(html.contains("Family &amp; Friends"));
