@@ -3128,7 +3128,7 @@ impl Job {
                 };
                 match backup::share_folder(&db_path, &parent, &name, &timestamp, include_audit) {
                     Ok(report) => {
-                        let _ = open::that(&report.path);
+                        let _ = open::that_detached(&report.path);
                         JobEvent::ShareBundleExported {
                             path: report.path,
                             media: report.media_included,
@@ -3150,7 +3150,7 @@ impl Job {
                 let directory = folder.join(format!("family-website-{timestamp}"));
                 match crate::report::website::write_site(&directory, &report) {
                     Ok(stats) => {
-                        let _ = open::that(directory.join("index.html"));
+                        let _ = open::that_detached(directory.join("index.html"));
                         JobEvent::WebsiteExported {
                             path: directory,
                             pages: stats.pages,
