@@ -231,9 +231,10 @@ sudo apt install zenity
 sudo apt install xdg-desktop-portal xdg-desktop-portal-gtk
 ```
 
-**New Family Tree** and **Open Tree** also offer an in-app path field, so
-those two actions work without any native dialog backend. The import,
-export, backup, restore and media pickers still need Zenity or the portal.
+**New Family Tree**, **Open Tree**, **Import GEDCOM** and **Export GEDCOM**
+also offer in-app path fields, so those actions work without any native
+dialog backend. Backup, restore and media pickers still need Zenity or the
+portal.
 
 ## Keyboard and mouse
 
