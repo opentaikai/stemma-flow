@@ -12,6 +12,10 @@ use crate::report::html::escape_html;
 pub struct FanChartPerson {
     pub number: u32,
     pub name: String,
+    /// Initials plus surname, used when the full name does not fit.
+    pub short_name: String,
+    /// Surname alone, used for the deepest, narrowest sectors.
+    pub surname: String,
     pub birth_year: Option<i32>,
     pub death_year: Option<i32>,
 }
@@ -131,12 +135,22 @@ pub fn render_html(report: &FanChartReport) -> String {
         let font = if sector.generation <= 3 { 12.0 } else { 10.0 };
         let available = (sector.outer_radius - sector.inner_radius - 10.0).max(12.0);
         let max_chars = (available / (font * 0.55)).floor().max(3.0) as usize;
+        let label = sector_label(person, max_chars);
+        let years = year_range(person.birth_year, person.death_year);
         let _ = write!(
             html,
-            "<g class=\"label\" transform=\"translate({x:.1} {y:.1}) rotate({rotation:.1})\"><text text-anchor=\"middle\" y=\"-2\" font-size=\"{font:.0}\">{}</text>",
-            escape_html(&truncate(&person.name, max_chars))
+            "<g class=\"label\" transform=\"translate({x:.1} {y:.1}) rotate({rotation:.1})\">"
         );
-        let years = year_range(person.birth_year, person.death_year);
+        let _ = write!(
+            html,
+            "<title>{}</title>",
+            escape_html(&tooltip_text(person, &years))
+        );
+        let _ = write!(
+            html,
+            "<text text-anchor=\"middle\" y=\"-2\" font-size=\"{font:.0}\">{}</text>",
+            escape_html(&label)
+        );
         if !years.is_empty() {
             let _ = write!(
                 html,
@@ -150,17 +164,26 @@ pub fn render_html(report: &FanChartReport) -> String {
     }
     html.push_str("</g>");
 
+    let _ = write!(html, "<g class=\"root-label\">");
+    if let Some(root) = people.get(&1) {
+        let years = year_range(root.birth_year, root.death_year);
+        let _ = write!(
+            html,
+            "<title>{}</title>",
+            escape_html(&tooltip_text(root, &years))
+        );
+    }
     let _ = write!(
         html,
         "<circle cx=\"{CENTER:.1}\" cy=\"{CENTER:.1}\" r=\"{root_radius:.1}\" class=\"root\" />"
     );
     if let Some(root) = people.get(&1) {
-        let max_chars = (root_radius * 2.0 / (14.0 * 0.55)).floor().max(3.0) as usize;
+        let max_chars = (root_radius * 2.0 / (14.0 * 0.62)).floor().max(3.0) as usize;
         let _ = write!(
             html,
             "<text x=\"{CENTER:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"14\" class=\"root-name\">{}</text>",
             CENTER - 2.0,
-            escape_html(&truncate(&root.name, max_chars))
+            escape_html(&sector_label(root, max_chars))
         );
         let years = year_range(root.birth_year, root.death_year);
         if !years.is_empty() {
@@ -172,7 +195,7 @@ pub fn render_html(report: &FanChartReport) -> String {
             );
         }
     }
-    html.push_str("</svg></main></body></html>");
+    html.push_str("</g></svg></main></body></html>");
     html
 }
 
@@ -229,6 +252,30 @@ fn year_range(birth: Option<i32>, death: Option<i32>) -> String {
         (Some(birth), None) => format!("{birth}\u{2013}"),
         (None, Some(death)) => format!("\u{2013}{death}"),
         (None, None) => String::new(),
+    }
+}
+
+/// Picks the most complete label that fits the sector.
+fn sector_label(person: &FanChartPerson, max_chars: usize) -> String {
+    [&person.name, &person.short_name, &person.surname]
+        .into_iter()
+        .find(|candidate| !candidate.is_empty() && candidate.chars().count() <= max_chars)
+        .cloned()
+        .unwrap_or_else(|| {
+            let fallback = [&person.surname, &person.short_name, &person.name]
+                .into_iter()
+                .find(|candidate| !candidate.is_empty())
+                .map(String::as_str)
+                .unwrap_or_default();
+            truncate(fallback, max_chars)
+        })
+}
+
+fn tooltip_text(person: &FanChartPerson, years: &str) -> String {
+    if years.is_empty() {
+        person.name.clone()
+    } else {
+        format!("{} \u{2014} {years}", person.name)
     }
 }
 
@@ -360,18 +407,24 @@ mod tests {
                 FanChartPerson {
                     number: 1,
                     name: "Ada & King".to_string(),
+                    short_name: "A. King".to_string(),
+                    surname: "King".to_string(),
                     birth_year: Some(1815),
                     death_year: Some(1852),
                 },
                 FanChartPerson {
                     number: 2,
                     name: "John <Stone>".to_string(),
+                    short_name: "J. Stone".to_string(),
+                    surname: "Stone".to_string(),
                     birth_year: Some(1780),
                     death_year: None,
                 },
                 FanChartPerson {
                     number: 3,
                     name: "Mary King".to_string(),
+                    short_name: "M. King".to_string(),
+                    surname: "King".to_string(),
                     birth_year: None,
                     death_year: Some(1860),
                 },
@@ -395,6 +448,62 @@ mod tests {
         assert!(html.contains("180\u{00b0} from 180\u{00b0}"));
         assert!(html.contains("class=\"root\""));
         assert!(html.contains("viewBox="));
+    }
+
+    #[test]
+    fn narrow_sectors_use_short_then_surname_labels() {
+        let person = FanChartPerson {
+            number: 16,
+            name: "Анастасия Аристарховна Гробовская".to_string(),
+            short_name: "А. Гробовская".to_string(),
+            surname: "Гробовская".to_string(),
+            birth_year: Some(1862),
+            death_year: Some(1941),
+        };
+        assert_eq!(sector_label(&person, 20), "А. Гробовская");
+        assert_eq!(sector_label(&person, 10), "Гробовская");
+        assert_eq!(sector_label(&person, 5), "Гроб…");
+    }
+
+    #[test]
+    fn long_sector_names_keep_the_full_name_in_the_tooltip() {
+        let mut report = report(360.0, 0.0);
+        report.generations = 6;
+        report.people.push(FanChartPerson {
+            number: 16,
+            name: "Анастасия Аристарховна Гробовская".to_string(),
+            short_name: "А. Гробовская".to_string(),
+            surname: "Гробовская".to_string(),
+            birth_year: Some(1862),
+            death_year: Some(1941),
+        });
+        let html = render_html(&report);
+        assert!(html.contains(">Гробовская</text>"), "{html}");
+        assert!(
+            !html.contains(">Анастасия Аристарховна Гробовская</text>"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<title>Анастасия Аристарховна Гробовская \u{2014} 1862\u{2013}1941</title>"
+            ),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn root_uses_the_short_name_when_the_full_name_does_not_fit() {
+        let mut report = report(360.0, 0.0);
+        report.generations = 6;
+        report.people[0].name = "Sergei Rastompakhov".to_string();
+        report.people[0].short_name = "S. Rastompakhov".to_string();
+        report.people[0].surname = "Rastompakhov".to_string();
+        let html = render_html(&report);
+        assert!(html.contains(">S. Rastompakhov</text>"), "{html}");
+        assert!(
+            html.contains("<title>Sergei Rastompakhov \u{2014} 1815\u{2013}1852</title>"),
+            "{html}"
+        );
     }
 
     #[test]
