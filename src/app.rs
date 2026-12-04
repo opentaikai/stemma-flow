@@ -337,8 +337,8 @@ impl JobOutcome {
 /// Short-running background-job phase shown in the status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunningJob {
-    ChoosingImportFile,
-    ChoosingExportDestination,
+    Importing,
+    Exporting,
     ChoosingBackupDestination,
     ChoosingRestoreSource,
     RunningMaintenance,
@@ -396,10 +396,18 @@ impl UiStatus {
 
 enum Job {
     /// Stream a GEDCOM file into the already active tree.
-    Import,
-    /// Pick a source file and a fresh target database, then import into it.
-    ImportNew,
-    Export(ExportOptions),
+    Import {
+        source: PathBuf,
+    },
+    /// Import a source file into a fresh target database.
+    ImportNew {
+        source: PathBuf,
+        target: PathBuf,
+    },
+    Export {
+        options: ExportOptions,
+        dest: PathBuf,
+    },
     Backup,
     Restore,
     Maintenance {
@@ -622,18 +630,18 @@ impl StemmaApp {
         }
     }
 
-    /// Streams the chosen file into the active tree on a worker thread.
-    pub fn begin_import(&mut self) {
+    /// Streams `source` into the active tree on a worker thread.
+    pub fn begin_import(&mut self, source: PathBuf) {
         if self.active_db.is_none() {
             return;
         }
-        self.begin(Job::Import, self.active_db.clone());
+        self.begin(Job::Import { source }, self.active_db.clone());
     }
 
-    /// Picks a source GEDCOM plus a brand-new target database and imports
-    /// into it on a worker thread; the resulting tree becomes active.
-    pub fn begin_import_new(&mut self) {
-        self.begin(Job::ImportNew, None);
+    /// Imports `source` into a brand-new `target` database on a worker thread;
+    /// the resulting tree becomes active.
+    pub fn begin_import_new(&mut self, source: PathBuf, target: PathBuf) {
+        self.begin(Job::ImportNew { source, target }, None);
     }
 
     /// Runs a database maintenance operation on a worker thread.
@@ -900,17 +908,12 @@ impl StemmaApp {
         self.begin(Job::Restore, None);
     }
 
-    /// Writes the active database as GEDCOM with default privacy options.
-    pub fn begin_export(&mut self) {
-        self.begin_export_with_options(ExportOptions::default());
-    }
-
-    /// Writes the active database as GEDCOM with explicit privacy options.
-    pub fn begin_export_with_options(&mut self, options: ExportOptions) {
+    /// Writes the active database as GEDCOM to `dest` on a worker thread.
+    pub fn begin_export_with_options(&mut self, options: ExportOptions, dest: PathBuf) {
         if self.active_db.is_none() {
             return;
         }
-        self.begin(Job::Export(options), self.active_db.clone());
+        self.begin(Job::Export { options, dest }, self.active_db.clone());
     }
 
     /// Inserts an unlinked person into the active tree.
@@ -2187,8 +2190,8 @@ impl StemmaApp {
         }
         self.busy = true;
         self.status = UiStatus::Running(match job {
-            Job::Import | Job::ImportNew => RunningJob::ChoosingImportFile,
-            Job::Export(_) => RunningJob::ChoosingExportDestination,
+            Job::Import { .. } | Job::ImportNew { .. } => RunningJob::Importing,
+            Job::Export { .. } => RunningJob::Exporting,
             Job::Backup => RunningJob::ChoosingBackupDestination,
             Job::Restore => RunningJob::ChoosingRestoreSource,
             Job::Maintenance { .. } => RunningJob::RunningMaintenance,
@@ -2563,41 +2566,29 @@ impl Job {
         report_format: ReportFormat,
     ) -> JobEvent {
         match self {
-            Job::Import => {
+            Job::Import { source } => {
                 let Some(db_path) = db_path else {
                     return JobEvent::Failed("No tree is open".to_string());
                 };
-                match dialogs::pick_gedcom_import_path() {
-                    None => JobEvent::Cancelled,
-                    Some(source) => match perform_import(&db_path, &source) {
-                        Ok(report) => JobEvent::Imported(report),
-                        Err(message) => JobEvent::Failed(message),
-                    },
+                match perform_import(&db_path, &source) {
+                    Ok(report) => JobEvent::Imported(report),
+                    Err(message) => JobEvent::Failed(message),
                 }
             }
-            Job::ImportNew => match dialogs::pick_gedcom_import_path() {
-                None => JobEvent::Cancelled,
-                Some(source) => match dialogs::prompt_new_tree_path() {
-                    None => JobEvent::Cancelled,
-                    Some(target) => match perform_import(&target, &source) {
-                        Ok(report) => JobEvent::TreeReady {
-                            report,
-                            path: target,
-                        },
-                        Err(message) => JobEvent::Failed(message),
-                    },
+            Job::ImportNew { source, target } => match perform_import(&target, &source) {
+                Ok(report) => JobEvent::TreeReady {
+                    report,
+                    path: target,
                 },
+                Err(message) => JobEvent::Failed(message),
             },
-            Job::Export(options) => {
+            Job::Export { options, dest } => {
                 let Some(db_path) = db_path else {
                     return JobEvent::Failed("No tree is open".to_string());
                 };
-                match dialogs::prompt_gedcom_export_path() {
-                    None => JobEvent::Cancelled,
-                    Some(dest) => match perform_export(&db_path, &dest, &options) {
-                        Ok(bytes) => JobEvent::Exported { bytes, path: dest },
-                        Err(message) => JobEvent::Failed(message),
-                    },
+                match perform_export(&db_path, &dest, &options) {
+                    Ok(bytes) => JobEvent::Exported { bytes, path: dest },
+                    Err(message) => JobEvent::Failed(message),
                 }
             }
             Job::Backup => {
@@ -3560,8 +3551,8 @@ mod tests {
     #[test]
     fn begin_without_an_active_tree_is_a_noop() {
         let mut app = StemmaApp::new();
-        app.begin_import();
-        app.begin_export();
+        app.begin_import(PathBuf::from("missing.ged"));
+        app.begin_export_with_options(ExportOptions::default(), PathBuf::from("missing.ged"));
         assert!(!app.is_busy(), "jobs need an open tree");
         assert_eq!(app.status(), &UiStatus::Idle);
     }

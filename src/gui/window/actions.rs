@@ -34,6 +34,9 @@ use crate::gui::fact_types::{self, FactTypesEvent};
 use crate::gui::family_book as family_book_ui;
 use crate::gui::family_sheet::{self as family_sheet_ui, FamilyChoice};
 use crate::gui::fan_chart as fan_chart_ui;
+use crate::gui::file_prompt::{
+    self as file_prompt_ui, FilePromptEvent, FilePromptKind, FilePromptRequest,
+};
 use crate::gui::find_everywhere::{self as find_ui, FindEvent};
 use crate::gui::gazetteer::{self as gazetteer_ui, GazetteerEvent};
 use crate::gui::geocode::{self as geocode_ui, GeocodeEvent};
@@ -74,7 +77,6 @@ use crate::gui::sources::{self, SourcesEvent};
 use crate::gui::tabs;
 use crate::gui::tasks::{self as task_ui, TaskAttachOutcome, TaskAttachState, TaskEvent};
 use crate::gui::timeline as timeline_ui;
-use crate::gui::tree_path_prompt::{self as tree_path_prompt_ui, TreePathEvent, TreePathMode};
 use crate::gui::wall_chart as wall_chart_ui;
 use crate::gui::watchlist;
 use crate::gui::watchlist::WatchEvent;
@@ -100,61 +102,107 @@ use super::TreeWindow;
 impl TreeWindow {
     /// Opens the in-app open prompt, which also offers a native Browse button.
     pub(super) fn open_tree(&mut self, _frame: &mut Frame) {
-        self.tree_path_prompt.open_tree();
+        self.file_prompt.open_tree();
     }
 
     /// Opens the in-app create prompt, which also offers a native Browse button.
     pub(super) fn create_new_tree(&mut self, _frame: &mut Frame) {
-        self.tree_path_prompt.new_tree();
+        self.file_prompt.new_tree();
     }
 
-    pub(super) fn show_tree_path_prompt(&mut self, ctx: &egui::Context, frame: &mut Frame) {
-        let Some(event) = tree_path_prompt_ui::show(ctx, &mut self.tree_path_prompt) else {
+    /// Opens the in-app GEDCOM import prompt for the current tree.
+    pub(super) fn import_gedcom(&mut self) {
+        self.file_prompt.import_gedcom();
+    }
+
+    /// Opens the two-field GEDCOM import prompt for a new tree.
+    pub(super) fn import_gedcom_new(&mut self) {
+        self.file_prompt.import_new_tree();
+    }
+
+    /// Opens the export destination prompt after the privacy options.
+    pub(super) fn export_gedcom(&mut self) {
+        let default = self
+            .app
+            .active_db()
+            .and_then(Path::parent)
+            .map(|directory| directory.join("family_tree.ged"))
+            .or_else(|| dirs::document_dir().map(|directory| directory.join("family_tree.ged")))
+            .unwrap_or_else(|| PathBuf::from("family_tree.ged"));
+        self.file_prompt.export_gedcom(default);
+    }
+
+    pub(super) fn show_file_prompt(&mut self, ctx: &egui::Context, frame: &mut Frame) {
+        let Some(event) = file_prompt_ui::show(ctx, &mut self.file_prompt) else {
             return;
         };
         match event {
-            TreePathEvent::Create(path) => self.create_new_tree_at(path, frame),
-            TreePathEvent::Open(path) => self.open_tree_prompt_at(path, frame),
-            TreePathEvent::Browse => self.browse_tree_prompt_path(),
-            TreePathEvent::Cancel => {
-                self.tree_path_prompt.close();
+            FilePromptEvent::Request(request) => match request {
+                FilePromptRequest::CreateTree(path) => self.create_new_tree_at(path, frame),
+                FilePromptRequest::OpenTree(path) => self.open_tree_prompt_at(path, frame),
+                FilePromptRequest::ImportGedcom(source) => {
+                    self.file_prompt.close();
+                    self.app.begin_import(source);
+                }
+                FilePromptRequest::ImportNewTree { source, target } => {
+                    self.file_prompt.close();
+                    self.app.begin_import_new(source, target);
+                }
+                FilePromptRequest::ExportGedcom(destination) => {
+                    self.file_prompt.close();
+                    self.app
+                        .begin_export_with_options(self.export_options, destination);
+                }
+            },
+            FilePromptEvent::BrowsePrimary => self.browse_file_prompt_primary(),
+            FilePromptEvent::BrowseSecondary => self.browse_file_prompt_secondary(),
+            FilePromptEvent::Cancel => {
+                self.file_prompt.close();
                 self.app.set_status(UiStatus::Cancelled);
             }
         }
     }
 
-    fn browse_tree_prompt_path(&mut self) {
-        let picked = match self.tree_path_prompt.mode() {
-            Some(TreePathMode::New) => dialogs::prompt_new_tree_path(),
-            Some(TreePathMode::Open) => dialogs::pick_tree_open_path(),
+    fn browse_file_prompt_primary(&mut self) {
+        let picked = match self.file_prompt.kind() {
+            Some(FilePromptKind::NewTree) => dialogs::prompt_new_tree_path(),
+            Some(FilePromptKind::OpenTree) => dialogs::pick_tree_open_path(),
+            Some(FilePromptKind::ImportGedcom | FilePromptKind::ImportNewTree) => {
+                dialogs::pick_gedcom_import_path()
+            }
+            Some(FilePromptKind::ExportGedcom) => dialogs::prompt_gedcom_export_path(),
             None => None,
         };
         if let Some(path) = picked {
-            self.tree_path_prompt.set_path(path);
+            self.file_prompt.set_primary(path);
+        }
+    }
+
+    fn browse_file_prompt_secondary(&mut self) {
+        if self.file_prompt.kind() == Some(FilePromptKind::ImportNewTree)
+            && let Some(path) = dialogs::prompt_new_tree_path()
+        {
+            self.file_prompt.set_secondary(path);
         }
     }
 
     fn create_new_tree_at(&mut self, path: PathBuf, frame: &mut Frame) {
-        if path.exists() {
-            self.tree_path_prompt.error = Some(crate::i18n::tr("tree_path.exists").to_string());
-            return;
-        }
         match app::create_tree(&path) {
             Ok(()) => {
-                self.tree_path_prompt.close();
+                self.file_prompt.close();
                 self.app.activate_tree(path.clone());
                 self.note_recent(path, frame);
             }
-            Err(error) => self.tree_path_prompt.error = Some(error.to_string()),
+            Err(error) => self.file_prompt.error = Some(error.to_string()),
         }
     }
 
     fn open_tree_prompt_at(&mut self, path: PathBuf, frame: &mut Frame) {
         if let Some(reason) = load_error(&path) {
-            self.tree_path_prompt.error = Some(format!("Cannot open {}: {reason}", path.display()));
+            self.file_prompt.error = Some(format!("Cannot open {}: {reason}", path.display()));
             return;
         }
-        self.tree_path_prompt.close();
+        self.file_prompt.close();
         self.open_tree_at(path, frame);
     }
 
@@ -6334,7 +6382,7 @@ impl TreeWindow {
             return;
         }
         if export_dialog::show(ctx, &mut self.export_options, &mut self.show_export) == Some(true) {
-            self.app.begin_export_with_options(self.export_options);
+            self.export_gedcom();
         }
     }
 
