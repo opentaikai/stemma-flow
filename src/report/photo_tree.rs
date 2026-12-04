@@ -100,13 +100,15 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let trunk_y = map_y(union.trunk_y);
         html.push_str(&line(union_x, union_y, union_x, trunk_y));
         if !union.children.is_empty() {
-            let xs: Vec<f32> = union
-                .children
-                .iter()
-                .map(|(_, point)| map_x(point.x))
-                .collect();
-            let left = xs.iter().copied().fold(f32::INFINITY, f32::min);
-            let right = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            // Include the parent drop point: a single off-centre child would
+            // otherwise leave the trunk disconnected from it.
+            let mut left = union_x;
+            let mut right = union_x;
+            for (_, point) in &union.children {
+                let child_x = map_x(point.x);
+                left = left.min(child_x);
+                right = right.max(child_x);
+            }
             html.push_str(&line(left, trunk_y, right, trunk_y));
             for (_, point) in &union.children {
                 html.push_str(&line(
@@ -129,23 +131,59 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let y = map_y(node.bounds.min.y);
         let w = node.bounds.width();
         let h = node.bounds.height();
+        // Pedigree charts use a taller card for a second name line and keep
+        // it centred on the original 56-unit node footprint.
+        let pedigree = report.show_places;
+        let card_h = if pedigree { PEDIGREE_CARD_HEIGHT } else { h };
+        let card_y = y - (card_h - h) * 0.5;
+        let number = person.and_then(|person| person.number);
+        let mut tooltip = person
+            .map(|person| {
+                [
+                    event_line("b.", &person.birth, &person.birth_place),
+                    event_line("d.", &person.death, &person.death_place),
+                ]
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" | ")
+            })
+            .unwrap_or_default();
+        if let Some(number) = number {
+            tooltip = if tooltip.is_empty() {
+                format!("#{number}")
+            } else {
+                format!("#{number} \u{00b7} {tooltip}")
+            };
+        }
+        let _ = write!(html, "<g class=\"card\">");
+        if !tooltip.is_empty() {
+            let _ = write!(html, "<title>{}</title>", escape_html(&tooltip));
+        }
         let _ = write!(
             html,
-            "<g class=\"card\"><rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"8\" />"
+            "<rect x=\"{x:.1}\" y=\"{card_y:.1}\" width=\"{w:.1}\" height=\"{card_h:.1}\" rx=\"8\" />"
         );
-        let show_photo = report.include_photos;
+        let photo_uri = if report.include_photos {
+            person
+                .and_then(|person| person.photo.as_deref())
+                .and_then(image_data_uri)
+        } else {
+            None
+        };
+        // Pedigree charts prioritise text: only reserve the portrait cell
+        // when a real photo exists. The photo tree keeps its initials.
+        let show_photo = report.include_photos && (photo_uri.is_some() || !report.show_places);
         let photo_x = x + 8.0;
-        let photo_y = y + 8.0;
-        let photo_size = (h - 16.0).clamp(20.0, 40.0);
+        let photo_y = card_y + 8.0;
+        let photo_size = (card_h - 16.0).clamp(20.0, 40.0);
         let text_x = if show_photo {
             photo_x + photo_size + 10.0
         } else {
             x + 8.0
         };
         if show_photo {
-            if let Some(photo) = person.and_then(|person| person.photo.as_deref())
-                && let Some(uri) = image_data_uri(photo)
-            {
+            if let Some(uri) = photo_uri {
                 let _ = write!(
                     html,
                     "<defs><clipPath id=\"photo-{index}\"><rect x=\"{photo_x:.1}\" y=\"{photo_y:.1}\" width=\"{photo_size:.1}\" height=\"{photo_size:.1}\" rx=\"6\" /></clipPath></defs>"
@@ -172,46 +210,52 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                 );
             }
         }
-        let number = person.and_then(|person| person.number);
-        let name_x = if number.is_some() {
-            text_x + 18.0
-        } else {
-            text_x
-        };
-        if let Some(number) = number {
-            let _ = write!(
-                html,
-                "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"number\">{number}</text>",
-                y + 20.0
-            );
-        }
-        let name = person
-            .map(|person| truncate(&person.name, if report.show_places { 22 } else { 26 }))
-            .unwrap_or_else(|| node.display_name.clone());
+        let name_x = text_x;
+        let text_right = x + w - 4.0;
+        let name_width = (text_right - name_x).max(18.0);
+        let detail_width = (text_right - text_x).max(18.0);
+        let text_width = (text_right - text_x).max(1.0);
         let _ = write!(
             html,
-            "<text x=\"{name_x:.1}\" y=\"{:.1}\" class=\"name\">{}</text>",
-            y + 20.0,
-            escape_html(&name)
+            "<defs><clipPath id=\"text-{index}\"><rect x=\"{text_x:.1}\" y=\"{card_y:.1}\" width=\"{text_width:.1}\" height=\"{card_h:.1}\" /></clipPath></defs><g clip-path=\"url(#text-{index})\">"
         );
+        let name_y = if pedigree { card_y + 16.0 } else { y + 20.0 };
+        let raw_name = person
+            .map(|person| person.name.as_str())
+            .unwrap_or(node.display_name.as_str());
+        let names = if pedigree {
+            wrap_name(raw_name, name_width)
+        } else {
+            vec![fit_text(raw_name, name_width, NAME_FONT_SIZE)]
+        };
+        for (line, name) in names.iter().enumerate() {
+            let baseline = name_y + line as f32 * NAME_LINE_HEIGHT;
+            let _ = write!(
+                html,
+                "<text x=\"{name_x:.1}\" y=\"{baseline:.1}\" class=\"name\">{}</text>",
+                escape_html(name)
+            );
+        }
         if let Some(person) = person {
             if report.show_places {
-                let birth = event_line("b.", &person.birth, &person.birth_place);
-                let death = event_line("d.", &person.death, &person.death_place);
+                let birth =
+                    fitted_event_line("b.", &person.birth, &person.birth_place, detail_width);
+                let death =
+                    fitted_event_line("d.", &person.death, &person.death_place, detail_width);
                 if !birth.is_empty() {
                     let _ = write!(
                         html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        y + 34.0,
-                        escape_html(&birth)
+                        card_y + 53.0,
+                        escape_html(&fit_text(&birth, detail_width, DATE_FONT_SIZE))
                     );
                 }
                 if !death.is_empty() {
                     let _ = write!(
                         html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        y + 47.0,
-                        escape_html(&death)
+                        card_y + 65.0,
+                        escape_html(&fit_text(&death, detail_width, DATE_FONT_SIZE))
                     );
                 }
             } else {
@@ -221,12 +265,12 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                         html,
                         "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
                         y + 40.0,
-                        escape_html(&dates)
+                        escape_html(&fit_text(&dates, detail_width, DATE_FONT_SIZE))
                     );
                 }
             }
         }
-        html.push_str("</g>");
+        html.push_str("</g></g>");
     }
     html.push_str("</svg></main>");
     html.push_str("</body></html>");
@@ -246,7 +290,9 @@ pub fn write_html(path: &Path, report: &PhotoTreeReport) -> Result<usize, String
 }
 
 fn line(x1: f32, y1: f32, x2: f32, y2: f32) -> String {
-    format!("<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" />")
+    format!(
+        "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" vector-effect=\"non-scaling-stroke\" />"
+    )
 }
 
 fn event_line(prefix: &str, date: &str, place: &str) -> String {
@@ -260,12 +306,78 @@ fn event_line(prefix: &str, date: &str, place: &str) -> String {
     }
 }
 
+/// Keeps a place name only when the complete line fits the card.
+fn fitted_event_line(prefix: &str, date: &str, place: &str, width: f32) -> String {
+    let full = event_line(prefix, date, place);
+    if full.chars().count() <= max_chars(width, DATE_FONT_SIZE) {
+        full
+    } else {
+        event_line(prefix, date, "")
+    }
+}
+
 fn dates(birth: &str, death: &str) -> String {
     match (birth.trim(), death.trim()) {
         ("", "") => String::new(),
         (birth, "") => birth.to_string(),
         ("", death) => death.to_string(),
         (birth, death) => format!("{birth} \u{2013} {death}"),
+    }
+}
+
+const NAME_FONT_SIZE: f32 = 12.0;
+const DATE_FONT_SIZE: f32 = 10.0;
+/// Taller pedigree card that fits three name lines plus two date lines.
+const PEDIGREE_CARD_HEIGHT: f32 = 70.0;
+const MAX_NAME_LINES: usize = 3;
+const NAME_LINE_HEIGHT: f32 = 12.0;
+/// Conservative average glyph width relative to the font size. Cyrillic and
+/// long place names need the extra margin.
+const AVG_GLYPH_WIDTH: f32 = 0.66;
+
+fn max_chars(width: f32, font_size: f32) -> usize {
+    let per_char = (font_size * AVG_GLYPH_WIDTH).max(1.0);
+    ((width / per_char).floor() as usize).max(1)
+}
+
+/// Shortens `value` so it fits inside `width` at `font_size`.
+fn fit_text(value: &str, width: f32, font_size: f32) -> String {
+    truncate(value, max_chars(width, font_size))
+}
+
+/// Wraps a name across at most [`MAX_NAME_LINES`] lines, fitting the last
+/// line with an ellipsis when words remain.
+fn wrap_name(value: &str, width: f32) -> Vec<String> {
+    let max = max_chars(width, NAME_FONT_SIZE);
+    let mut remaining = value.trim().to_string();
+    let mut lines = Vec::new();
+    if remaining.is_empty() {
+        return lines;
+    }
+    loop {
+        if lines.len() + 1 == MAX_NAME_LINES {
+            lines.push(fit_text(&remaining, width, NAME_FONT_SIZE));
+            return lines;
+        }
+        if remaining.chars().count() <= max {
+            lines.push(remaining);
+            return lines;
+        }
+        let chars: Vec<char> = remaining.chars().collect();
+        let mut split = max.min(chars.len());
+        for index in (1..split).rev() {
+            if chars[index] == ' ' {
+                split = index;
+                break;
+            }
+        }
+        let first: String = chars[..split].iter().collect();
+        lines.push(first.trim_end().to_string());
+        remaining = chars[split..].iter().collect::<String>();
+        remaining = remaining.trim_start().to_string();
+        if remaining.is_empty() {
+            return lines;
+        }
     }
 }
 
@@ -409,6 +521,125 @@ mod tests {
             file_name("Ada / King", "20260101"),
             "photo-tree-Ada_King-20260101.html"
         );
+    }
+
+    #[test]
+    fn trunk_line_connects_the_union_to_an_off_centre_child() {
+        let mut report = report();
+        report.scene.unions[0].union = Pos2::new(40.0, 56.0);
+        report.scene.unions[0].children = vec![("p2".to_string(), Pos2::new(120.0, 150.0))];
+        let html = render_html(&report);
+        // Scene padding is 32: union x 40 -> 72, child x 120 -> 152,
+        // trunk y 100 -> 132.
+        assert!(
+            html.contains("x1=\"72.0\" y1=\"132.0\" x2=\"152.0\" y2=\"132.0\""),
+            "{html}"
+        );
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn long_names_and_places_fit_inside_the_card() {
+        let mut report = report();
+        report.people[0].name = "Александра Напиловская".to_string();
+        report.people[0].birth_place = "Очень длинное название места рождения".to_string();
+        report.show_places = true;
+        report.include_photos = false;
+        let html = render_html(&report);
+        assert!(html.contains("clip-path=\"url(#text-0)\""), "{html}");
+        assert!(!html.contains("Александра Напиловская"), "{html}");
+        assert!(html.contains("class=\"name\">Александра</text>"), "{html}");
+        assert!(html.contains("class=\"name\">Напиловская</text>"), "{html}");
+        assert!(
+            html.contains("class=\"dates\">b. 1815</text>"),
+            "the long place is hidden: {html}"
+        );
+        assert!(
+            html.contains("Очень длинное название места рождения"),
+            "the full place stays in the tooltip: {html}"
+        );
+        assert!(!html.contains('…'), "{html}");
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn short_places_stay_visible_when_they_fit() {
+        let mut report = report();
+        report.people[0].birth_place = "Bath".to_string();
+        report.people[0].death_place = "London".to_string();
+        report.show_places = true;
+        report.include_photos = false;
+        let html = render_html(&report);
+        assert!(
+            html.contains("class=\"dates\">b. 1815 \u{00b7} Bath</text>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("class=\"dates\">d. 1852 \u{00b7} London</text>"),
+            "{html}"
+        );
+        assert!(html.contains("<title>b. 1815 \u{00b7} Bath | d. 1852 \u{00b7} London</title>"));
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn pedigree_cards_skip_the_initial_box_without_a_photo() {
+        let mut report = report();
+        report.people[0].photo = None;
+        report.show_places = true;
+        report.include_photos = true;
+        let html = render_html(&report);
+        assert!(!html.contains("class=\"initial\""), "{html}");
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn wrap_name_uses_word_boundaries() {
+        assert_eq!(
+            wrap_name("Александра Напиловская", 128.0),
+            vec!["Александра", "Напиловская"]
+        );
+        assert_eq!(wrap_name("Ada King", 128.0), vec!["Ada King"]);
+        assert_eq!(
+            wrap_name("Михаил Андреевич Соловьёв", 78.0),
+            vec!["Михаил", "Андреевич", "Соловьёв"]
+        );
+        let lines = wrap_name("Михаил Андреевич Соловьёв Иванович", 78.0);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].ends_with('…'));
+    }
+
+    #[test]
+    fn three_line_names_render_without_a_number_column() {
+        let mut report = report();
+        report.people[0].name = "Михаил Андреевич Соловьёв".to_string();
+        report.people[0].number = Some(22);
+        report.show_places = true;
+        report.include_photos = false;
+        let html = render_html(&report);
+        for line in ["Михаил", "Андреевич", "Соловьёв"] {
+            assert!(
+                html.contains(&format!("class=\"name\">{line}</text>")),
+                "{html}"
+            );
+        }
+        assert!(!html.contains("class=\"number\""), "{html}");
+        assert!(
+            html.contains("#22"),
+            "the number stays in the tooltip: {html}"
+        );
+        assert!(html.contains("height=\"70.0\""), "{html}");
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[test]
