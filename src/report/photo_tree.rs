@@ -136,9 +136,25 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let pedigree = report.show_places;
         let card_h = if pedigree { PEDIGREE_CARD_HEIGHT } else { h };
         let card_y = y - (card_h - h) * 0.5;
+        let tooltip = person
+            .map(|person| {
+                [
+                    event_line("b.", &person.birth, &person.birth_place),
+                    event_line("d.", &person.death, &person.death_place),
+                ]
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" | ")
+            })
+            .unwrap_or_default();
+        let _ = write!(html, "<g class=\"card\">");
+        if !tooltip.is_empty() {
+            let _ = write!(html, "<title>{}</title>", escape_html(&tooltip));
+        }
         let _ = write!(
             html,
-            "<g class=\"card\"><rect x=\"{x:.1}\" y=\"{card_y:.1}\" width=\"{w:.1}\" height=\"{card_h:.1}\" rx=\"8\" />"
+            "<rect x=\"{x:.1}\" y=\"{card_y:.1}\" width=\"{w:.1}\" height=\"{card_h:.1}\" rx=\"8\" />"
         );
         let photo_uri = if report.include_photos {
             person
@@ -227,8 +243,10 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         }
         if let Some(person) = person {
             if report.show_places {
-                let birth = event_line("b.", &person.birth, &person.birth_place);
-                let death = event_line("d.", &person.death, &person.death_place);
+                let birth =
+                    fitted_event_line("b.", &person.birth, &person.birth_place, detail_width);
+                let death =
+                    fitted_event_line("d.", &person.death, &person.death_place, detail_width);
                 if !birth.is_empty() {
                     let _ = write!(
                         html,
@@ -290,6 +308,16 @@ fn event_line(prefix: &str, date: &str, place: &str) -> String {
         (false, true) => format!("{prefix} {date}"),
         (true, false) => format!("{prefix} {place}"),
         (false, false) => format!("{prefix} {date} \u{00b7} {place}"),
+    }
+}
+
+/// Keeps a place name only when the complete line fits the card.
+fn fitted_event_line(prefix: &str, date: &str, place: &str, width: f32) -> String {
+    let full = event_line(prefix, date, place);
+    if full.chars().count() <= max_chars(width, DATE_FONT_SIZE) {
+        full
+    } else {
+        event_line(prefix, date, "")
     }
 }
 
@@ -518,10 +546,36 @@ mod tests {
         assert!(html.contains("class=\"name\">Александра</text>"), "{html}");
         assert!(html.contains("class=\"name\">Напиловская</text>"), "{html}");
         assert!(
-            !html.contains("Очень длинное название места рождения"),
+            html.contains("class=\"dates\">b. 1815</text>"),
+            "the long place is hidden: {html}"
+        );
+        assert!(
+            html.contains("Очень длинное название места рождения"),
+            "the full place stays in the tooltip: {html}"
+        );
+        assert!(!html.contains('…'), "{html}");
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn short_places_stay_visible_when_they_fit() {
+        let mut report = report();
+        report.people[0].birth_place = "Bath".to_string();
+        report.people[0].death_place = "London".to_string();
+        report.show_places = true;
+        report.include_photos = false;
+        let html = render_html(&report);
+        assert!(
+            html.contains("class=\"dates\">b. 1815 \u{00b7} Bath</text>"),
             "{html}"
         );
-        assert!(html.contains('…'), "{html}");
+        assert!(
+            html.contains("class=\"dates\">d. 1852 \u{00b7} London</text>"),
+            "{html}"
+        );
+        assert!(html.contains("<title>b. 1815 \u{00b7} Bath | d. 1852 \u{00b7} London</title>"));
         if let Some(path) = report.people[0].photo.as_ref() {
             let _ = std::fs::remove_file(path);
         }
