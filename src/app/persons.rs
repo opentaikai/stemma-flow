@@ -13,10 +13,10 @@ use super::{StemmaApp, UiStatus};
 impl StemmaApp {
     /// Inserts an unlinked person into the active tree.
     pub fn add_person(&mut self, details: &PersonDetails) -> Result<String, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let person_id = people::insert_person(&mut conn, details)?;
         drop(conn);
-        self.mark_tree_changed();
+        self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -30,19 +30,19 @@ impl StemmaApp {
         keep_id: &str,
         merge_id: &str,
     ) -> Result<MergePreview, String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         merge_store::preview_merge(&conn, keep_id, merge_id)
     }
 
     /// Merges one person into another and deletes the merged record.
     pub fn merge_people(&mut self, draft: &MergeDraft) -> Result<MergeReport, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let report = merge_store::merge_people(&mut conn, draft)?;
         drop(conn);
-        if self.selected_person_id.as_deref() == Some(draft.merge_id.as_str()) {
-            self.selected_person_id = Some(draft.keep_id.clone());
+        if self.tree.selected_person_id.as_deref() == Some(draft.merge_id.as_str()) {
+            self.tree.selected_person_id = Some(draft.keep_id.clone());
         }
-        self.mark_tree_changed();
+        self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_merged",
             &[("name", draft.details.display_name())],
@@ -52,13 +52,13 @@ impl StemmaApp {
 
     /// Removes a person; FK cascades clean up events, citations and links.
     pub fn delete_person(&mut self, person_id: &str) -> Result<(), String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         people::delete_person(&mut conn, person_id)?;
         drop(conn);
-        if self.selected_person_id.as_deref() == Some(person_id) {
-            self.selected_person_id = None;
+        if self.tree.selected_person_id.as_deref() == Some(person_id) {
+            self.tree.selected_person_id = None;
         }
-        self.mark_tree_changed();
+        self.tree.mark_tree_changed();
         self.set_status(UiStatus::success("status.person_deleted"));
         Ok(())
     }
@@ -69,10 +69,10 @@ impl StemmaApp {
         person_id: &str,
         details: &PersonDetails,
     ) -> Result<(), AppError> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         people::update_person(&mut conn, person_id, details)?;
         drop(conn);
-        self.mark_people_changed([person_id.to_string()]);
+        self.tree.mark_people_changed([person_id.to_string()]);
         self.set_status(UiStatus::success_args(
             "status.person_saved",
             &[("name", details.display_name())],
@@ -88,14 +88,14 @@ impl StemmaApp {
         input: AuditInput,
         expected_base: Option<String>,
     ) -> Result<(), AppError> {
-        let audit_mode = self.with_conn(db::settings::audit_mode)?;
+        let audit_mode = self.tree.with_conn(db::settings::audit_mode)?;
         if !audit_mode {
             return self.edit_person(person_id, details);
         }
         if !input.can_commit() {
             return Err(AppError::validation("a change explanation is required"));
         }
-        let previous = self.with_conn(|conn| {
+        let previous = self.tree.with_conn(|conn| {
             people::load_person_details(conn, person_id)?
                 .ok_or_else(|| db::DbError::not_found("person", person_id))
         })?;
@@ -110,7 +110,7 @@ impl StemmaApp {
             diff: person_diff(&previous, details),
         };
         {
-            let mut conn = self.conn_mut()?;
+            let mut conn = self.tree.conn_mut()?;
             people::update_person_audited(
                 &mut conn,
                 person_id,
@@ -119,7 +119,7 @@ impl StemmaApp {
                 expected_base.as_deref(),
             )?;
         }
-        self.mark_people_changed([person_id.to_string()]);
+        self.tree.mark_people_changed([person_id.to_string()]);
         self.set_status(UiStatus::success_args(
             "status.person_saved",
             &[("name", details.display_name())],
@@ -133,7 +133,8 @@ impl StemmaApp {
         person_id: &str,
         details: &PersonDetails,
     ) -> Result<(), AppError> {
-        self.with_conn(|conn| db::drafts::save(conn, person_id, details))
+        self.tree
+            .with_conn(|conn| db::drafts::save(conn, person_id, details))
     }
 
     /// Loads a stored person draft, if any.
@@ -141,17 +142,20 @@ impl StemmaApp {
         &self,
         person_id: &str,
     ) -> Result<Option<db::drafts::PersonDraft>, AppError> {
-        self.with_conn(|conn| db::drafts::load(conn, person_id))
+        self.tree
+            .with_conn(|conn| db::drafts::load(conn, person_id))
     }
 
     /// Removes a stored person draft.
     pub fn delete_person_draft(&self, person_id: &str) -> Result<(), AppError> {
-        self.with_conn(|conn| db::drafts::delete(conn, person_id))
+        self.tree
+            .with_conn(|conn| db::drafts::delete(conn, person_id))
     }
 
     /// Enables or disables the audit-mode requirement for the active tree.
     pub fn set_audit_mode(&self, enabled: bool) -> Result<(), AppError> {
-        self.with_conn(|conn| db::settings::set_audit_mode(conn, enabled))
+        self.tree
+            .with_conn(|conn| db::settings::set_audit_mode(conn, enabled))
     }
 
     /// Loads audit rows and the total count for a filter.
@@ -160,7 +164,7 @@ impl StemmaApp {
         filter: &AuditFilter,
         limit: Option<usize>,
     ) -> Result<(Vec<AuditLogRow>, usize), AppError> {
-        self.with_conn(|conn| {
+        self.tree.with_conn(|conn| {
             let rows = db::audit::list(conn, filter, limit)?;
             let total = db::audit::count(conn, filter)?;
             Ok((rows, total))
@@ -174,10 +178,10 @@ impl StemmaApp {
         role: ParentRole,
         details: &PersonDetails,
     ) -> Result<String, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let person_id = people::link_parent(&mut conn, child_id, role, details)?;
         drop(conn);
-        self.mark_tree_changed();
+        self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -191,10 +195,10 @@ impl StemmaApp {
         person_id: &str,
         details: &PersonDetails,
     ) -> Result<String, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let spouse_id = people::link_spouse(&mut conn, person_id, details)?;
         drop(conn);
-        self.mark_tree_changed();
+        self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -208,10 +212,10 @@ impl StemmaApp {
         person_id: &str,
         details: &PersonDetails,
     ) -> Result<String, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let child_id = people::link_child(&mut conn, person_id, details)?;
         drop(conn);
-        self.mark_tree_changed();
+        self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
             &[("name", details.display_name())],
@@ -226,7 +230,7 @@ impl StemmaApp {
         parent_id: &str,
         role: ParentRole,
     ) -> Result<(), String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         people::link_existing_parent(&mut conn, child_id, parent_id, role)?;
         drop(conn);
         self.finish_link()
@@ -234,7 +238,7 @@ impl StemmaApp {
 
     /// Links an existing person as `person_id`'s spouse.
     pub fn link_existing_spouse(&mut self, person_id: &str, spouse_id: &str) -> Result<(), String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         people::link_existing_spouse(&mut conn, person_id, spouse_id)?;
         drop(conn);
         self.finish_link()
@@ -242,14 +246,14 @@ impl StemmaApp {
 
     /// Links an existing person as `parent_id`'s child.
     pub fn link_existing_child(&mut self, parent_id: &str, child_id: &str) -> Result<(), String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         people::link_existing_child(&mut conn, parent_id, child_id)?;
         drop(conn);
         self.finish_link()
     }
 
     fn finish_link(&mut self) -> Result<(), String> {
-        self.mark_tree_changed();
+        self.tree.mark_tree_changed();
         self.set_status(UiStatus::success("status.linked_existing_person"));
         Ok(())
     }
