@@ -15,13 +15,13 @@ use super::{StemmaApp, UiStatus};
 impl StemmaApp {
     /// Searches every top-level record type in the active tree.
     pub fn find_everywhere(&self, query: &str, surname_first: bool) -> Result<FindResults, String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         find_store::find_everywhere(&conn, query, surname_first, find_store::HITS_PER_KIND)
     }
 
     /// Builds a DataClean preview from the active tree.
     pub fn data_clean_plan(&self) -> Result<DataCleanPlan, String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
         let alternate_names = name_store::list_all_alternate_names(&conn)?;
         let places = place_store::list_places(&conn)?;
@@ -34,10 +34,10 @@ impl StemmaApp {
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
     ) -> Result<DataCleanReport, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
-        self.mark_rows_changed();
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success_args(
             "status.dataclean_applied",
             &[
@@ -61,10 +61,10 @@ impl StemmaApp {
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
     ) -> Result<DataCleanReport, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
-        self.mark_rows_changed();
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success_args(
             "status.placeclean_applied",
             &[
@@ -81,7 +81,7 @@ impl StemmaApp {
         request: &ReplaceRequest,
         surname_first: bool,
     ) -> Result<ReplacePlan, String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         replace_store::preview(&conn, request, surname_first)
     }
 
@@ -91,10 +91,10 @@ impl StemmaApp {
         plan: &ReplacePlan,
         selection: &ReplaceSelection,
     ) -> Result<ReplaceReport, String> {
-        let mut conn = self.conn_mut()?;
+        let mut conn = self.tree.conn_mut()?;
         let report = replace_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
-        self.mark_rows_changed();
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success_plural(
             "status.fields_replaced",
             report.total() as i64,
@@ -104,25 +104,25 @@ impl StemmaApp {
 
     /// Loads the keys of problem alerts marked as not a problem.
     pub fn list_problem_dismissals(&self) -> Result<std::collections::HashSet<String>, String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         problem_store::list_dismissed(&conn)
     }
 
     /// Marks one problem alert as not a problem.
     pub fn dismiss_problem(&mut self, alert_key: &str) -> Result<(), String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         problem_store::dismiss(&conn, alert_key)
     }
 
     /// Restores one dismissed problem alert.
     pub fn restore_problem(&mut self, alert_key: &str) -> Result<(), String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         problem_store::restore(&conn, alert_key)
     }
 
     /// Restores every dismissed problem alert.
     pub fn clear_problem_dismissals(&mut self) -> Result<(), String> {
-        let conn = self.conn()?;
+        let conn = self.tree.conn()?;
         problem_store::clear(&conn)
     }
 }
