@@ -1,0 +1,206 @@
+//! Media and album actions.
+
+use std::path::{Path, PathBuf};
+
+use crate::db::albums::{self as album_store, AlbumDraft, AlbumRecord, AlbumSummary};
+use crate::db::media::{
+    self as media_store, MediaDraft, MediaLinkSummary, MediaOwner, MediaRecord, MediaSummary,
+};
+
+use super::{StemmaApp, UiStatus};
+
+impl StemmaApp {
+    /// Lists every media record.
+    pub fn list_media(&self) -> Result<Vec<MediaSummary>, String> {
+        let conn = self.conn()?;
+        media_store::list_media_with_base(&conn, self.active_db().and_then(Path::parent))
+    }
+
+    /// Loads one media record for editing.
+    pub fn load_media(&self, id: &str) -> Result<Option<MediaRecord>, String> {
+        let conn = self.conn()?;
+        media_store::load_media(&conn, id)
+    }
+
+    /// Inserts or updates a media record.
+    pub fn save_media(&mut self, draft: &MediaDraft) -> Result<String, String> {
+        let conn = self.conn()?;
+        let id = media_store::save_media_with_base(
+            &conn,
+            draft,
+            self.active_db().and_then(Path::parent),
+        )?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.media_saved"));
+        Ok(id)
+    }
+
+    /// Points an existing media record at a new file while preserving its links.
+    pub fn relink_media(&mut self, media_id: &str, file_path: &str) -> Result<(), String> {
+        let conn = self.conn()?;
+        let record = media_store::load_media(&conn, media_id)?
+            .ok_or_else(|| format!("no media with id {media_id}"))?;
+        let format = media_store::inferred_format(file_path)
+            .or(record.format)
+            .unwrap_or_default();
+        let draft = MediaDraft {
+            id: Some(record.id),
+            file_path: file_path.to_string(),
+            format,
+            caption: record.caption.unwrap_or_default(),
+            notes: record.notes.unwrap_or_default(),
+        };
+        media_store::save_media_with_base(&conn, &draft, self.active_db().and_then(Path::parent))?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.media_relinked"));
+        Ok(())
+    }
+
+    /// Sets or clears a person's primary portrait.
+    pub fn set_portrait(&mut self, person_id: &str, media_id: Option<&str>) -> Result<(), String> {
+        let conn = self.conn()?;
+        media_store::set_portrait(&conn, person_id, media_id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.portrait_updated"));
+        Ok(())
+    }
+
+    /// Resolves the best portrait path for each person.
+    pub fn portrait_paths(&self) -> Result<std::collections::HashMap<String, PathBuf>, String> {
+        let conn = self.conn()?;
+        media_store::portrait_paths(&conn, self.active_db().and_then(Path::parent))
+    }
+
+    /// Deletes one media record and its links.
+    pub fn delete_media(&mut self, id: &str) -> Result<(), String> {
+        let conn = self.conn()?;
+        media_store::delete_media(&conn, id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.media_deleted"));
+        Ok(())
+    }
+
+    /// Lists general and per-person media albums.
+    pub fn list_albums(&self, surname_first: bool) -> Result<Vec<AlbumSummary>, String> {
+        let conn = self.conn()?;
+        album_store::list_albums(&conn, surname_first)
+    }
+
+    /// Loads one album for editing.
+    pub fn load_album(&self, id: &str) -> Result<Option<AlbumRecord>, String> {
+        let conn = self.conn()?;
+        album_store::load_album(&conn, id)
+    }
+
+    /// Inserts or updates an album.
+    pub fn save_album(&mut self, draft: &AlbumDraft) -> Result<String, String> {
+        let conn = self.conn()?;
+        let id = album_store::save_album(&conn, draft)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.album_saved"));
+        Ok(id)
+    }
+
+    /// Deletes an album; its media records are kept.
+    pub fn delete_album(&mut self, id: &str) -> Result<(), String> {
+        let conn = self.conn()?;
+        album_store::delete_album(&conn, id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.album_deleted"));
+        Ok(())
+    }
+
+    /// Lists the ordered media in one album.
+    pub fn list_album_media(&self, album_id: &str) -> Result<Vec<MediaSummary>, String> {
+        let conn = self.conn()?;
+        album_store::list_album_media_with_base(
+            &conn,
+            album_id,
+            self.active_db().and_then(Path::parent),
+        )
+    }
+
+    /// Adds a media record to an album.
+    pub fn add_media_to_album(&mut self, album_id: &str, media_id: &str) -> Result<(), String> {
+        let conn = self.conn()?;
+        album_store::add_to_album(&conn, album_id, media_id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.added_to_album"));
+        Ok(())
+    }
+
+    /// Removes a media record from an album.
+    pub fn remove_media_from_album(
+        &mut self,
+        album_id: &str,
+        media_id: &str,
+    ) -> Result<(), String> {
+        let conn = self.conn()?;
+        album_store::remove_from_album(&conn, album_id, media_id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.removed_from_album"));
+        Ok(())
+    }
+
+    /// Moves a media record before another entry, or to the end.
+    pub fn move_media_in_album(
+        &mut self,
+        album_id: &str,
+        media_id: &str,
+        before_id: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.conn()?;
+        album_store::move_album_media(&conn, album_id, media_id, before_id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.album_order_updated"));
+        Ok(())
+    }
+
+    /// Lists the albums containing one media record.
+    pub fn albums_for_media(
+        &self,
+        media_id: &str,
+        surname_first: bool,
+    ) -> Result<Vec<AlbumSummary>, String> {
+        let conn = self.conn()?;
+        album_store::albums_for_media(&conn, media_id, surname_first)
+    }
+
+    /// Lists media attached to one record.
+    pub fn list_owner_media(&self, owner: &MediaOwner) -> Result<Vec<MediaSummary>, String> {
+        let conn = self.conn()?;
+        media_store::list_owner_media_with_base(
+            &conn,
+            owner,
+            self.active_db().and_then(Path::parent),
+        )
+    }
+
+    /// Attaches media to one record.
+    pub fn attach_media(&mut self, media_id: &str, owner: &MediaOwner) -> Result<(), String> {
+        let conn = self.conn()?;
+        media_store::attach_media(&conn, media_id, owner)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.media_attached"));
+        Ok(())
+    }
+
+    /// Detaches media from one record.
+    pub fn detach_media(&mut self, media_id: &str, owner: &MediaOwner) -> Result<(), String> {
+        let conn = self.conn()?;
+        media_store::detach_media(&conn, media_id, owner)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.media_detached"));
+        Ok(())
+    }
+
+    /// Lists the records using one media item.
+    pub fn list_media_links(
+        &self,
+        media_id: &str,
+        surname_first: bool,
+    ) -> Result<Vec<MediaLinkSummary>, String> {
+        let conn = self.conn()?;
+        media_store::list_media_links(&conn, media_id, surname_first)
+    }
+}

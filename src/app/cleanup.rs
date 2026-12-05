@@ -1,0 +1,128 @@
+//! Search, data cleanup and problem tracking.
+
+use crate::db;
+use crate::db::dataclean::{self as dataclean_store, DataCleanReport, DataCleanSelection};
+use crate::db::find::{self as find_store, FindResults};
+use crate::db::names::{self as name_store};
+use crate::db::places::{self as place_store};
+use crate::db::problems as problem_store;
+use crate::db::search_replace::{self as replace_store, ReplaceReport, ReplaceSelection};
+use crate::model::dataclean::{DataCleanPlan, build_plan};
+use crate::model::search_replace::{ReplacePlan, ReplaceRequest};
+
+use super::{StemmaApp, UiStatus};
+
+impl StemmaApp {
+    /// Searches every top-level record type in the active tree.
+    pub fn find_everywhere(&self, query: &str, surname_first: bool) -> Result<FindResults, String> {
+        let conn = self.conn()?;
+        find_store::find_everywhere(&conn, query, surname_first, find_store::HITS_PER_KIND)
+    }
+
+    /// Builds a DataClean preview from the active tree.
+    pub fn data_clean_plan(&self) -> Result<DataCleanPlan, String> {
+        let conn = self.conn()?;
+        let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
+        let alternate_names = name_store::list_all_alternate_names(&conn)?;
+        let places = place_store::list_places(&conn)?;
+        Ok(build_plan(&tree.people, &alternate_names, &places))
+    }
+
+    /// Applies the selected DataClean rows and bumps the scene generation.
+    pub fn apply_data_clean(
+        &mut self,
+        plan: &DataCleanPlan,
+        selection: &DataCleanSelection,
+    ) -> Result<DataCleanReport, String> {
+        let mut conn = self.conn_mut()?;
+        let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
+        drop(conn);
+        self.mark_rows_changed();
+        self.set_status(UiStatus::success_args(
+            "status.dataclean_applied",
+            &[
+                ("names", report.names_changed.to_string()),
+                (
+                    "alternate_names",
+                    report.alternate_names_changed.to_string(),
+                ),
+                (
+                    "places",
+                    (report.places_renamed + report.places_merged).to_string(),
+                ),
+            ],
+        ));
+        Ok(report)
+    }
+
+    /// Applies a PlaceClean plan and bumps the scene generation.
+    pub fn apply_place_clean(
+        &mut self,
+        plan: &DataCleanPlan,
+        selection: &DataCleanSelection,
+    ) -> Result<DataCleanReport, String> {
+        let mut conn = self.conn_mut()?;
+        let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
+        drop(conn);
+        self.mark_rows_changed();
+        self.set_status(UiStatus::success_args(
+            "status.placeclean_applied",
+            &[
+                ("places", report.places_renamed.to_string()),
+                ("merges", report.places_merged.to_string()),
+            ],
+        ));
+        Ok(report)
+    }
+
+    /// Builds a literal search-and-replace preview from the active tree.
+    pub fn preview_search_replace(
+        &self,
+        request: &ReplaceRequest,
+        surname_first: bool,
+    ) -> Result<ReplacePlan, String> {
+        let conn = self.conn()?;
+        replace_store::preview(&conn, request, surname_first)
+    }
+
+    /// Applies selected replacement rows and bumps the scene generation.
+    pub fn apply_search_replace(
+        &mut self,
+        plan: &ReplacePlan,
+        selection: &ReplaceSelection,
+    ) -> Result<ReplaceReport, String> {
+        let mut conn = self.conn_mut()?;
+        let report = replace_store::apply_plan(&mut conn, plan, selection)?;
+        drop(conn);
+        self.mark_rows_changed();
+        self.set_status(UiStatus::success_plural(
+            "status.fields_replaced",
+            report.total() as i64,
+        ));
+        Ok(report)
+    }
+
+    /// Loads the keys of problem alerts marked as not a problem.
+    pub fn list_problem_dismissals(&self) -> Result<std::collections::HashSet<String>, String> {
+        let conn = self.conn()?;
+        problem_store::list_dismissed(&conn)
+    }
+
+    /// Marks one problem alert as not a problem.
+    pub fn dismiss_problem(&mut self, alert_key: &str) -> Result<(), String> {
+        let conn = self.conn()?;
+        problem_store::dismiss(&conn, alert_key)
+    }
+
+    /// Restores one dismissed problem alert.
+    pub fn restore_problem(&mut self, alert_key: &str) -> Result<(), String> {
+        let conn = self.conn()?;
+        problem_store::restore(&conn, alert_key)
+    }
+
+    /// Restores every dismissed problem alert.
+    pub fn clear_problem_dismissals(&mut self) -> Result<(), String> {
+        let conn = self.conn()?;
+        problem_store::clear(&conn)
+    }
+}

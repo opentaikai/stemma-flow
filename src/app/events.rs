@@ -1,0 +1,167 @@
+//! Events, fact types, places and repositories.
+
+use crate::db::events::{self as event_store, PlaceEventDraft, PlaceEventRecord};
+use crate::db::facts::{
+    self as fact_store, FactRoleDraft, FactTypeDraft, FactTypeRecord, FactTypeSummary,
+};
+use crate::db::participants::{self as participant_store, EventContext, ParticipantDraft};
+use crate::db::places::{self as place_store, PlaceDraft, PlaceRecord, PlaceSummary, PlaceUsage};
+use crate::db::repositories::{
+    self as repository_store, RepositoryDraft, RepositoryRecord, RepositorySummary,
+};
+
+use super::{StemmaApp, UiStatus};
+
+impl StemmaApp {
+    /// Loads an event with its roles and participants.
+    pub fn load_event_context(
+        &self,
+        event_id: &str,
+        surname_first: bool,
+    ) -> Result<Option<EventContext>, String> {
+        let conn = self.conn()?;
+        participant_store::load_event_context(&conn, event_id, surname_first)
+    }
+
+    /// Replaces an event's participants.
+    pub fn save_event_participants(
+        &mut self,
+        event_id: &str,
+        participants: &[ParticipantDraft],
+    ) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        participant_store::save_event_participants(&mut conn, event_id, participants)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.witnesses_saved"));
+        Ok(())
+    }
+
+    /// Lists fact types with role/event counts.
+    pub fn list_fact_types(&self) -> Result<Vec<FactTypeSummary>, String> {
+        let conn = self.conn()?;
+        Ok(fact_store::list_fact_type_summaries(&conn)?)
+    }
+
+    /// Loads one fact type and its roles.
+    pub fn load_fact_type(&self, key: &str) -> Result<Option<FactTypeRecord>, String> {
+        let conn = self.conn()?;
+        Ok(fact_store::load_fact_type(&conn, key)?)
+    }
+
+    /// Inserts or updates a custom fact type.
+    pub fn save_fact_type(&mut self, draft: &FactTypeDraft) -> Result<String, String> {
+        let mut conn = self.conn_mut()?;
+        let key = fact_store::save_fact_type(&mut conn, draft)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.fact_type_saved"));
+        Ok(key)
+    }
+
+    /// Replaces the roles of a fact type, including built-ins.
+    pub fn save_fact_roles(&mut self, key: &str, roles: &[FactRoleDraft]) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        fact_store::save_fact_roles(&mut conn, key, roles)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.fact_roles_saved"));
+        Ok(())
+    }
+
+    /// Deletes an unused custom fact type.
+    pub fn delete_fact_type(&mut self, key: &str) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        fact_store::delete_fact_type(&mut conn, key)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.fact_type_deleted"));
+        Ok(())
+    }
+
+    /// Lists places with their event counts.
+    pub fn list_places(&self) -> Result<Vec<PlaceSummary>, String> {
+        let conn = self.conn()?;
+        place_store::list_places(&conn)
+    }
+
+    /// Loads one place for editing.
+    pub fn load_place(&self, id: &str) -> Result<Option<PlaceRecord>, String> {
+        let conn = self.conn()?;
+        place_store::load_place(&conn, id)
+    }
+
+    /// Lists the events that use a place.
+    pub fn place_usage(&self, id: &str, surname_first: bool) -> Result<Vec<PlaceUsage>, String> {
+        let conn = self.conn()?;
+        place_store::list_place_usage(&conn, id, surname_first)
+    }
+
+    /// Returns the places linked to any of `person_ids`.
+    pub fn place_ids_for_people(
+        &self,
+        person_ids: &[String],
+    ) -> Result<std::collections::HashSet<String>, String> {
+        let conn = self.conn()?;
+        place_store::place_ids_for_people(&conn, person_ids)
+    }
+
+    /// Loads one event for editing from the place list.
+    pub fn load_event(&self, id: &str) -> Result<Option<PlaceEventRecord>, String> {
+        let conn = self.conn()?;
+        event_store::load_event(&conn, id)
+    }
+
+    /// Updates an event's date, description and privacy.
+    pub fn save_event(&mut self, draft: &PlaceEventDraft) -> Result<(), String> {
+        let conn = self.conn()?;
+        event_store::save_event(&conn, draft)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.event_saved"));
+        Ok(())
+    }
+
+    /// Inserts or updates a place.
+    pub fn save_place(&mut self, draft: &PlaceDraft) -> Result<String, String> {
+        let mut conn = self.conn_mut()?;
+        let id = place_store::save_place(&mut conn, draft)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.place_saved"));
+        Ok(id)
+    }
+
+    /// Deletes a place; events lose their place reference.
+    pub fn delete_place(&mut self, id: &str) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        place_store::delete_place(&mut conn, id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.place_deleted"));
+        Ok(())
+    }
+
+    /// Lists repositories with their linked-source counts.
+    pub fn list_repositories(&self) -> Result<Vec<RepositorySummary>, String> {
+        let conn = self.conn()?;
+        repository_store::list_repositories(&conn)
+    }
+
+    /// Loads one repository for editing.
+    pub fn load_repository(&self, id: &str) -> Result<Option<RepositoryRecord>, String> {
+        let conn = self.conn()?;
+        repository_store::load_repository(&conn, id)
+    }
+
+    /// Inserts or updates a repository and its source links.
+    pub fn save_repository(&mut self, draft: &RepositoryDraft) -> Result<String, String> {
+        let mut conn = self.conn_mut()?;
+        let id = repository_store::save_repository(&mut conn, draft)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.repository_saved"));
+        Ok(id)
+    }
+
+    /// Deletes a repository and its source links.
+    pub fn delete_repository(&mut self, id: &str) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        repository_store::delete_repository(&mut conn, id)?;
+        drop(conn);
+        self.set_status(UiStatus::success("status.repository_deleted"));
+        Ok(())
+    }
+}
