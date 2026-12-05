@@ -24,7 +24,7 @@ use crate::model::age;
 use super::ACCENT;
 use super::InspectorAction;
 use super::RelationKind;
-use super::connections::{Connections, person_label};
+use super::connections::{Connections, FamilyLink, person_label};
 use super::form::InspectorForm;
 
 /// Renders the profile editors shared by the panel and relation pop-up.
@@ -187,30 +187,9 @@ pub fn show(
     }
     let can_save = form.has_name() && form.dates_valid() && !ctx.busy;
     if ctx.audit_mode {
-        egui::Panel::bottom("audit_save_panel").show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("audit_save_panel_scroll")
-                .max_height(320.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    if let Some(choice) = crate::gui::audit::save_panel(ui, audit, can_save) {
-                        action = Some(match choice {
-                            crate::gui::audit::AuditChoice::SaveDraft => {
-                                InspectorAction::SaveDraft(Box::new(form.to_details()))
-                            }
-                            crate::gui::audit::AuditChoice::Commit => {
-                                InspectorAction::Save(Box::new(form.to_details()))
-                            }
-                            crate::gui::audit::AuditChoice::DiscardDraft => {
-                                InspectorAction::DiscardDraft
-                            }
-                        });
-                    }
-                });
-            if !ctx.editor_mode && ui.button(tr("editor.open")).clicked() {
-                action = Some(InspectorAction::OpenEditor);
-            }
-        });
+        action = action
+            .take()
+            .or(audit_footer(ui, form, audit, can_save, ctx.editor_mode));
     }
     let footer_height = if ctx.audit_mode {
         0.0
@@ -223,162 +202,21 @@ pub fn show(
         .auto_shrink([false, false])
         .max_height(body_height)
         .show(ui, |ui| {
-            card(ui, &person_label(person, ctx.surname_first), |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(gender_word(person.gender.as_str()))
-                            .weak()
-                            .size(12.0),
-                    );
-                    let mark = if ctx.bookmarked {
-                        tr("bookmarks.marked")
-                    } else {
-                        tr("bookmarks.mark")
-                    };
-                    let tooltip = if ctx.bookmarked {
-                        tr("bookmarks.remove_current")
-                    } else {
-                        tr("bookmarks.add_current")
-                    };
-                    if ui.small_button(mark).on_hover_text(tooltip).clicked() {
-                        action = Some(InspectorAction::ToggleBookmark);
-                    }
-                });
-                if ctx.is_root {
-                    ui.label(RichText::new(tr("root.badge")).strong().small());
-                } else if let Some(relationship) = ctx.root_relationship {
-                    ui.label(
-                        RichText::new(crate::i18n::tr_args(
-                            "root.relationship",
-                            &[("relationship", relationship.to_string())],
-                        ))
-                        .weak()
-                        .small(),
-                    );
-                }
-                if ctx.is_root {
-                    if ui.small_button(tr("root.clear")).clicked() {
-                        action = Some(InspectorAction::ClearRoot);
-                    }
-                } else if ui.small_button(tr("root.set")).clicked() {
-                    action = Some(InspectorAction::SetRoot);
-                }
-            });
-            card(ui, tr("inspector.card_profile"), |ui| {
-                name_editors(ui, form)
-            });
-            card(ui, tr("inspector.card_names"), |ui| {
-                if let Some(event) = names::show(ui, names, ctx.surname_first) {
-                    action = Some(match event {
-                        NamesEvent::Save(draft) => InspectorAction::SaveAlternateName(draft),
-                        NamesEvent::Delete(id) => InspectorAction::DeleteAlternateName(id),
-                    });
-                }
-            });
-            card(ui, tr("inspector.card_vital"), |ui| {
-                vital_editors(ui, form);
-                if let Some(dates) = ctx.dates {
-                    for (label, event_id) in [
-                        (tr("inspector.birth"), dates.birth_event_id.as_deref()),
-                        (tr("inspector.death"), dates.death_event_id.as_deref()),
-                    ] {
-                        if let Some(event_id) = event_id
-                            && ui
-                                .small_button(tr_args(
-                                    "inspector.event_notes_button",
-                                    &[("label", label.to_string())],
-                                ))
-                                .clicked()
-                        {
-                            action = Some(InspectorAction::OpenNotes {
-                                owner: NoteOwner::Event(event_id.to_string()),
-                                title: tr_args(
-                                    "inspector.notes_title",
-                                    &[("label", label.to_string())],
-                                ),
-                            });
-                        }
-                    }
-                }
-            });
+            action = action.take().or(header_card(ui, person, ctx));
+            profile_card(ui, form);
+            action = action.take().or(names_card(ui, names, ctx.surname_first));
+            action = action.take().or(vitals_card(ui, form, ctx.dates));
             if !ctx.connections.families.is_empty() {
-                card(ui, tr("inspector.card_families"), |ui| {
-                    for family in &ctx.connections.families {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&family.label).strong());
-                            if ui.small_button(tr("inspector.notes_button")).clicked() {
-                                action = Some(InspectorAction::OpenNotes {
-                                    owner: NoteOwner::Family(family.id.clone()),
-                                    title: tr_args(
-                                        "inspector.notes_title",
-                                        &[("label", family.label.clone())],
-                                    ),
-                                });
-                            }
-                        });
-                    }
-                });
+                action = action
+                    .take()
+                    .or(families_card(ui, &ctx.connections.families));
             }
-            card(ui, tr("inspector.card_associations"), |ui| {
-                if ctx.associations.is_empty() {
-                    ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
-                }
-                for association in ctx.associations {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&association.relationship).strong());
-                        if ui
-                            .link(&association.associate_name)
-                            .on_hover_text(tr("inspector.focus_person"))
-                            .clicked()
-                        {
-                            action = Some(InspectorAction::Focus(association.associate_id.clone()));
-                        }
-                        if ui.small_button(tr("common.edit")).clicked() {
-                            action = Some(InspectorAction::EditAssociation(association.id.clone()));
-                        }
-                        if ui.small_button(tr("common.delete")).clicked() {
-                            action =
-                                Some(InspectorAction::DeleteAssociation(association.id.clone()));
-                        }
-                    });
-                }
-                if ui.button(tr("inspector.add_association")).clicked() {
-                    action = Some(InspectorAction::AddAssociation);
-                }
-            });
+            action = action.take().or(associations_card(ui, ctx.associations));
             if !ctx.groups.is_empty() {
-                card(ui, tr("editor.groups"), |ui| {
-                    for group in ctx.groups {
-                        ui.horizontal(|ui| {
-                            if let Some(color) = group.color {
-                                crate::gui::symbols::color_swatch(
-                                    ui,
-                                    crate::gui::labels::color32(color),
-                                );
-                            }
-                            ui.label(RichText::new(&group.name).strong());
-                        });
-                    }
-                    if ui.button(tr("editor.manage_groups")).clicked() {
-                        action = Some(InspectorAction::OpenGroups);
-                    }
-                });
+                action = action.take().or(groups_card(ui, ctx.groups));
             }
             if !ctx.labels.is_empty() {
-                card(ui, tr("editor.labels"), |ui| {
-                    for label in ctx.labels {
-                        ui.horizontal(|ui| {
-                            crate::gui::symbols::color_swatch(
-                                ui,
-                                crate::gui::labels::color32(label.color),
-                            );
-                            ui.label(RichText::new(&label.name).strong());
-                        });
-                    }
-                    if ui.button(tr("editor.manage_labels")).clicked() {
-                        action = Some(InspectorAction::OpenLabels);
-                    }
-                });
+                action = action.take().or(labels_card(ui, ctx.labels));
             }
             card(ui, tr("inspector.card_other_facts"), |ui| {
                 if ctx.facts.is_empty() {
@@ -594,54 +432,7 @@ pub fn show(
                     }
                 });
             }
-            card(ui, tr("inspector.card_citations"), |ui| {
-                if let Some(event) = citations::show(ui, citations) {
-                    action = Some(match event {
-                        CitationsEvent::Save(edits) => {
-                            InspectorAction::SaveCitations(Box::new(edits))
-                        }
-                        CitationsEvent::Add {
-                            source_id,
-                            target,
-                            page,
-                        } => InspectorAction::AddCitation {
-                            source_id,
-                            target,
-                            page,
-                        },
-                        CitationsEvent::Attach {
-                            citation_id,
-                            target,
-                        } => InspectorAction::AttachCitation {
-                            citation_id,
-                            target,
-                        },
-                        CitationsEvent::Detach {
-                            citation_id,
-                            event_id,
-                        } => InspectorAction::DetachCitation {
-                            citation_id,
-                            event_id,
-                        },
-                        CitationsEvent::Delete(id) => InspectorAction::DeleteCitation(id),
-                        CitationsEvent::LoadChoices(source_id) => {
-                            InspectorAction::LoadCitationChoices(source_id)
-                        }
-                        CitationsEvent::Notes { citation_id, title } => {
-                            InspectorAction::OpenNotes {
-                                owner: NoteOwner::Citation(citation_id),
-                                title,
-                            }
-                        }
-                        CitationsEvent::Tasks { citation_id, title } => {
-                            InspectorAction::ManageTasks {
-                                owner: TaskOwner::Citation(citation_id),
-                                title,
-                            }
-                        }
-                    });
-                }
-            });
+            action = action.take().or(citations_card(ui, citations));
             card(ui, tr("inspector.card_relationships"), |ui| {
                 for (title, relatives, kind) in [
                     (
@@ -758,49 +549,339 @@ pub fn show(
                     }
                 }
             });
-            card(ui, tr("inspector.card_media"), |ui| {
-                if ui.button(tr("inspector.manage_media")).clicked() {
-                    action = Some(InspectorAction::ManageMedia {
-                        owner: MediaOwner::Person(person.id.clone()),
-                        title: tr_args(
-                            "inspector.media_title",
-                            &[("label", person_label(person, ctx.surname_first))],
-                        ),
-                    });
-                }
-            });
-            card(ui, tr("inspector.card_notes"), |ui| {
-                if ui.button(tr("inspector.edit_notes")).clicked() {
-                    action = Some(InspectorAction::OpenNotes {
-                        owner: NoteOwner::Person(person.id.clone()),
-                        title: tr_args(
-                            "inspector.notes_title",
-                            &[("name", person_label(person, ctx.surname_first))],
-                        ),
-                    });
-                }
-            });
+            action = action.take().or(media_card(ui, person, ctx.surname_first));
+            action = action.take().or(notes_card(ui, person, ctx.surname_first));
         });
     if !ctx.audit_mode {
-        ui.separator();
-        if ui
-            .add_enabled(
-                can_save,
-                egui::Button::new(RichText::new(tr("inspector.save_changes")).strong())
-                    .fill(ACCENT),
-            )
-            .clicked()
-        {
-            action = Some(InspectorAction::Save(Box::new(form.to_details())));
-        }
-        if !ctx.editor_mode && ui.button(tr("editor.open")).clicked() {
-            action = Some(InspectorAction::OpenEditor);
-        }
+        action = action
+            .take()
+            .or(footer(ui, form, can_save, ctx.editor_mode));
     }
     action
 }
 
 /// One framed, titled section of the inspector body.
+fn notes_card(ui: &mut Ui, person: &Person, surname_first: bool) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_notes"), |ui| {
+        if ui.button(tr("inspector.edit_notes")).clicked() {
+            action = Some(InspectorAction::OpenNotes {
+                owner: NoteOwner::Person(person.id.clone()),
+                title: tr_args(
+                    "inspector.notes_title",
+                    &[("name", person_label(person, surname_first))],
+                ),
+            });
+        }
+    });
+    action
+}
+
+fn media_card(ui: &mut Ui, person: &Person, surname_first: bool) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_media"), |ui| {
+        if ui.button(tr("inspector.manage_media")).clicked() {
+            action = Some(InspectorAction::ManageMedia {
+                owner: MediaOwner::Person(person.id.clone()),
+                title: tr_args(
+                    "inspector.media_title",
+                    &[("label", person_label(person, surname_first))],
+                ),
+            });
+        }
+    });
+    action
+}
+
+fn citations_card(ui: &mut Ui, citations: &mut CitationsState) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_citations"), |ui| {
+        if let Some(event) = citations::show(ui, citations) {
+            action = Some(match event {
+                CitationsEvent::Save(edits) => InspectorAction::SaveCitations(Box::new(edits)),
+                CitationsEvent::Add {
+                    source_id,
+                    target,
+                    page,
+                } => InspectorAction::AddCitation {
+                    source_id,
+                    target,
+                    page,
+                },
+                CitationsEvent::Attach {
+                    citation_id,
+                    target,
+                } => InspectorAction::AttachCitation {
+                    citation_id,
+                    target,
+                },
+                CitationsEvent::Detach {
+                    citation_id,
+                    event_id,
+                } => InspectorAction::DetachCitation {
+                    citation_id,
+                    event_id,
+                },
+                CitationsEvent::Delete(id) => InspectorAction::DeleteCitation(id),
+                CitationsEvent::LoadChoices(source_id) => {
+                    InspectorAction::LoadCitationChoices(source_id)
+                }
+                CitationsEvent::Notes { citation_id, title } => InspectorAction::OpenNotes {
+                    owner: NoteOwner::Citation(citation_id),
+                    title,
+                },
+                CitationsEvent::Tasks { citation_id, title } => InspectorAction::ManageTasks {
+                    owner: TaskOwner::Citation(citation_id),
+                    title,
+                },
+            });
+        }
+    });
+    action
+}
+
+fn labels_card(ui: &mut Ui, labels: &[LabelSummary]) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("editor.labels"), |ui| {
+        for label in labels {
+            ui.horizontal(|ui| {
+                crate::gui::symbols::color_swatch(ui, crate::gui::labels::color32(label.color));
+                ui.label(RichText::new(&label.name).strong());
+            });
+        }
+        if ui.button(tr("editor.manage_labels")).clicked() {
+            action = Some(InspectorAction::OpenLabels);
+        }
+    });
+    action
+}
+
+fn groups_card(ui: &mut Ui, groups: &[GroupSummary]) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("editor.groups"), |ui| {
+        for group in groups {
+            ui.horizontal(|ui| {
+                if let Some(color) = group.color {
+                    crate::gui::symbols::color_swatch(ui, crate::gui::labels::color32(color));
+                }
+                ui.label(RichText::new(&group.name).strong());
+            });
+        }
+        if ui.button(tr("editor.manage_groups")).clicked() {
+            action = Some(InspectorAction::OpenGroups);
+        }
+    });
+    action
+}
+
+fn associations_card(ui: &mut Ui, associations: &[AssociationRecord]) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_associations"), |ui| {
+        if associations.is_empty() {
+            ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
+        }
+        for association in associations {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(&association.relationship).strong());
+                if ui
+                    .link(&association.associate_name)
+                    .on_hover_text(tr("inspector.focus_person"))
+                    .clicked()
+                {
+                    action = Some(InspectorAction::Focus(association.associate_id.clone()));
+                }
+                if ui.small_button(tr("common.edit")).clicked() {
+                    action = Some(InspectorAction::EditAssociation(association.id.clone()));
+                }
+                if ui.small_button(tr("common.delete")).clicked() {
+                    action = Some(InspectorAction::DeleteAssociation(association.id.clone()));
+                }
+            });
+        }
+        if ui.button(tr("inspector.add_association")).clicked() {
+            action = Some(InspectorAction::AddAssociation);
+        }
+    });
+    action
+}
+
+fn families_card(ui: &mut Ui, families: &[FamilyLink]) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_families"), |ui| {
+        for family in families {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&family.label).strong());
+                if ui.small_button(tr("inspector.notes_button")).clicked() {
+                    action = Some(InspectorAction::OpenNotes {
+                        owner: NoteOwner::Family(family.id.clone()),
+                        title: tr_args("inspector.notes_title", &[("label", family.label.clone())]),
+                    });
+                }
+            });
+        }
+    });
+    action
+}
+
+fn vitals_card(
+    ui: &mut Ui,
+    form: &mut InspectorForm,
+    dates: Option<&VitalDates>,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_vital"), |ui| {
+        vital_editors(ui, form);
+        if let Some(dates) = dates {
+            for (label, event_id) in [
+                (tr("inspector.birth"), dates.birth_event_id.as_deref()),
+                (tr("inspector.death"), dates.death_event_id.as_deref()),
+            ] {
+                if let Some(event_id) = event_id
+                    && ui
+                        .small_button(tr_args(
+                            "inspector.event_notes_button",
+                            &[("label", label.to_string())],
+                        ))
+                        .clicked()
+                {
+                    action = Some(InspectorAction::OpenNotes {
+                        owner: NoteOwner::Event(event_id.to_string()),
+                        title: tr_args("inspector.notes_title", &[("label", label.to_string())]),
+                    });
+                }
+            }
+        }
+    });
+    action
+}
+
+fn names_card(ui: &mut Ui, names: &mut NamesState, surname_first: bool) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_names"), |ui| {
+        if let Some(event) = names::show(ui, names, surname_first) {
+            action = Some(match event {
+                NamesEvent::Save(draft) => InspectorAction::SaveAlternateName(draft),
+                NamesEvent::Delete(id) => InspectorAction::DeleteAlternateName(id),
+            });
+        }
+    });
+    action
+}
+
+fn profile_card(ui: &mut Ui, form: &mut InspectorForm) {
+    card(ui, tr("inspector.card_profile"), |ui| {
+        name_editors(ui, form)
+    });
+}
+
+fn header_card(
+    ui: &mut Ui,
+    person: &Person,
+    ctx: &InspectorContext<'_>,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, &person_label(person, ctx.surname_first), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(gender_word(person.gender.as_str()))
+                    .weak()
+                    .size(12.0),
+            );
+            let mark = if ctx.bookmarked {
+                tr("bookmarks.marked")
+            } else {
+                tr("bookmarks.mark")
+            };
+            let tooltip = if ctx.bookmarked {
+                tr("bookmarks.remove_current")
+            } else {
+                tr("bookmarks.add_current")
+            };
+            if ui.small_button(mark).on_hover_text(tooltip).clicked() {
+                action = Some(InspectorAction::ToggleBookmark);
+            }
+        });
+        if ctx.is_root {
+            ui.label(RichText::new(tr("root.badge")).strong().small());
+        } else if let Some(relationship) = ctx.root_relationship {
+            ui.label(
+                RichText::new(crate::i18n::tr_args(
+                    "root.relationship",
+                    &[("relationship", relationship.to_string())],
+                ))
+                .weak()
+                .small(),
+            );
+        }
+        if ctx.is_root {
+            if ui.small_button(tr("root.clear")).clicked() {
+                action = Some(InspectorAction::ClearRoot);
+            }
+        } else if ui.small_button(tr("root.set")).clicked() {
+            action = Some(InspectorAction::SetRoot);
+        }
+    });
+    action
+}
+
+fn audit_footer(
+    ui: &mut Ui,
+    form: &mut InspectorForm,
+    audit: &mut crate::gui::audit::AuditDraft,
+    can_save: bool,
+    editor_mode: bool,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    egui::Panel::bottom("audit_save_panel").show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("audit_save_panel_scroll")
+            .max_height(320.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if let Some(choice) = crate::gui::audit::save_panel(ui, audit, can_save) {
+                    action = Some(match choice {
+                        crate::gui::audit::AuditChoice::SaveDraft => {
+                            InspectorAction::SaveDraft(Box::new(form.to_details()))
+                        }
+                        crate::gui::audit::AuditChoice::Commit => {
+                            InspectorAction::Save(Box::new(form.to_details()))
+                        }
+                        crate::gui::audit::AuditChoice::DiscardDraft => {
+                            InspectorAction::DiscardDraft
+                        }
+                    });
+                }
+            });
+        if !editor_mode && ui.button(tr("editor.open")).clicked() {
+            action = Some(InspectorAction::OpenEditor);
+        }
+    });
+    action
+}
+
+fn footer(
+    ui: &mut Ui,
+    form: &mut InspectorForm,
+    can_save: bool,
+    editor_mode: bool,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    ui.separator();
+    if ui
+        .add_enabled(
+            can_save,
+            egui::Button::new(RichText::new(tr("inspector.save_changes")).strong()).fill(ACCENT),
+        )
+        .clicked()
+    {
+        action = Some(InspectorAction::Save(Box::new(form.to_details())));
+    }
+    if !editor_mode && ui.button(tr("editor.open")).clicked() {
+        action = Some(InspectorAction::OpenEditor);
+    }
+    action
+}
+
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
