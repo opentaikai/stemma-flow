@@ -2,32 +2,102 @@
 
 use crate::app::UiStatus;
 use crate::gui::administrative_lists as administrative_lists_ui;
+use crate::gui::administrative_lists::AdministrativeListsState;
 use crate::gui::ahnentafel_list as ahnentafel_list_ui;
+use crate::gui::ahnentafel_list::AhnentafelListState;
+use crate::gui::audit_report::AuditReportState;
 use crate::gui::audit_report::{self as audit_report_ui, AuditReportEvent};
 use crate::gui::calendar_report as calendar_report_ui;
+use crate::gui::calendar_report::CalendarReportState;
 use crate::gui::cleanup_report as cleanup_report_ui;
+use crate::gui::cleanup_report::CleanupReportState;
+use crate::gui::descendant_list::DescendantListState;
 use crate::gui::descendant_list::{self as descendant_list_ui, DescendantListEvent};
 use crate::gui::family_book as family_book_ui;
+use crate::gui::family_book::FamilyBookState;
+use crate::gui::family_sheet::FamilySheetState;
 use crate::gui::family_sheet::{self as family_sheet_ui, FamilyChoice};
 use crate::gui::fan_chart as fan_chart_ui;
+use crate::gui::fan_chart::FanChartState;
 use crate::gui::hourglass_chart as hourglass_chart_ui;
+use crate::gui::hourglass_chart::HourglassChartState;
 use crate::gui::individual_list as individual_list_ui;
+use crate::gui::individual_list::IndividualListState;
+use crate::gui::individual_summary::IndividualSummaryState;
 use crate::gui::individual_summary::{self as individual_summary_ui, IndividualSummaryEvent};
 use crate::gui::inspector;
 use crate::gui::kinship_report as kinship_report_ui;
+use crate::gui::kinship_report::KinshipReportState;
+use crate::gui::pedigree_chart::PedigreeChartState;
 use crate::gui::pedigree_chart::{self as pedigree_chart_ui, PedigreeChartEvent};
+use crate::gui::photo_tree::PhotoTreeState;
 use crate::gui::photo_tree::{self as photo_tree_ui, PhotoTreeEvent};
 use crate::gui::print_settings as print_settings_ui;
 use crate::gui::scrapbook as scrapbook_ui;
+use crate::gui::scrapbook::ScrapbookState;
 use crate::gui::share_bundle as share_bundle_ui;
+use crate::gui::share_bundle::ShareBundleState;
 use crate::gui::timeline as timeline_ui;
+use crate::gui::timeline::TimelineState;
 use crate::gui::wall_chart as wall_chart_ui;
+use crate::gui::wall_chart::WallChartState;
 use crate::gui::website_export as website_export_ui;
+use crate::gui::website_export::WebsiteExportState;
 use crate::model::audit::AuditFilter;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::TreeWindow;
+
+/// Report dialog state owned by the window.
+#[derive(Default)]
+pub(in crate::gui) struct ReportCenter {
+    pub(super) photo_tree: PhotoTreeState,
+    pub(super) scrapbook: ScrapbookState,
+    pub(super) pedigree_chart: PedigreeChartState,
+    pub(super) family_sheet: FamilySheetState,
+    pub(super) family_book: FamilyBookState,
+    pub(super) website_export: WebsiteExportState,
+    pub(super) share_bundle: ShareBundleState,
+    pub(super) individual_summary: IndividualSummaryState,
+    pub(super) individual_list: IndividualListState,
+    pub(super) ahnentafel_list: AhnentafelListState,
+    pub(super) descendant_list: DescendantListState,
+    pub(super) kinship_report: KinshipReportState,
+    pub(super) calendar_report: CalendarReportState,
+    pub(super) timeline: TimelineState,
+    pub(super) administrative_lists: AdministrativeListsState,
+    pub(super) cleanup_report: CleanupReportState,
+    pub(super) audit_report: AuditReportState,
+    pub(super) fan_chart: FanChartState,
+    pub(super) hourglass_chart: HourglassChartState,
+    pub(super) wall_chart: WallChartState,
+}
+
+impl ReportCenter {
+    /// Closes the report dialogs that are reset when the active tree changes.
+    pub(super) fn reset(&mut self) {
+        self.photo_tree = Default::default();
+        self.scrapbook = Default::default();
+        self.pedigree_chart = Default::default();
+        self.family_sheet = Default::default();
+        self.family_book = Default::default();
+        self.website_export = Default::default();
+        self.share_bundle = Default::default();
+        self.individual_summary = Default::default();
+        self.individual_list = Default::default();
+        self.ahnentafel_list = Default::default();
+        self.descendant_list = Default::default();
+        self.kinship_report = Default::default();
+        self.calendar_report = Default::default();
+        self.timeline = Default::default();
+        self.administrative_lists = Default::default();
+        self.cleanup_report = Default::default();
+        self.audit_report = Default::default();
+        self.fan_chart = Default::default();
+        self.hourglass_chart = Default::default();
+    }
+}
 
 impl TreeWindow {
     /// Picks the person a report should start from: the current selection,
@@ -42,7 +112,7 @@ impl TreeWindow {
 
     pub(super) fn open_photo_tree(&mut self) {
         let root = self.default_report_root();
-        self.photo_tree.open_with(root);
+        self.reports.photo_tree.open_with(root);
     }
 
     fn export_chart_svg(&mut self, html: String, name: impl FnOnce(&str) -> String) {
@@ -61,12 +131,12 @@ impl TreeWindow {
     }
 
     pub(super) fn show_photo_tree_window(&mut self, ctx: &egui::Context) {
-        if !self.photo_tree.open {
+        if !self.reports.photo_tree.open {
             return;
         }
         if let Some(event) = photo_tree_ui::show(
             ctx,
-            &mut self.photo_tree,
+            &mut self.reports.photo_tree,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -159,16 +229,16 @@ impl TreeWindow {
 
     pub(super) fn open_scrapbook(&mut self) {
         match self.app.list_albums(self.tree_settings.surname_first) {
-            Ok(albums) => self.scrapbook.open_with(albums),
+            Ok(albums) => self.reports.scrapbook.open_with(albums),
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
     pub(super) fn show_scrapbook_window(&mut self, ctx: &egui::Context) {
-        if !self.scrapbook.open {
+        if !self.reports.scrapbook.open {
             return;
         }
-        if let Some(ids) = scrapbook_ui::show(ctx, &mut self.scrapbook) {
+        if let Some(ids) = scrapbook_ui::show(ctx, &mut self.reports.scrapbook) {
             match self.build_scrapbook_report(&ids) {
                 Ok(report) => self.app.begin_scrapbook_export(report),
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -217,16 +287,16 @@ impl TreeWindow {
 
     pub(super) fn open_pedigree_chart(&mut self) {
         let root = self.default_report_root();
-        self.pedigree_chart.open_with(root);
+        self.reports.pedigree_chart.open_with(root);
     }
 
     pub(super) fn show_pedigree_chart_window(&mut self, ctx: &egui::Context) {
-        if !self.pedigree_chart.open {
+        if !self.reports.pedigree_chart.open {
             return;
         }
         if let Some(event) = pedigree_chart_ui::show(
             ctx,
-            &mut self.pedigree_chart,
+            &mut self.reports.pedigree_chart,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -322,7 +392,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_family_sheet(&mut self) {
-        self.family_sheet.open_with(self.family_choices());
+        self.reports.family_sheet.open_with(self.family_choices());
     }
 
     pub(super) fn family_choices(&self) -> Vec<FamilyChoice> {
@@ -364,10 +434,10 @@ impl TreeWindow {
     }
 
     pub(super) fn show_family_sheet_window(&mut self, ctx: &egui::Context) {
-        if !self.family_sheet.open {
+        if !self.reports.family_sheet.open {
             return;
         }
-        if let Some(family_id) = family_sheet_ui::show(ctx, &mut self.family_sheet) {
+        if let Some(family_id) = family_sheet_ui::show(ctx, &mut self.reports.family_sheet) {
             match self.build_family_sheet_report(&family_id) {
                 Ok(report) => self.app.begin_family_sheet_export(report),
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -533,16 +603,16 @@ impl TreeWindow {
 
     pub(super) fn open_individual_summary(&mut self) {
         let person = self.default_report_root();
-        self.individual_summary.open_with(person);
+        self.reports.individual_summary.open_with(person);
     }
 
     pub(super) fn show_individual_summary_window(&mut self, ctx: &egui::Context) {
-        if !self.individual_summary.open {
+        if !self.reports.individual_summary.open {
             return;
         }
         if let Some(event) = individual_summary_ui::show(
             ctx,
-            &mut self.individual_summary,
+            &mut self.reports.individual_summary,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -663,7 +733,7 @@ impl TreeWindow {
 
     pub(super) fn open_individual_list(&mut self) {
         self.watch.mark_dirty();
-        self.individual_list.open = true;
+        self.reports.individual_list.open = true;
     }
 
     pub(super) fn individual_list_preview(&mut self) -> individual_list_ui::IndividualListPreview {
@@ -676,11 +746,11 @@ impl TreeWindow {
     }
 
     pub(super) fn show_individual_list_window(&mut self, ctx: &egui::Context) {
-        if !self.individual_list.open {
+        if !self.reports.individual_list.open {
             return;
         }
         let preview = self.individual_list_preview();
-        if individual_list_ui::show(ctx, &mut self.individual_list, &preview).is_some() {
+        if individual_list_ui::show(ctx, &mut self.reports.individual_list, &preview).is_some() {
             match self.build_individual_list_report() {
                 Ok(report) => self.app.begin_individual_list_export(report),
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -751,16 +821,16 @@ impl TreeWindow {
 
     pub(super) fn open_ahnentafel_list(&mut self) {
         let root = self.default_report_root();
-        self.ahnentafel_list.open_with(root);
+        self.reports.ahnentafel_list.open_with(root);
     }
 
     pub(super) fn show_ahnentafel_list_window(&mut self, ctx: &egui::Context) {
-        if !self.ahnentafel_list.open {
+        if !self.reports.ahnentafel_list.open {
             return;
         }
         if let Some(event) = ahnentafel_list_ui::show(
             ctx,
-            &mut self.ahnentafel_list,
+            &mut self.reports.ahnentafel_list,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -826,17 +896,18 @@ impl TreeWindow {
 
     pub(super) fn open_descendant_list(&mut self) {
         let root = self.default_report_root();
-        self.descendant_list.open_with(root);
+        self.reports.descendant_list.open_with(root);
     }
 
     pub(super) fn show_descendant_list_window(&mut self, ctx: &egui::Context) {
-        if !self.descendant_list.open {
+        if !self.reports.descendant_list.open {
             return;
         }
-        let targets: Vec<crate::db::Person> = if self.descendant_list.mode
+        let targets: Vec<crate::db::Person> = if self.reports.descendant_list.mode
             == crate::report::descendant_list::DescendantListMode::Direct
         {
-            self.descendant_list
+            self.reports
+                .descendant_list
                 .root_id
                 .as_deref()
                 .map(|root_id| {
@@ -857,7 +928,7 @@ impl TreeWindow {
         };
         if let Some(event) = descendant_list_ui::show(
             ctx,
-            &mut self.descendant_list,
+            &mut self.reports.descendant_list,
             &self.tree.people,
             &targets,
             self.tree_settings.surname_first,
@@ -995,16 +1066,16 @@ impl TreeWindow {
 
     pub(super) fn open_kinship_report(&mut self) {
         let subject = self.default_report_root();
-        self.kinship_report.open_with(subject);
+        self.reports.kinship_report.open_with(subject);
     }
 
     pub(super) fn show_kinship_report_window(&mut self, ctx: &egui::Context) {
-        if !self.kinship_report.open {
+        if !self.reports.kinship_report.open {
             return;
         }
         if let Some(event) = kinship_report_ui::show(
             ctx,
-            &mut self.kinship_report,
+            &mut self.reports.kinship_report,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -1134,14 +1205,14 @@ impl TreeWindow {
     }
 
     pub(super) fn open_calendar_report(&mut self) {
-        self.calendar_report.open_with();
+        self.reports.calendar_report.open_with();
     }
 
     pub(super) fn show_calendar_report_window(&mut self, ctx: &egui::Context) {
-        if !self.calendar_report.open {
+        if !self.reports.calendar_report.open {
             return;
         }
-        if let Some(event) = calendar_report_ui::show(ctx, &mut self.calendar_report) {
+        if let Some(event) = calendar_report_ui::show(ctx, &mut self.reports.calendar_report) {
             match self.build_calendar_report(event.mode, event.year) {
                 Ok(report) => self.app.begin_calendar_report_export(report),
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -1303,16 +1374,16 @@ impl TreeWindow {
             Vec::new()
         });
         let person = self.default_report_root();
-        self.timeline.open_with(person, groups);
+        self.reports.timeline.open_with(person, groups);
     }
 
     pub(super) fn show_timeline_window(&mut self, ctx: &egui::Context) {
-        if !self.timeline.open {
+        if !self.reports.timeline.open {
             return;
         }
         if let Some(event) = timeline_ui::show(
             ctx,
-            &mut self.timeline,
+            &mut self.reports.timeline,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -1514,14 +1585,16 @@ impl TreeWindow {
     }
 
     pub(super) fn open_administrative_lists(&mut self) {
-        self.administrative_lists.open_with();
+        self.reports.administrative_lists.open_with();
     }
 
     pub(super) fn show_administrative_lists_window(&mut self, ctx: &egui::Context) {
-        if !self.administrative_lists.open {
+        if !self.reports.administrative_lists.open {
             return;
         }
-        if let Some(mode) = administrative_lists_ui::show(ctx, &mut self.administrative_lists) {
+        if let Some(mode) =
+            administrative_lists_ui::show(ctx, &mut self.reports.administrative_lists)
+        {
             match self.build_administrative_report(mode) {
                 Ok(report) => self.app.begin_administrative_list_export(report),
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -1747,14 +1820,14 @@ impl TreeWindow {
     }
 
     pub(super) fn open_cleanup_reports(&mut self) {
-        self.cleanup_report.open_with();
+        self.reports.cleanup_report.open_with();
     }
 
     pub(super) fn show_cleanup_report_window(&mut self, ctx: &egui::Context) {
-        if !self.cleanup_report.open {
+        if !self.reports.cleanup_report.open {
             return;
         }
-        if let Some(mode) = cleanup_report_ui::show(ctx, &mut self.cleanup_report) {
+        if let Some(mode) = cleanup_report_ui::show(ctx, &mut self.reports.cleanup_report) {
             match self.build_cleanup_report(mode) {
                 Ok(report) => self.app.begin_cleanup_report_export(report),
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -1763,15 +1836,15 @@ impl TreeWindow {
     }
 
     pub(super) fn open_audit_report(&mut self) {
-        self.audit_report.open = true;
+        self.reports.audit_report.open = true;
         self.reload_audit_report();
     }
 
     pub(super) fn show_audit_report(&mut self, ctx: &egui::Context) {
-        if !self.audit_report.open {
+        if !self.reports.audit_report.open {
             return;
         }
-        match audit_report_ui::show(ctx, &mut self.audit_report) {
+        match audit_report_ui::show(ctx, &mut self.reports.audit_report) {
             Some(AuditReportEvent::Apply(filter)) => self.load_audit_report(filter),
             Some(AuditReportEvent::Export(filter, format)) => {
                 let tree_name = self.tree_name();
@@ -1782,9 +1855,9 @@ impl TreeWindow {
     }
 
     fn reload_audit_report(&mut self) {
-        match self.audit_report.filter() {
+        match self.reports.audit_report.filter() {
             Ok(filter) => self.load_audit_report(filter),
-            Err(error) => self.audit_report.error = Some(error.to_string()),
+            Err(error) => self.reports.audit_report.error = Some(error.to_string()),
         }
     }
 
@@ -1794,11 +1867,11 @@ impl TreeWindow {
             .load_audit_logs(&filter, crate::gui::audit_report::preview_limit())
         {
             Ok((rows, total)) => {
-                self.audit_report.rows = rows;
-                self.audit_report.total = total;
-                self.audit_report.error = None;
+                self.reports.audit_report.rows = rows;
+                self.reports.audit_report.total = total;
+                self.reports.audit_report.error = None;
             }
-            Err(error) => self.audit_report.error = Some(error.to_string()),
+            Err(error) => self.reports.audit_report.error = Some(error.to_string()),
         }
     }
 
@@ -1930,16 +2003,16 @@ impl TreeWindow {
 
     pub(super) fn open_fan_chart(&mut self) {
         let root = self.default_report_root();
-        self.fan_chart.open_with(root);
+        self.reports.fan_chart.open_with(root);
     }
 
     pub(super) fn show_fan_chart_window(&mut self, ctx: &egui::Context) {
-        if !self.fan_chart.open {
+        if !self.reports.fan_chart.open {
             return;
         }
         if let Some(event) = fan_chart_ui::show(
             ctx,
-            &mut self.fan_chart,
+            &mut self.reports.fan_chart,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -2026,16 +2099,16 @@ impl TreeWindow {
 
     pub(super) fn open_hourglass_chart(&mut self) {
         let root = self.default_report_root();
-        self.hourglass_chart.open_with(root);
+        self.reports.hourglass_chart.open_with(root);
     }
 
     pub(super) fn show_hourglass_chart_window(&mut self, ctx: &egui::Context) {
-        if !self.hourglass_chart.open {
+        if !self.reports.hourglass_chart.open {
             return;
         }
         if let Some(event) = hourglass_chart_ui::show(
             ctx,
-            &mut self.hourglass_chart,
+            &mut self.reports.hourglass_chart,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -2150,16 +2223,16 @@ impl TreeWindow {
             }
         };
         let root = self.default_report_root();
-        self.wall_chart.open_with(root, media);
+        self.reports.wall_chart.open_with(root, media);
     }
 
     pub(super) fn show_wall_chart_window(&mut self, ctx: &egui::Context) {
-        if !self.wall_chart.open {
+        if !self.reports.wall_chart.open {
             return;
         }
         if let Some(event) = wall_chart_ui::show(
             ctx,
-            &mut self.wall_chart,
+            &mut self.reports.wall_chart,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -2346,16 +2419,18 @@ impl TreeWindow {
                     (family.id.clone(), label)
                 })
                 .collect();
-        self.family_book.open_with(books, albums, groups, families);
+        self.reports
+            .family_book
+            .open_with(books, albums, groups, families);
     }
 
     pub(super) fn show_family_book_window(&mut self, ctx: &egui::Context) {
-        if !self.family_book.open {
+        if !self.reports.family_book.open {
             return;
         }
         if let Some(outcome) = family_book_ui::show(
             ctx,
-            &mut self.family_book,
+            &mut self.reports.family_book,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -2502,16 +2577,18 @@ impl TreeWindow {
 
     pub(super) fn open_website_export(&mut self) {
         let root = self.default_report_root();
-        self.website_export.open_with(self.tree_name(), root);
+        self.reports
+            .website_export
+            .open_with(self.tree_name(), root);
     }
 
     pub(super) fn show_website_export_window(&mut self, ctx: &egui::Context) {
-        if !self.website_export.open {
+        if !self.reports.website_export.open {
             return;
         }
         if let Some(event) = website_export_ui::show(
             ctx,
-            &mut self.website_export,
+            &mut self.reports.website_export,
             &self.tree.people,
             self.tree_settings.surname_first,
         ) {
@@ -2858,14 +2935,14 @@ impl TreeWindow {
             .and_then(|stem| stem.to_str())
             .unwrap_or("family_tree")
             .to_string();
-        self.share_bundle.open_with(name);
+        self.reports.share_bundle.open_with(name);
     }
 
     pub(super) fn show_share_bundle_window(&mut self, ctx: &egui::Context) {
-        if !self.share_bundle.open {
+        if !self.reports.share_bundle.open {
             return;
         }
-        if let Some(request) = share_bundle_ui::show(ctx, &mut self.share_bundle) {
+        if let Some(request) = share_bundle_ui::show(ctx, &mut self.reports.share_bundle) {
             self.app
                 .begin_share_bundle(request.name, request.include_audit);
         }

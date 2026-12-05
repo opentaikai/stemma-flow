@@ -306,27 +306,7 @@ impl TreeWindow {
             self.person_privacy = None;
             self.notes = crate::gui::notes::NotesState::default();
             self.person_editor = None;
-            self.photo_tree = crate::gui::photo_tree::PhotoTreeState::default();
-            self.scrapbook = crate::gui::scrapbook::ScrapbookState::default();
-            self.pedigree_chart = crate::gui::pedigree_chart::PedigreeChartState::default();
-            self.family_sheet = crate::gui::family_sheet::FamilySheetState::default();
-            self.family_book = crate::gui::family_book::FamilyBookState::default();
-            self.website_export = crate::gui::website_export::WebsiteExportState::default();
-            self.share_bundle = crate::gui::share_bundle::ShareBundleState::default();
-            self.individual_summary =
-                crate::gui::individual_summary::IndividualSummaryState::default();
-            self.individual_list = crate::gui::individual_list::IndividualListState::default();
-            self.ahnentafel_list = crate::gui::ahnentafel_list::AhnentafelListState::default();
-            self.descendant_list = crate::gui::descendant_list::DescendantListState::default();
-            self.kinship_report = crate::gui::kinship_report::KinshipReportState::default();
-            self.calendar_report = crate::gui::calendar_report::CalendarReportState::default();
-            self.timeline = crate::gui::timeline::TimelineState::default();
-            self.administrative_lists =
-                crate::gui::administrative_lists::AdministrativeListsState::default();
-            self.cleanup_report = crate::gui::cleanup_report::CleanupReportState::default();
-            self.audit_report = crate::gui::audit_report::AuditReportState::default();
-            self.fan_chart = crate::gui::fan_chart::FanChartState::default();
-            self.hourglass_chart = crate::gui::hourglass_chart::HourglassChartState::default();
+            self.reports.reset();
             self.associations.clear();
             self.associations_owner = None;
             self.pending_association = None;
