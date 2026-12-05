@@ -3,6 +3,7 @@
 
 mod actions;
 mod canvas_state;
+mod inspector_actions;
 mod lifecycle;
 mod loading;
 mod panels;
