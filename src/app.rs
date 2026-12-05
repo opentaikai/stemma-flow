@@ -2637,14 +2637,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match research_log::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::ResearchLogExported {
-                                path: dest,
-                                bytes,
-                                tasks: report.tasks.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::ResearchLogExported {
+                            path: dest,
+                            bytes,
+                            tasks: report.tasks.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -2700,14 +2697,11 @@ impl Job {
                     }
                 };
                 match result {
-                    Ok(bytes) => {
-                        let _ = open::that(&dest);
-                        JobEvent::AuditLogExported {
-                            path: dest,
-                            bytes,
-                            rows: report.rows.len(),
-                        }
-                    }
+                    Ok(bytes) => JobEvent::AuditLogExported {
+                        path: dest,
+                        bytes,
+                        rows: report.rows.len(),
+                    },
                     Err(message) => JobEvent::Failed(message),
                 }
             }
@@ -2721,14 +2715,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match group_roster::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::GroupRosterExported {
-                                path: dest,
-                                bytes,
-                                members: report.members.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::GroupRosterExported {
+                            path: dest,
+                            bytes,
+                            members: report.members.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -2775,14 +2766,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::photo_tree::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::PhotoTreeExported {
-                                path: dest,
-                                bytes,
-                                people: report.people.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::PhotoTreeExported {
+                            path: dest,
+                            bytes,
+                            people: report.people.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -2798,14 +2786,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::scrapbook::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::ScrapbookExported {
-                                path: dest,
-                                bytes,
-                                albums: report.albums.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::ScrapbookExported {
+                            path: dest,
+                            bytes,
+                            albums: report.albums.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -2821,14 +2806,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::pedigree::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::PedigreeExported {
-                                path: dest,
-                                bytes,
-                                people: report.people.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::PedigreeExported {
+                            path: dest,
+                            bytes,
+                            people: report.people.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -2844,14 +2826,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::family_group::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::FamilySheetExported {
-                                path: dest,
-                                bytes,
-                                children: report.children.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::FamilySheetExported {
+                            path: dest,
+                            bytes,
+                            children: report.children.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -2868,14 +2847,11 @@ impl Job {
                     None => JobEvent::Cancelled,
                     Some(dest) => {
                         match crate::report::individual_summary::write_html(&dest, &report) {
-                            Ok(bytes) => {
-                                let _ = open::that(&dest);
-                                JobEvent::IndividualSummaryExported {
-                                    path: dest,
-                                    bytes,
-                                    facts: report.facts.len(),
-                                }
-                            }
+                            Ok(bytes) => JobEvent::IndividualSummaryExported {
+                                path: dest,
+                                bytes,
+                                facts: report.facts.len(),
+                            },
                             Err(message) => JobEvent::Failed(message),
                         }
                     }
@@ -2893,14 +2869,11 @@ impl Job {
                     None => JobEvent::Cancelled,
                     Some(dest) => {
                         match crate::report::ahnentafel_list::write_html(&dest, &report) {
-                            Ok(bytes) => {
-                                let _ = open::that(&dest);
-                                JobEvent::AhnentafelListExported {
-                                    path: dest,
-                                    bytes,
-                                    people: report.entries.len(),
-                                }
-                            }
+                            Ok(bytes) => JobEvent::AhnentafelListExported {
+                                path: dest,
+                                bytes,
+                                people: report.entries.len(),
+                            },
                             Err(message) => JobEvent::Failed(message),
                         }
                     }
@@ -2918,14 +2891,11 @@ impl Job {
                     None => JobEvent::Cancelled,
                     Some(dest) => {
                         match crate::report::descendant_list::write_html(&dest, &report) {
-                            Ok(bytes) => {
-                                let _ = open::that(&dest);
-                                JobEvent::DescendantListExported {
-                                    path: dest,
-                                    bytes,
-                                    people: report.entries.len(),
-                                }
-                            }
+                            Ok(bytes) => JobEvent::DescendantListExported {
+                                path: dest,
+                                bytes,
+                                people: report.entries.len(),
+                            },
                             Err(message) => JobEvent::Failed(message),
                         }
                     }
@@ -2942,14 +2912,11 @@ impl Job {
                     None => JobEvent::Cancelled,
                     Some(dest) => {
                         match crate::report::individual_list::write_html(&dest, &report) {
-                            Ok(bytes) => {
-                                let _ = open::that(&dest);
-                                JobEvent::IndividualListExported {
-                                    path: dest,
-                                    bytes,
-                                    people: report.rows.len(),
-                                }
-                            }
+                            Ok(bytes) => JobEvent::IndividualListExported {
+                                path: dest,
+                                bytes,
+                                people: report.rows.len(),
+                            },
                             Err(message) => JobEvent::Failed(message),
                         }
                     }
@@ -2966,14 +2933,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::kinship::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::KinshipReportExported {
-                                path: dest,
-                                bytes,
-                                people: report.rows.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::KinshipReportExported {
+                            path: dest,
+                            bytes,
+                            people: report.rows.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -2992,14 +2956,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::relationship::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::RelationshipReportExported {
-                                path: dest,
-                                bytes,
-                                steps: report.hops.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::RelationshipReportExported {
+                            path: dest,
+                            bytes,
+                            steps: report.hops.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3016,7 +2977,6 @@ impl Job {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::calendar::write_html(&dest, &report) {
                         Ok(bytes) => {
-                            let _ = open::that(&dest);
                             let events = match report.mode {
                                 crate::report::calendar::CalendarMode::Year => report.events.len(),
                                 _ => report.entries.len(),
@@ -3042,14 +3002,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::timeline::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::TimelineExported {
-                                path: dest,
-                                bytes,
-                                entries: report.entries.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::TimelineExported {
+                            path: dest,
+                            bytes,
+                            entries: report.entries.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3064,14 +3021,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match report.write_html(&dest) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::AdministrativeListExported {
-                                path: dest,
-                                bytes,
-                                rows: report.row_count(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::AdministrativeListExported {
+                            path: dest,
+                            bytes,
+                            rows: report.row_count(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3086,14 +3040,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match report.write_html(&dest) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::CleanupReportExported {
-                                path: dest,
-                                bytes,
-                                rows: report.row_count(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::CleanupReportExported {
+                            path: dest,
+                            bytes,
+                            rows: report.row_count(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3109,14 +3060,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::fan_chart::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::FanChartExported {
-                                path: dest,
-                                bytes,
-                                people: report.people.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::FanChartExported {
+                            path: dest,
+                            bytes,
+                            people: report.people.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3132,14 +3080,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::hourglass::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::CombinedChartExported {
-                                path: dest,
-                                bytes,
-                                people: report.people.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::CombinedChartExported {
+                            path: dest,
+                            bytes,
+                            people: report.people.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3158,14 +3103,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::wall_chart::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::WallChartExported {
-                                path: dest,
-                                bytes,
-                                people: report.people.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::WallChartExported {
+                            path: dest,
+                            bytes,
+                            people: report.people.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3186,7 +3128,7 @@ impl Job {
                 };
                 match backup::share_folder(&db_path, &parent, &name, &timestamp, include_audit) {
                     Ok(report) => {
-                        let _ = open::that(&report.path);
+                        let _ = open::that_detached(&report.path);
                         JobEvent::ShareBundleExported {
                             path: report.path,
                             media: report.media_included,
@@ -3208,7 +3150,7 @@ impl Job {
                 let directory = folder.join(format!("family-website-{timestamp}"));
                 match crate::report::website::write_site(&directory, &report) {
                     Ok(stats) => {
-                        let _ = open::that(directory.join("index.html"));
+                        let _ = open::that_detached(directory.join("index.html"));
                         JobEvent::WebsiteExported {
                             path: directory,
                             pages: stats.pages,
@@ -3229,14 +3171,11 @@ impl Job {
                 match dialogs::prompt_report_path(&default_name, directory, report_format) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match crate::report::book::write_html(&dest, &report) {
-                        Ok(bytes) => {
-                            let _ = open::that(&dest);
-                            JobEvent::BookExported {
-                                path: dest,
-                                bytes,
-                                chapters: report.chapters.len(),
-                            }
-                        }
+                        Ok(bytes) => JobEvent::BookExported {
+                            path: dest,
+                            bytes,
+                            chapters: report.chapters.len(),
+                        },
                         Err(message) => JobEvent::Failed(message),
                     },
                 }
@@ -3246,13 +3185,10 @@ impl Job {
                 match dialogs::prompt_svg_path(&default_name, directory) {
                     None => JobEvent::Cancelled,
                     Some(dest) => match std::fs::write(&dest, svg.as_bytes()) {
-                        Ok(()) => {
-                            let _ = open::that(&dest);
-                            JobEvent::SvgExported {
-                                path: dest,
-                                bytes: svg.len(),
-                            }
-                        }
+                        Ok(()) => JobEvent::SvgExported {
+                            path: dest,
+                            bytes: svg.len(),
+                        },
                         Err(error) => JobEvent::Failed(error.to_string()),
                     },
                 }
