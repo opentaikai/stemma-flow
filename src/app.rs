@@ -17,7 +17,7 @@ mod reports;
 mod settings;
 mod tree_context;
 
-pub use import_export::{create_tree, perform_export, perform_import};
+pub(crate) use import_export::{create_tree, perform_export, perform_import};
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ use crate::report::website::WebsiteReport;
 
 /// Outcome of a background import/export job.
 #[derive(Debug)]
-pub enum JobEvent {
+pub(crate) enum JobEvent {
     Imported(ImportReport),
     /// A freshly created tree database finished importing; the UI should
     /// make it the active tree.
@@ -89,8 +89,6 @@ pub enum JobEvent {
         tasks: usize,
     },
     AuditLogExported {
-        path: PathBuf,
-        bytes: usize,
         rows: usize,
     },
     GroupRosterExported {
@@ -214,14 +212,14 @@ pub enum JobEvent {
 
 /// Completed maintenance plus an optional backup created first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MaintenanceResult {
+pub(crate) struct MaintenanceResult {
     pub report: MaintenanceReport,
     pub backup_path: Option<PathBuf>,
 }
 
 /// Structured completion data for a background job.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum JobOutcome {
+pub(crate) enum JobOutcome {
     Imported {
         people: usize,
         families: usize,
@@ -281,7 +279,7 @@ pub enum JobOutcome {
 
 impl JobOutcome {
     /// Whether this completion should be shown as an error.
-    pub fn is_error(&self) -> bool {
+    pub(crate) fn is_error(&self) -> bool {
         matches!(
             self,
             Self::Maintenance {
@@ -295,7 +293,7 @@ impl JobOutcome {
 
 /// Short-running background-job phase shown in the status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunningJob {
+pub(crate) enum RunningJob {
     Importing,
     Exporting,
     ChoosingBackupDestination,
@@ -310,7 +308,7 @@ pub enum RunningJob {
 
 /// Localized status text for a completed synchronous action.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StatusMessage {
+pub(crate) struct StatusMessage {
     pub(crate) key: &'static str,
     pub(crate) args: Vec<(&'static str, String)>,
     pub(crate) plural: Option<i64>,
@@ -318,7 +316,7 @@ pub struct StatusMessage {
 
 /// Presentation state derived from the most recent job event.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UiStatus {
+pub(crate) enum UiStatus {
     Idle,
     Running(RunningJob),
     Success(StatusMessage),
@@ -328,7 +326,7 @@ pub enum UiStatus {
 }
 
 impl UiStatus {
-    pub fn success(key: &'static str) -> Self {
+    pub(crate) fn success(key: &'static str) -> Self {
         Self::Success(StatusMessage {
             key,
             args: Vec::new(),
@@ -336,7 +334,7 @@ impl UiStatus {
         })
     }
 
-    pub fn success_args(key: &'static str, args: &[(&'static str, String)]) -> Self {
+    pub(crate) fn success_args(key: &'static str, args: &[(&'static str, String)]) -> Self {
         Self::Success(StatusMessage {
             key,
             args: args.to_vec(),
@@ -344,7 +342,7 @@ impl UiStatus {
         })
     }
 
-    pub fn success_plural(key: &'static str, count: i64) -> Self {
+    pub(crate) fn success_plural(key: &'static str, count: i64) -> Self {
         Self::Success(StatusMessage {
             key,
             args: Vec::new(),
@@ -415,7 +413,7 @@ enum Job {
 
 /// The tree data that changed since the UI last refreshed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Changes {
+pub(crate) struct Changes {
     /// People, families or links changed; the canvas must re-lay out.
     pub tree: bool,
     /// Row data changed without moving the canvas.
@@ -425,7 +423,8 @@ pub struct Changes {
 }
 
 impl Changes {
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
         !self.tree && !self.rows && self.people.is_empty()
     }
 }
@@ -447,16 +446,16 @@ impl StemmaApp {
     }
 
     /// Updates the per-report print profiles used by background writers.
-    pub fn set_print_profiles(&mut self, profiles: PrintProfiles) {
+    pub(crate) fn set_print_profiles(&mut self, profiles: PrintProfiles) {
         self.jobs.print_profiles = profiles;
     }
 
     /// Updates the preferred report output format.
-    pub fn set_report_format(&mut self, format: ReportFormat) {
+    pub(crate) fn set_report_format(&mut self, format: ReportFormat) {
         self.jobs.report_format = format;
     }
 
-    pub fn is_busy(&self) -> bool {
+    pub(crate) fn is_busy(&self) -> bool {
         self.jobs.busy
     }
 
@@ -467,48 +466,49 @@ impl StemmaApp {
         self.jobs.busy = busy;
     }
 
-    pub fn status(&self) -> &UiStatus {
+    pub(crate) fn status(&self) -> &UiStatus {
         &self.jobs.status
     }
 
     /// Overwrites the presentation status, e.g. when an inline action is
     /// cancelled before any background job starts.
-    pub fn set_status(&mut self, status: UiStatus) {
+    pub(crate) fn set_status(&mut self, status: UiStatus) {
         self.jobs.status = status;
     }
 
     /// The tree database currently open, if any.
-    pub fn active_db(&self) -> Option<&Path> {
+    pub(crate) fn active_db(&self) -> Option<&Path> {
         self.tree.active_db()
     }
 
     /// Makes `path` the active tree and clears any stale selection.
-    pub fn activate_tree(&mut self, path: impl Into<PathBuf>) {
+    pub(crate) fn activate_tree(&mut self, path: impl Into<PathBuf>) {
         self.tree.activate_tree(path);
     }
 
     /// Unloads the active tree so the welcome dashboard takes over.
-    pub fn close_tree(&mut self) {
+    pub(crate) fn close_tree(&mut self) {
         self.tree.close_tree();
     }
 
     /// Person under the most recent canvas click, if any.
-    pub fn selected_person_id(&self) -> Option<&str> {
+    pub(crate) fn selected_person_id(&self) -> Option<&str> {
         self.tree.selected_person_id()
     }
 
     /// Records the canvas selection; `None` clears it.
-    pub fn set_selected_person(&mut self, person_id: Option<String>) {
+    pub(crate) fn set_selected_person(&mut self, person_id: Option<String>) {
         self.tree.set_selected_person(person_id);
     }
 
     /// Drains the changes accumulated since the last UI refresh.
-    pub fn take_changes(&mut self) -> Changes {
+    pub(crate) fn take_changes(&mut self) -> Changes {
         self.tree.take_changes()
     }
 
     /// Whether any tree or row data changed since the last refresh.
-    pub fn has_pending_changes(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_pending_changes(&self) -> bool {
         self.tree.has_pending_changes()
     }
 

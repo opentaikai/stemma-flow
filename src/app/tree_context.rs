@@ -25,12 +25,12 @@ pub(super) struct TreeContext {
 
 impl TreeContext {
     /// The tree database currently open, if any.
-    pub fn active_db(&self) -> Option<&Path> {
+    pub(crate) fn active_db(&self) -> Option<&Path> {
         self.active_db.as_deref()
     }
 
     /// Makes `path` the active tree and clears any stale selection.
-    pub fn activate_tree(&mut self, path: impl Into<PathBuf>) {
+    pub(crate) fn activate_tree(&mut self, path: impl Into<PathBuf>) {
         let path = path.into();
         match db::open_connection(&path) {
             Ok(conn) => {
@@ -48,7 +48,7 @@ impl TreeContext {
     }
 
     /// Unloads the active tree so the welcome dashboard takes over.
-    pub fn close_tree(&mut self) {
+    pub(crate) fn close_tree(&mut self) {
         *self.conn.get_mut() = None;
         self.conn_error = None;
         self.active_db = None;
@@ -57,22 +57,23 @@ impl TreeContext {
     }
 
     /// Person under the most recent canvas click, if any.
-    pub fn selected_person_id(&self) -> Option<&str> {
+    pub(crate) fn selected_person_id(&self) -> Option<&str> {
         self.selected_person_id.as_deref()
     }
 
     /// Records the canvas selection; `None` clears it.
-    pub fn set_selected_person(&mut self, person_id: Option<String>) {
+    pub(crate) fn set_selected_person(&mut self, person_id: Option<String>) {
         self.selected_person_id = person_id;
     }
 
     /// Drains the changes accumulated since the last UI refresh.
-    pub fn take_changes(&mut self) -> Changes {
+    pub(crate) fn take_changes(&mut self) -> Changes {
         std::mem::take(&mut self.changes)
     }
 
     /// Whether any tree or row data changed since the last refresh.
-    pub fn has_pending_changes(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_pending_changes(&self) -> bool {
         !self.changes.is_empty()
     }
 

@@ -12,7 +12,7 @@ use super::{StemmaApp, UiStatus};
 
 impl StemmaApp {
     /// Inserts an unlinked person into the active tree.
-    pub fn add_person(&mut self, details: &PersonDetails) -> Result<String, String> {
+    pub(crate) fn add_person(&mut self, details: &PersonDetails) -> Result<String, String> {
         let mut conn = self.tree.conn_mut()?;
         let person_id = people::insert_person(&mut conn, details)?;
         drop(conn);
@@ -25,7 +25,7 @@ impl StemmaApp {
     }
 
     /// Loads both sides of a potential duplicate merge.
-    pub fn preview_people_merge(
+    pub(crate) fn preview_people_merge(
         &self,
         keep_id: &str,
         merge_id: &str,
@@ -35,7 +35,7 @@ impl StemmaApp {
     }
 
     /// Merges one person into another and deletes the merged record.
-    pub fn merge_people(&mut self, draft: &MergeDraft) -> Result<MergeReport, String> {
+    pub(crate) fn merge_people(&mut self, draft: &MergeDraft) -> Result<MergeReport, String> {
         let mut conn = self.tree.conn_mut()?;
         let report = merge_store::merge_people(&mut conn, draft)?;
         drop(conn);
@@ -51,7 +51,7 @@ impl StemmaApp {
     }
 
     /// Removes a person; FK cascades clean up events, citations and links.
-    pub fn delete_person(&mut self, person_id: &str) -> Result<(), String> {
+    pub(crate) fn delete_person(&mut self, person_id: &str) -> Result<(), String> {
         let mut conn = self.tree.conn_mut()?;
         people::delete_person(&mut conn, person_id)?;
         drop(conn);
@@ -64,7 +64,7 @@ impl StemmaApp {
     }
 
     /// Writes edited profile fields back over `person_id`.
-    pub fn edit_person(
+    pub(crate) fn edit_person(
         &mut self,
         person_id: &str,
         details: &PersonDetails,
@@ -81,7 +81,7 @@ impl StemmaApp {
     }
 
     /// Applies an audited profile update; audit mode must be enabled.
-    pub fn edit_person_audited(
+    pub(crate) fn edit_person_audited(
         &mut self,
         person_id: &str,
         details: &PersonDetails,
@@ -128,7 +128,7 @@ impl StemmaApp {
     }
 
     /// Stores a person's work-in-progress edit without touching the live record.
-    pub fn save_person_draft(
+    pub(crate) fn save_person_draft(
         &self,
         person_id: &str,
         details: &PersonDetails,
@@ -138,7 +138,7 @@ impl StemmaApp {
     }
 
     /// Loads a stored person draft, if any.
-    pub fn person_draft(
+    pub(crate) fn person_draft(
         &self,
         person_id: &str,
     ) -> Result<Option<db::drafts::PersonDraft>, AppError> {
@@ -147,19 +147,19 @@ impl StemmaApp {
     }
 
     /// Removes a stored person draft.
-    pub fn delete_person_draft(&self, person_id: &str) -> Result<(), AppError> {
+    pub(crate) fn delete_person_draft(&self, person_id: &str) -> Result<(), AppError> {
         self.tree
             .with_conn(|conn| db::drafts::delete(conn, person_id))
     }
 
     /// Enables or disables the audit-mode requirement for the active tree.
-    pub fn set_audit_mode(&self, enabled: bool) -> Result<(), AppError> {
+    pub(crate) fn set_audit_mode(&self, enabled: bool) -> Result<(), AppError> {
         self.tree
             .with_conn(|conn| db::settings::set_audit_mode(conn, enabled))
     }
 
     /// Loads audit rows and the total count for a filter.
-    pub fn load_audit_logs(
+    pub(crate) fn load_audit_logs(
         &self,
         filter: &AuditFilter,
         limit: Option<usize>,
@@ -172,7 +172,7 @@ impl StemmaApp {
     }
 
     /// Creates a new parent of `child_id` under `role` in one step.
-    pub fn add_parent(
+    pub(crate) fn add_parent(
         &mut self,
         child_id: &str,
         role: ParentRole,
@@ -190,7 +190,7 @@ impl StemmaApp {
     }
 
     /// Creates a partner for `person_id` in a new family record.
-    pub fn add_spouse(
+    pub(crate) fn add_spouse(
         &mut self,
         person_id: &str,
         details: &PersonDetails,
@@ -207,7 +207,7 @@ impl StemmaApp {
     }
 
     /// Adds a child to `person_id`'s primary family, creating it if needed.
-    pub fn add_child(
+    pub(crate) fn add_child(
         &mut self,
         person_id: &str,
         details: &PersonDetails,
@@ -224,7 +224,7 @@ impl StemmaApp {
     }
 
     /// Links an existing person as `child_id`'s parent.
-    pub fn link_existing_parent(
+    pub(crate) fn link_existing_parent(
         &mut self,
         child_id: &str,
         parent_id: &str,
@@ -237,7 +237,11 @@ impl StemmaApp {
     }
 
     /// Links an existing person as `person_id`'s spouse.
-    pub fn link_existing_spouse(&mut self, person_id: &str, spouse_id: &str) -> Result<(), String> {
+    pub(crate) fn link_existing_spouse(
+        &mut self,
+        person_id: &str,
+        spouse_id: &str,
+    ) -> Result<(), String> {
         let mut conn = self.tree.conn_mut()?;
         people::link_existing_spouse(&mut conn, person_id, spouse_id)?;
         drop(conn);
@@ -245,7 +249,11 @@ impl StemmaApp {
     }
 
     /// Links an existing person as `parent_id`'s child.
-    pub fn link_existing_child(&mut self, parent_id: &str, child_id: &str) -> Result<(), String> {
+    pub(crate) fn link_existing_child(
+        &mut self,
+        parent_id: &str,
+        child_id: &str,
+    ) -> Result<(), String> {
         let mut conn = self.tree.conn_mut()?;
         people::link_existing_child(&mut conn, parent_id, child_id)?;
         drop(conn);
