@@ -166,7 +166,8 @@ impl TreeWindow {
                 &person,
                 self.dates.get(&person.id),
                 self.extras.get(&person.id),
-                self.person_facts
+                self.inspector
+                    .person_facts
                     .get(&person.id)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]),
@@ -246,13 +247,13 @@ impl TreeWindow {
         self.dates = dates;
         self.extras = extras;
         self.marriages = marriages;
-        self.person_facts = facts;
+        self.inspector.person_facts = facts;
         self.tree_settings = settings;
         self.rows = watchlist::rows(
             &self.tree,
             &self.dates,
             &self.extras,
-            &self.person_facts,
+            &self.inspector.person_facts,
             self.tree_settings.root_person_id.as_deref(),
             self.tree_settings.surname_first,
         );
@@ -281,13 +282,9 @@ impl TreeWindow {
         if switched {
             self.places = crate::gui::places::PlacesState::default();
             self.map = crate::gui::map::MapState::default();
-            self.names = crate::gui::names::NamesState::default();
             self.fact_types = crate::gui::fact_types::FactTypesState::default();
             self.sources = crate::gui::sources::SourcesState::default();
-            self.citations = crate::gui::citations::CitationsState::default();
             self.repositories = crate::gui::repositories::RepositoriesState::default();
-            self.pending_participants = None;
-            self.pending_new_person = None;
             self.event_editor = None;
             self.merge = crate::gui::merge::MergeState::default();
             self.db_tools = crate::gui::database_tools::DatabaseToolsState::default();
@@ -302,13 +299,8 @@ impl TreeWindow {
             self.pending_history_nav = None;
             self.bookmarks.clear();
             self.watch.advanced = None;
-            self.person_privacy = None;
-            self.notes = crate::gui::notes::NotesState::default();
-            self.person_editor = None;
+            self.inspector.reset();
             self.reports.reset();
-            self.associations.clear();
-            self.associations_owner = None;
-            self.pending_association = None;
             self.media = crate::gui::media::MediaState::default();
             self.media_repair = crate::gui::media_repair::MediaRepairState::default();
             self.media_attach = None;
