@@ -136,37 +136,41 @@ pub fn vital_editors(ui: &mut Ui, form: &mut InspectorForm) {
     }
 }
 
+/// Read-only person data consumed by the inspector panel.
+pub struct InspectorContext<'a> {
+    pub person: Option<&'a Person>,
+    pub dates: Option<&'a VitalDates>,
+    pub connections: Connections,
+    pub associations: &'a [AssociationRecord],
+    pub groups: &'a [GroupSummary],
+    pub labels: &'a [LabelSummary],
+    pub bookmarked: bool,
+    pub facts: &'a [PersonFact],
+    pub privacy: Option<&'a PersonPrivacy>,
+    pub root_relationship: Option<&'a str>,
+    pub is_root: bool,
+    pub surname_first: bool,
+    pub editor_mode: bool,
+    pub audit_mode: bool,
+    pub busy: bool,
+}
+
 /// Draws the inspector body and returns the action to apply, if any.
-#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
-    person: Option<&Person>,
     form: &mut InspectorForm,
-    dates: Option<&VitalDates>,
-    connections: Connections,
-    associations: &[AssociationRecord],
-    groups: &[GroupSummary],
-    labels: &[LabelSummary],
-    bookmarked: bool,
     citations: &mut CitationsState,
-    facts: &[PersonFact],
-    privacy: Option<&PersonPrivacy>,
     names: &mut NamesState,
-    root_relationship: Option<&str>,
-    is_root: bool,
-    surname_first: bool,
-    editor_mode: bool,
-    audit_mode: bool,
     audit: &mut crate::gui::audit::AuditDraft,
-    busy: bool,
+    ctx: &InspectorContext<'_>,
 ) -> Option<InspectorAction> {
-    let Some(person) = person else {
+    let Some(person) = ctx.person else {
         ui.label(RichText::new(tr("inspector.not_found")).weak());
         return None;
     };
 
     let mut action = None;
-    if !editor_mode {
+    if !ctx.editor_mode {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // U+00D7 is in Ubuntu-Light; U+2715 (✕) is missing from the
@@ -181,8 +185,8 @@ pub fn show(
             });
         });
     }
-    let can_save = form.has_name() && form.dates_valid() && !busy;
-    if audit_mode {
+    let can_save = form.has_name() && form.dates_valid() && !ctx.busy;
+    if ctx.audit_mode {
         egui::Panel::bottom("audit_save_panel").show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("audit_save_panel_scroll")
@@ -203,12 +207,12 @@ pub fn show(
                         });
                     }
                 });
-            if !editor_mode && ui.button(tr("editor.open")).clicked() {
+            if !ctx.editor_mode && ui.button(tr("editor.open")).clicked() {
                 action = Some(InspectorAction::OpenEditor);
             }
         });
     }
-    let footer_height = if audit_mode {
+    let footer_height = if ctx.audit_mode {
         0.0
     } else {
         ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 5.0
@@ -219,19 +223,19 @@ pub fn show(
         .auto_shrink([false, false])
         .max_height(body_height)
         .show(ui, |ui| {
-            card(ui, &person_label(person, surname_first), |ui| {
+            card(ui, &person_label(person, ctx.surname_first), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(gender_word(person.gender.as_str()))
                             .weak()
                             .size(12.0),
                     );
-                    let mark = if bookmarked {
+                    let mark = if ctx.bookmarked {
                         tr("bookmarks.marked")
                     } else {
                         tr("bookmarks.mark")
                     };
-                    let tooltip = if bookmarked {
+                    let tooltip = if ctx.bookmarked {
                         tr("bookmarks.remove_current")
                     } else {
                         tr("bookmarks.add_current")
@@ -240,9 +244,9 @@ pub fn show(
                         action = Some(InspectorAction::ToggleBookmark);
                     }
                 });
-                if is_root {
+                if ctx.is_root {
                     ui.label(RichText::new(tr("root.badge")).strong().small());
-                } else if let Some(relationship) = root_relationship {
+                } else if let Some(relationship) = ctx.root_relationship {
                     ui.label(
                         RichText::new(crate::i18n::tr_args(
                             "root.relationship",
@@ -252,7 +256,7 @@ pub fn show(
                         .small(),
                     );
                 }
-                if is_root {
+                if ctx.is_root {
                     if ui.small_button(tr("root.clear")).clicked() {
                         action = Some(InspectorAction::ClearRoot);
                     }
@@ -264,7 +268,7 @@ pub fn show(
                 name_editors(ui, form)
             });
             card(ui, tr("inspector.card_names"), |ui| {
-                if let Some(event) = names::show(ui, names, surname_first) {
+                if let Some(event) = names::show(ui, names, ctx.surname_first) {
                     action = Some(match event {
                         NamesEvent::Save(draft) => InspectorAction::SaveAlternateName(draft),
                         NamesEvent::Delete(id) => InspectorAction::DeleteAlternateName(id),
@@ -273,7 +277,7 @@ pub fn show(
             });
             card(ui, tr("inspector.card_vital"), |ui| {
                 vital_editors(ui, form);
-                if let Some(dates) = dates {
+                if let Some(dates) = ctx.dates {
                     for (label, event_id) in [
                         (tr("inspector.birth"), dates.birth_event_id.as_deref()),
                         (tr("inspector.death"), dates.death_event_id.as_deref()),
@@ -297,9 +301,9 @@ pub fn show(
                     }
                 }
             });
-            if !connections.families.is_empty() {
+            if !ctx.connections.families.is_empty() {
                 card(ui, tr("inspector.card_families"), |ui| {
-                    for family in &connections.families {
+                    for family in &ctx.connections.families {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&family.label).strong());
                             if ui.small_button(tr("inspector.notes_button")).clicked() {
@@ -316,10 +320,10 @@ pub fn show(
                 });
             }
             card(ui, tr("inspector.card_associations"), |ui| {
-                if associations.is_empty() {
+                if ctx.associations.is_empty() {
                     ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
                 }
-                for association in associations {
+                for association in ctx.associations {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&association.relationship).strong());
                         if ui
@@ -342,9 +346,9 @@ pub fn show(
                     action = Some(InspectorAction::AddAssociation);
                 }
             });
-            if !groups.is_empty() {
+            if !ctx.groups.is_empty() {
                 card(ui, tr("editor.groups"), |ui| {
-                    for group in groups {
+                    for group in ctx.groups {
                         ui.horizontal(|ui| {
                             if let Some(color) = group.color {
                                 crate::gui::symbols::color_swatch(
@@ -360,9 +364,9 @@ pub fn show(
                     }
                 });
             }
-            if !labels.is_empty() {
+            if !ctx.labels.is_empty() {
                 card(ui, tr("editor.labels"), |ui| {
-                    for label in labels {
+                    for label in ctx.labels {
                         ui.horizontal(|ui| {
                             crate::gui::symbols::color_swatch(
                                 ui,
@@ -377,10 +381,10 @@ pub fn show(
                 });
             }
             card(ui, tr("inspector.card_other_facts"), |ui| {
-                if facts.is_empty() {
+                if ctx.facts.is_empty() {
                     ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
                 }
-                for fact in facts {
+                for fact in ctx.facts {
                     ui.push_id(&fact.event_id, |ui| {
                         let fact_label = fact_label(&fact.event_type, &fact.label);
                         ui.horizontal_wrapped(|ui| {
@@ -475,7 +479,7 @@ pub fn show(
                     ui.add_space(4.0);
                 }
             });
-            if let Some(privacy) = privacy {
+            if let Some(privacy) = ctx.privacy {
                 card(ui, tr("inspector.card_privacy"), |ui| {
                     let mut private = privacy.private;
                     if ui
@@ -642,18 +646,18 @@ pub fn show(
                 for (title, relatives, kind) in [
                     (
                         tr("inspector.parents"),
-                        &connections.parents,
+                        &ctx.connections.parents,
                         Some(RelationKind::Parent),
                     ),
-                    (tr("inspector.siblings"), &connections.siblings, None),
+                    (tr("inspector.siblings"), &ctx.connections.siblings, None),
                     (
                         tr("inspector.spouses"),
-                        &connections.spouses,
+                        &ctx.connections.spouses,
                         Some(RelationKind::Spouse),
                     ),
                     (
                         tr("inspector.children"),
-                        &connections.children,
+                        &ctx.connections.children,
                         Some(RelationKind::Child),
                     ),
                 ] {
@@ -687,7 +691,7 @@ pub fn show(
                             .marriage
                             .as_ref()
                             .and_then(|marriage| marriage.event_id.clone());
-                        let switch = editor_mode
+                        let switch = ctx.editor_mode
                             && matches!(kind, Some(RelationKind::Parent | RelationKind::Spouse));
                         let hint = if switch {
                             tr("editor.switch_hint")
@@ -760,7 +764,7 @@ pub fn show(
                         owner: MediaOwner::Person(person.id.clone()),
                         title: tr_args(
                             "inspector.media_title",
-                            &[("label", person_label(person, surname_first))],
+                            &[("label", person_label(person, ctx.surname_first))],
                         ),
                     });
                 }
@@ -771,13 +775,13 @@ pub fn show(
                         owner: NoteOwner::Person(person.id.clone()),
                         title: tr_args(
                             "inspector.notes_title",
-                            &[("name", person_label(person, surname_first))],
+                            &[("name", person_label(person, ctx.surname_first))],
                         ),
                     });
                 }
             });
         });
-    if !audit_mode {
+    if !ctx.audit_mode {
         ui.separator();
         if ui
             .add_enabled(
@@ -789,7 +793,7 @@ pub fn show(
         {
             action = Some(InspectorAction::Save(Box::new(form.to_details())));
         }
-        if !editor_mode && ui.button(tr("editor.open")).clicked() {
+        if !ctx.editor_mode && ui.button(tr("editor.open")).clicked() {
             action = Some(InspectorAction::OpenEditor);
         }
     }

@@ -14,7 +14,7 @@ pub use connections::{
 pub use duplicates::DuplicateSuggestions;
 pub use form::InspectorForm;
 pub use new_person::{NewPersonOutcome, NewPersonState, show as new_person_window};
-pub use panel::{field_editors, show};
+pub use panel::{InspectorContext, field_editors, show};
 pub use participants::{ParticipantForm, ParticipantOutcome, show as participant_window};
 pub use relation::{RelationForm, RelationKind, RelationOutcome, relation_window};
 
@@ -326,28 +326,31 @@ mod tests {
             principal_id: None,
             participants: Vec::new(),
         }];
+        let inspector_ctx = InspectorContext {
+            person: Some(&person),
+            dates: None,
+            connections: Connections::default(),
+            associations: &[],
+            groups: &[],
+            labels: &[],
+            bookmarked: false,
+            facts: &facts,
+            privacy: None,
+            root_relationship: None,
+            is_root: false,
+            surname_first: false,
+            editor_mode: false,
+            audit_mode: false,
+            busy: false,
+        };
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
             captured = show(
                 ui,
-                Some(&person),
                 &mut form,
-                None,
-                Connections::default(),
-                &[],
-                &[],
-                &[],
-                false,
                 &mut CitationsState::default(),
-                &facts,
-                None,
                 &mut crate::gui::names::NamesState::default(),
-                None,
-                false,
-                false,
-                false,
-                false,
                 &mut crate::gui::audit::AuditDraft::default(),
-                false,
+                &inspector_ctx,
             );
         });
         output.textures_delta.clear();
@@ -391,28 +394,31 @@ mod tests {
             }],
         };
         let mut captured = Some(InspectorAction::Close);
+        let inspector_ctx = InspectorContext {
+            person: Some(&person),
+            dates: None,
+            connections: Connections::default(),
+            associations: &[],
+            groups: &[],
+            labels: &[],
+            bookmarked: false,
+            facts: &[],
+            privacy: Some(&privacy),
+            root_relationship: None,
+            is_root: false,
+            surname_first: false,
+            editor_mode: false,
+            audit_mode: false,
+            busy: false,
+        };
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
             captured = show(
                 ui,
-                Some(&person),
                 &mut form,
-                None,
-                Connections::default(),
-                &[],
-                &[],
-                &[],
-                false,
                 &mut CitationsState::default(),
-                &[],
-                Some(&privacy),
                 &mut crate::gui::names::NamesState::default(),
-                None,
-                false,
-                false,
-                false,
-                false,
                 &mut crate::gui::audit::AuditDraft::default(),
-                false,
+                &inspector_ctx,
             );
         });
         output.textures_delta.clear();
