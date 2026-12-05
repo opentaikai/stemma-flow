@@ -67,112 +67,18 @@ pub(crate) enum JobEvent {
         report: MaintenanceReport,
         backup_path: Option<PathBuf>,
     },
-    ResearchLogExported {
+    ReportExported {
+        kind: ReportKind,
         path: PathBuf,
         bytes: usize,
-        tasks: usize,
+        count: usize,
     },
     AuditLogExported {
         rows: usize,
     },
-    GroupRosterExported {
-        path: PathBuf,
-        bytes: usize,
-        members: usize,
-    },
-    PhotoTreeExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    ScrapbookExported {
-        path: PathBuf,
-        bytes: usize,
-        albums: usize,
-    },
-    PedigreeExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    FamilySheetExported {
-        path: PathBuf,
-        bytes: usize,
-        children: usize,
-    },
-    IndividualSummaryExported {
-        path: PathBuf,
-        bytes: usize,
-        facts: usize,
-    },
-    IndividualListExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    AhnentafelListExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    DescendantListExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    KinshipReportExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    RelationshipReportExported {
-        path: PathBuf,
-        bytes: usize,
-        steps: usize,
-    },
-    CalendarReportExported {
-        path: PathBuf,
-        bytes: usize,
-        events: usize,
-    },
-    TimelineExported {
-        path: PathBuf,
-        bytes: usize,
-        entries: usize,
-    },
-    AdministrativeListExported {
-        path: PathBuf,
-        bytes: usize,
-        rows: usize,
-    },
-    CleanupReportExported {
-        path: PathBuf,
-        bytes: usize,
-        rows: usize,
-    },
-    FanChartExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    CombinedChartExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
-    WallChartExported {
-        path: PathBuf,
-        bytes: usize,
-        people: usize,
-    },
     SvgExported {
         path: PathBuf,
         bytes: usize,
-    },
-    BookExported {
-        path: PathBuf,
-        bytes: usize,
-        chapters: usize,
     },
     WebsiteExported {
         path: PathBuf,
@@ -994,10 +900,11 @@ mod tests {
     fn research_log_export_event_reports_success() {
         let mut app = StemmaApp::new();
         app.jobs.busy = true;
-        app.apply_event(JobEvent::ResearchLogExported {
+        app.apply_event(JobEvent::ReportExported {
+            kind: ReportKind::ResearchLog,
             path: PathBuf::from("/tmp/research-log.html"),
             bytes: 2048,
-            tasks: 4,
+            count: 4,
         });
         assert!(!app.is_busy());
         assert!(matches!(
@@ -1015,10 +922,11 @@ mod tests {
     fn group_roster_export_event_reports_success() {
         let mut app = StemmaApp::new();
         app.jobs.busy = true;
-        app.apply_event(JobEvent::GroupRosterExported {
+        app.apply_event(JobEvent::ReportExported {
+            kind: ReportKind::GroupRoster,
             path: PathBuf::from("/tmp/group-roster.html"),
             bytes: 2048,
-            members: 3,
+            count: 3,
         });
         assert!(!app.is_busy());
         assert!(matches!(

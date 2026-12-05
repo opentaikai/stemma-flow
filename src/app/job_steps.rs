@@ -301,7 +301,12 @@ pub(super) fn run_report(
     match dialogs::prompt_report_path(&default_name, directory, report_format) {
         None => JobEvent::Cancelled,
         Some(dest) => match payload.write(&dest) {
-            Ok(bytes) => payload.event(dest, bytes),
+            Ok(bytes) => JobEvent::ReportExported {
+                kind: payload.kind(),
+                path: dest,
+                bytes,
+                count: payload.count(),
+            },
             Err(message) => JobEvent::Failed(message),
         },
     }
