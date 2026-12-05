@@ -15,7 +15,7 @@ use crate::db::labels::LabelSummary;
 use crate::db::media::MediaOwner;
 use crate::db::notes::NoteOwner;
 use crate::db::people::{ParentRole, VitalDates};
-use crate::db::privacy::PersonPrivacy;
+use crate::db::privacy::{EventPrivacy, PersonPrivacy};
 use crate::db::tasks::TaskOwner;
 use crate::gui::date_picker::date_edit;
 use crate::i18n::{fact_label, tr, tr_args};
@@ -24,7 +24,7 @@ use crate::model::age;
 use super::ACCENT;
 use super::InspectorAction;
 use super::RelationKind;
-use super::connections::{Connections, FamilyLink, person_label};
+use super::connections::{Connections, FamilyLink, Relative, person_label};
 use super::form::InspectorForm;
 
 /// Renders the profile editors shared by the panel and relation pop-up.
@@ -218,337 +218,17 @@ pub fn show(
             if !ctx.labels.is_empty() {
                 action = action.take().or(labels_card(ui, ctx.labels));
             }
-            card(ui, tr("inspector.card_other_facts"), |ui| {
-                if ctx.facts.is_empty() {
-                    ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
-                }
-                for fact in ctx.facts {
-                    ui.push_id(&fact.event_id, |ui| {
-                        let fact_label = fact_label(&fact.event_type, &fact.label);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(fact_label.clone()).strong());
-                            if let Some(role) = &fact.role {
-                                ui.label(
-                                    RichText::new(tr_args(
-                                        "inspector.role_for",
-                                        &[("role", role.to_string())],
-                                    ))
-                                    .weak()
-                                    .small(),
-                                );
-                                if let Some(principal) = &fact.principal {
-                                    if let Some(principal_id) = &fact.principal_id {
-                                        if ui
-                                            .link(principal)
-                                            .on_hover_text(tr("inspector.focus_person"))
-                                            .clicked()
-                                        {
-                                            action =
-                                                Some(InspectorAction::Focus(principal_id.clone()));
-                                        }
-                                    } else {
-                                        ui.label(RichText::new(principal).weak().small());
-                                    }
-                                }
-                            }
-                        });
-                        let details = [
-                            fact.date.as_deref(),
-                            fact.place.as_deref(),
-                            fact.value.as_deref(),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .filter(|detail| !detail.trim().is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" \u{00b7} ");
-                        if details.is_empty() {
-                            ui.label(RichText::new("\u{2014}").weak().small());
-                        } else {
-                            ui.label(RichText::new(details).weak().small());
-                        }
-                        if let Some(derived) = age::age_at(Some(&form.birth), fact.date.as_deref())
-                        {
-                            ui.label(
-                                RichText::new(tr_args(
-                                    "inspector.age",
-                                    &[("age", derived.to_string())],
-                                ))
-                                .weak()
-                                .small(),
-                            );
-                        }
-                        if fact.role.is_none() && !fact.participants.is_empty() {
-                            let witnesses = fact
-                                .participants
-                                .iter()
-                                .map(|participant| {
-                                    format!(
-                                        "{} ({})",
-                                        participant.person_name, participant.role_label
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            ui.label(
-                                RichText::new(tr_args(
-                                    "inspector.witnesses",
-                                    &[("witnesses", witnesses)],
-                                ))
-                                .weak()
-                                .small(),
-                            );
-                        }
-                        let label = if fact.participants.is_empty() {
-                            tr("inspector.add_witnesses")
-                        } else {
-                            tr("inspector.edit_witnesses")
-                        };
-                        if ui.small_button(label).clicked() {
-                            action = Some(InspectorAction::EditParticipants(fact.event_id.clone()));
-                        }
-                        if ui.small_button(tr("inspector.notes_button")).clicked() {
-                            action = Some(InspectorAction::OpenNotes {
-                                owner: NoteOwner::Event(fact.event_id.clone()),
-                                title: tr_args("inspector.notes_title", &[("label", fact_label)]),
-                            });
-                        }
-                    });
-                    ui.add_space(4.0);
-                }
-            });
+            action = action.take().or(facts_card(ui, ctx.facts, &form.birth));
             if let Some(privacy) = ctx.privacy {
-                card(ui, tr("inspector.card_privacy"), |ui| {
-                    let mut private = privacy.private;
-                    if ui
-                        .checkbox(&mut private, tr("inspector.private_person"))
-                        .changed()
-                    {
-                        action = Some(InspectorAction::SetPersonPrivate(private));
-                    }
-                    let current_override = match privacy.living_override {
-                        None => tr_args(
-                            "inspector.living_auto",
-                            &[(
-                                "status",
-                                if privacy.auto_living {
-                                    tr("inspector.living").to_string()
-                                } else {
-                                    tr("inspector.deceased").to_string()
-                                },
-                            )],
-                        ),
-                        Some(true) => tr("inspector.living").to_string(),
-                        Some(false) => tr("inspector.deceased").to_string(),
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(tr("inspector.living_status"));
-                        egui::ComboBox::from_id_salt("privacy_living_override")
-                            .selected_text(current_override)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_label(
-                                        privacy.living_override.is_none(),
-                                        tr_args(
-                                            "inspector.living_auto",
-                                            &[(
-                                                "status",
-                                                if privacy.auto_living {
-                                                    tr("inspector.living").to_string()
-                                                } else {
-                                                    tr("inspector.deceased").to_string()
-                                                },
-                                            )],
-                                        ),
-                                    )
-                                    .clicked()
-                                {
-                                    action = Some(InspectorAction::SetLivingOverride(None));
-                                }
-                                if ui
-                                    .selectable_label(
-                                        privacy.living_override == Some(true),
-                                        tr("inspector.living"),
-                                    )
-                                    .clicked()
-                                {
-                                    action = Some(InspectorAction::SetLivingOverride(Some(true)));
-                                }
-                                if ui
-                                    .selectable_label(
-                                        privacy.living_override == Some(false),
-                                        tr("inspector.deceased"),
-                                    )
-                                    .clicked()
-                                {
-                                    action = Some(InspectorAction::SetLivingOverride(Some(false)));
-                                }
-                            });
-                    });
-                    ui.label(
-                        RichText::new(tr_args(
-                            "inspector.effective_status",
-                            &[(
-                                "status",
-                                if privacy.effective_living {
-                                    tr("inspector.living").to_string()
-                                } else {
-                                    tr("inspector.deceased").to_string()
-                                },
-                            )],
-                        ))
-                        .weak()
-                        .small(),
-                    );
-                    ui.separator();
-                    ui.label(RichText::new(tr("inspector.private_facts")).strong());
-                    if privacy.events.is_empty() {
-                        ui.label(RichText::new(tr("inspector.none")).weak().small());
-                    }
-                    for event in &privacy.events {
-                        ui.push_id(&event.event_id, |ui| {
-                            ui.horizontal(|ui| {
-                                let mut private = event.private;
-                                let label = match event.date.as_deref() {
-                                    Some(date) => format!(
-                                        "{} ({date})",
-                                        fact_label(&event.event_type, &event.label)
-                                    ),
-                                    None => fact_label(&event.event_type, &event.label),
-                                };
-                                if ui.checkbox(&mut private, label).changed() {
-                                    action = Some(InspectorAction::SetEventPrivate {
-                                        event_id: event.event_id.clone(),
-                                        private,
-                                    });
-                                }
-                                if event.family_event {
-                                    ui.label(
-                                        RichText::new(tr("inspector.family_badge")).weak().small(),
-                                    );
-                                }
-                            });
-                        });
-                    }
-                });
+                action = action.take().or(privacy_card(ui, privacy));
             }
             action = action.take().or(citations_card(ui, citations));
-            card(ui, tr("inspector.card_relationships"), |ui| {
-                for (title, relatives, kind) in [
-                    (
-                        tr("inspector.parents"),
-                        &ctx.connections.parents,
-                        Some(RelationKind::Parent),
-                    ),
-                    (tr("inspector.siblings"), &ctx.connections.siblings, None),
-                    (
-                        tr("inspector.spouses"),
-                        &ctx.connections.spouses,
-                        Some(RelationKind::Spouse),
-                    ),
-                    (
-                        tr("inspector.children"),
-                        &ctx.connections.children,
-                        Some(RelationKind::Child),
-                    ),
-                ] {
-                    ui.label(RichText::new(title).weak().size(12.0));
-                    if relatives.is_empty() {
-                        ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
-                    }
-                    for relative in relatives {
-                        let mut text = relative.label.clone();
-                        if let Some(marriage) = &relative.marriage {
-                            let mut marriage_facts =
-                                [marriage.date.as_deref(), marriage.place.as_deref()]
-                                    .into_iter()
-                                    .flatten()
-                                    .map(str::to_string)
-                                    .collect::<Vec<_>>();
-                            if let Some(derived) =
-                                age::age_at(Some(&form.birth), marriage.date.as_deref())
-                            {
-                                marriage_facts.push(tr_args(
-                                    "inspector.age_short",
-                                    &[("age", derived.to_string())],
-                                ));
-                            }
-                            if !marriage_facts.is_empty() {
-                                let _ =
-                                    write!(text, " \u{00b7} {}", marriage_facts.join(" \u{00b7} "));
-                            }
-                        }
-                        let event_id = relative
-                            .marriage
-                            .as_ref()
-                            .and_then(|marriage| marriage.event_id.clone());
-                        let switch = ctx.editor_mode
-                            && matches!(kind, Some(RelationKind::Parent | RelationKind::Spouse));
-                        let hint = if switch {
-                            tr("editor.switch_hint")
-                        } else {
-                            tr("editor.focus_hint")
-                        };
-                        let row = egui::Label::new(RichText::new(text).strong())
-                            .sense(egui::Sense::click())
-                            .truncate();
-                        ui.horizontal(|ui| {
-                            let width = if event_id.is_some() {
-                                (ui.available_width() - 86.0).max(80.0)
-                            } else if switch {
-                                (ui.available_width() - 52.0).max(80.0)
-                            } else {
-                                ui.available_width()
-                            };
-                            if ui
-                                .add_sized([width, ui.spacing().interact_size.y], row)
-                                .on_hover_text(hint)
-                                .clicked()
-                            {
-                                action = Some(if switch {
-                                    InspectorAction::SwitchEditor(relative.id.clone())
-                                } else {
-                                    InspectorAction::Focus(relative.id.clone())
-                                });
-                            }
-                            if switch && ui.small_button(tr("editor.focus")).clicked() {
-                                action = Some(InspectorAction::Focus(relative.id.clone()));
-                            }
-                            if let Some(event_id) = event_id
-                                && ui.small_button(tr("inspector.witnesses_button")).clicked()
-                            {
-                                action = Some(InspectorAction::EditParticipants(event_id));
-                            }
-                        });
-                    }
-                    match kind {
-                        Some(RelationKind::Parent) => {
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.small_button(tr("inspector.add_father")).clicked() {
-                                    action = Some(InspectorAction::AddParentAs(ParentRole::Father));
-                                }
-                                if ui.small_button(tr("inspector.add_mother")).clicked() {
-                                    action = Some(InspectorAction::AddParentAs(ParentRole::Mother));
-                                }
-                            });
-                        }
-                        Some(RelationKind::Spouse)
-                            if ui.small_button(tr("inspector.add_spouse")).clicked() =>
-                        {
-                            action = Some(InspectorAction::AddSpouse);
-                        }
-                        Some(RelationKind::Child)
-                            if ui.small_button(tr("inspector.add_child")).clicked() =>
-                        {
-                            action = Some(InspectorAction::AddChild);
-                        }
-                        Some(RelationKind::Spouse | RelationKind::Child) | None => {}
-                    }
-                    if kind.is_some() {
-                        ui.add_space(4.0);
-                    }
-                }
-            });
+            action = action.take().or(relationships_card(
+                ui,
+                &ctx.connections,
+                &form.birth,
+                ctx.editor_mode,
+            ));
             action = action.take().or(media_card(ui, person, ctx.surname_first));
             action = action.take().or(notes_card(ui, person, ctx.surname_first));
         });
@@ -878,6 +558,360 @@ fn footer(
     }
     if !editor_mode && ui.button(tr("editor.open")).clicked() {
         action = Some(InspectorAction::OpenEditor);
+    }
+    action
+}
+
+fn relationships_card(
+    ui: &mut Ui,
+    connections: &Connections,
+    birth: &str,
+    editor_mode: bool,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_relationships"), |ui| {
+        for (title, relatives, kind) in [
+            (
+                tr("inspector.parents"),
+                &connections.parents,
+                Some(RelationKind::Parent),
+            ),
+            (tr("inspector.siblings"), &connections.siblings, None),
+            (
+                tr("inspector.spouses"),
+                &connections.spouses,
+                Some(RelationKind::Spouse),
+            ),
+            (
+                tr("inspector.children"),
+                &connections.children,
+                Some(RelationKind::Child),
+            ),
+        ] {
+            ui.label(RichText::new(title).weak().size(12.0));
+            if relatives.is_empty() {
+                ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
+            }
+            for relative in relatives {
+                action = action
+                    .take()
+                    .or(relative_row(ui, relative, kind, birth, editor_mode));
+            }
+            action = action.take().or(relation_actions(ui, kind));
+            if kind.is_some() {
+                ui.add_space(4.0);
+            }
+        }
+    });
+    action
+}
+
+fn privacy_card(ui: &mut Ui, privacy: &PersonPrivacy) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_privacy"), |ui| {
+        let mut private = privacy.private;
+        if ui
+            .checkbox(&mut private, tr("inspector.private_person"))
+            .changed()
+        {
+            action = Some(InspectorAction::SetPersonPrivate(private));
+        }
+        let current_override = match privacy.living_override {
+            None => tr_args(
+                "inspector.living_auto",
+                &[(
+                    "status",
+                    if privacy.auto_living {
+                        tr("inspector.living").to_string()
+                    } else {
+                        tr("inspector.deceased").to_string()
+                    },
+                )],
+            ),
+            Some(true) => tr("inspector.living").to_string(),
+            Some(false) => tr("inspector.deceased").to_string(),
+        };
+        ui.horizontal(|ui| {
+            ui.label(tr("inspector.living_status"));
+            egui::ComboBox::from_id_salt("privacy_living_override")
+                .selected_text(current_override)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(
+                            privacy.living_override.is_none(),
+                            tr_args(
+                                "inspector.living_auto",
+                                &[(
+                                    "status",
+                                    if privacy.auto_living {
+                                        tr("inspector.living").to_string()
+                                    } else {
+                                        tr("inspector.deceased").to_string()
+                                    },
+                                )],
+                            ),
+                        )
+                        .clicked()
+                    {
+                        action = Some(InspectorAction::SetLivingOverride(None));
+                    }
+                    if ui
+                        .selectable_label(
+                            privacy.living_override == Some(true),
+                            tr("inspector.living"),
+                        )
+                        .clicked()
+                    {
+                        action = Some(InspectorAction::SetLivingOverride(Some(true)));
+                    }
+                    if ui
+                        .selectable_label(
+                            privacy.living_override == Some(false),
+                            tr("inspector.deceased"),
+                        )
+                        .clicked()
+                    {
+                        action = Some(InspectorAction::SetLivingOverride(Some(false)));
+                    }
+                });
+        });
+        ui.label(
+            RichText::new(tr_args(
+                "inspector.effective_status",
+                &[(
+                    "status",
+                    if privacy.effective_living {
+                        tr("inspector.living").to_string()
+                    } else {
+                        tr("inspector.deceased").to_string()
+                    },
+                )],
+            ))
+            .weak()
+            .small(),
+        );
+        ui.separator();
+        ui.label(RichText::new(tr("inspector.private_facts")).strong());
+        if privacy.events.is_empty() {
+            ui.label(RichText::new(tr("inspector.none")).weak().small());
+        }
+        for event in &privacy.events {
+            action = action.take().or(privacy_event_row(ui, event));
+        }
+    });
+    action
+}
+
+fn facts_card(ui: &mut Ui, facts: &[PersonFact], birth: &str) -> Option<InspectorAction> {
+    let mut action = None;
+    card(ui, tr("inspector.card_other_facts"), |ui| {
+        if facts.is_empty() {
+            ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
+        }
+        for fact in facts {
+            action = action.take().or(fact_row(ui, fact, birth));
+        }
+    });
+    action
+}
+
+fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<InspectorAction> {
+    let mut action = None;
+    ui.push_id(&fact.event_id, |ui| {
+        let fact_label = fact_label(&fact.event_type, &fact.label);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(fact_label.clone()).strong());
+            if let Some(role) = &fact.role {
+                ui.label(
+                    RichText::new(tr_args("inspector.role_for", &[("role", role.to_string())]))
+                        .weak()
+                        .small(),
+                );
+                if let Some(principal) = &fact.principal {
+                    if let Some(principal_id) = &fact.principal_id {
+                        if ui
+                            .link(principal)
+                            .on_hover_text(tr("inspector.focus_person"))
+                            .clicked()
+                        {
+                            action = Some(InspectorAction::Focus(principal_id.clone()));
+                        }
+                    } else {
+                        ui.label(RichText::new(principal).weak().small());
+                    }
+                }
+            }
+        });
+        let details = [
+            fact.date.as_deref(),
+            fact.place.as_deref(),
+            fact.value.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|detail| !detail.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{00b7} ");
+        if details.is_empty() {
+            ui.label(RichText::new("\u{2014}").weak().small());
+        } else {
+            ui.label(RichText::new(details).weak().small());
+        }
+        if let Some(derived) = age::age_at(Some(birth), fact.date.as_deref()) {
+            ui.label(
+                RichText::new(tr_args("inspector.age", &[("age", derived.to_string())]))
+                    .weak()
+                    .small(),
+            );
+        }
+        if fact.role.is_none() && !fact.participants.is_empty() {
+            let witnesses = fact
+                .participants
+                .iter()
+                .map(|participant| {
+                    format!("{} ({})", participant.person_name, participant.role_label)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.label(
+                RichText::new(tr_args("inspector.witnesses", &[("witnesses", witnesses)]))
+                    .weak()
+                    .small(),
+            );
+        }
+        let label = if fact.participants.is_empty() {
+            tr("inspector.add_witnesses")
+        } else {
+            tr("inspector.edit_witnesses")
+        };
+        if ui.small_button(label).clicked() {
+            action = Some(InspectorAction::EditParticipants(fact.event_id.clone()));
+        }
+        if ui.small_button(tr("inspector.notes_button")).clicked() {
+            action = Some(InspectorAction::OpenNotes {
+                owner: NoteOwner::Event(fact.event_id.clone()),
+                title: tr_args("inspector.notes_title", &[("label", fact_label)]),
+            });
+        }
+    });
+    ui.add_space(4.0);
+    action
+}
+
+fn privacy_event_row(ui: &mut Ui, event: &EventPrivacy) -> Option<InspectorAction> {
+    let mut action = None;
+    ui.push_id(&event.event_id, |ui| {
+        ui.horizontal(|ui| {
+            let mut private = event.private;
+            let label = match event.date.as_deref() {
+                Some(date) => {
+                    format!("{} ({date})", fact_label(&event.event_type, &event.label))
+                }
+                None => fact_label(&event.event_type, &event.label),
+            };
+            if ui.checkbox(&mut private, label).changed() {
+                action = Some(InspectorAction::SetEventPrivate {
+                    event_id: event.event_id.clone(),
+                    private,
+                });
+            }
+            if event.family_event {
+                ui.label(RichText::new(tr("inspector.family_badge")).weak().small());
+            }
+        });
+    });
+    action
+}
+
+fn relative_row(
+    ui: &mut Ui,
+    relative: &Relative,
+    kind: Option<RelationKind>,
+    birth: &str,
+    editor_mode: bool,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    let mut text = relative.label.clone();
+    if let Some(marriage) = &relative.marriage {
+        let mut marriage_facts = [marriage.date.as_deref(), marriage.place.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if let Some(derived) = age::age_at(Some(birth), marriage.date.as_deref()) {
+            marriage_facts.push(tr_args(
+                "inspector.age_short",
+                &[("age", derived.to_string())],
+            ));
+        }
+        if !marriage_facts.is_empty() {
+            let _ = write!(text, " \u{00b7} {}", marriage_facts.join(" \u{00b7} "));
+        }
+    }
+    let event_id = relative
+        .marriage
+        .as_ref()
+        .and_then(|marriage| marriage.event_id.clone());
+    let switch = editor_mode && matches!(kind, Some(RelationKind::Parent | RelationKind::Spouse));
+    let hint = if switch {
+        tr("editor.switch_hint")
+    } else {
+        tr("editor.focus_hint")
+    };
+    let row = egui::Label::new(RichText::new(text).strong())
+        .sense(egui::Sense::click())
+        .truncate();
+    ui.horizontal(|ui| {
+        let width = if event_id.is_some() {
+            (ui.available_width() - 86.0).max(80.0)
+        } else if switch {
+            (ui.available_width() - 52.0).max(80.0)
+        } else {
+            ui.available_width()
+        };
+        if ui
+            .add_sized([width, ui.spacing().interact_size.y], row)
+            .on_hover_text(hint)
+            .clicked()
+        {
+            action = Some(if switch {
+                InspectorAction::SwitchEditor(relative.id.clone())
+            } else {
+                InspectorAction::Focus(relative.id.clone())
+            });
+        }
+        if switch && ui.small_button(tr("editor.focus")).clicked() {
+            action = Some(InspectorAction::Focus(relative.id.clone()));
+        }
+        if let Some(event_id) = event_id
+            && ui.small_button(tr("inspector.witnesses_button")).clicked()
+        {
+            action = Some(InspectorAction::EditParticipants(event_id));
+        }
+    });
+    action
+}
+
+fn relation_actions(ui: &mut Ui, kind: Option<RelationKind>) -> Option<InspectorAction> {
+    let mut action = None;
+    match kind {
+        Some(RelationKind::Parent) => {
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button(tr("inspector.add_father")).clicked() {
+                    action = Some(InspectorAction::AddParentAs(ParentRole::Father));
+                }
+                if ui.small_button(tr("inspector.add_mother")).clicked() {
+                    action = Some(InspectorAction::AddParentAs(ParentRole::Mother));
+                }
+            });
+        }
+        Some(RelationKind::Spouse) if ui.small_button(tr("inspector.add_spouse")).clicked() => {
+            action = Some(InspectorAction::AddSpouse);
+        }
+        Some(RelationKind::Child) if ui.small_button(tr("inspector.add_child")).clicked() => {
+            action = Some(InspectorAction::AddChild);
+        }
+        Some(RelationKind::Spouse | RelationKind::Child) | None => {}
     }
     action
 }
