@@ -455,27 +455,30 @@ impl TreeWindow {
         .min_width(620.0)
         .open(&mut open)
         .show(ctx, |ui| {
-            action = inspector::show(
-                ui,
-                Some(&person),
-                &mut editor.form,
-                dates.as_ref(),
+            let inspector_ctx = inspector::InspectorContext {
+                person: Some(&person),
+                dates: dates.as_ref(),
                 connections,
-                &associations,
-                &groups,
-                &editor.labels,
-                editor.bookmarked,
-                &mut editor.citations,
-                &facts,
-                editor.privacy.as_ref(),
-                &mut editor.names,
-                root_relationship.as_deref(),
+                associations: &associations,
+                groups: &groups,
+                labels: &editor.labels,
+                bookmarked: editor.bookmarked,
+                facts: &facts,
+                privacy: editor.privacy.as_ref(),
+                root_relationship: root_relationship.as_deref(),
                 is_root,
                 surname_first,
-                true,
+                editor_mode: true,
                 audit_mode,
+                busy: self.app.is_busy(),
+            };
+            action = inspector::show(
+                ui,
+                &mut editor.form,
+                &mut editor.citations,
+                &mut editor.names,
                 &mut editor.audit,
-                self.app.is_busy(),
+                &inspector_ctx,
             );
         });
         if !open {
@@ -585,27 +588,30 @@ impl TreeWindow {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let bookmarked = self.selected_is_bookmarked();
-        let action = inspector::show(
-            ui,
+        let inspector_ctx = inspector::InspectorContext {
             person,
-            &mut self.inspector.form,
-            self.session.dates.get(person_id),
+            dates: self.session.dates.get(person_id),
             connections,
             associations,
-            &[],
-            &[],
+            groups: &[],
+            labels: &[],
             bookmarked,
-            &mut self.inspector.citations,
             facts,
-            self.inspector.person_privacy.as_ref(),
-            &mut self.inspector.names,
-            root_relationship.as_deref(),
+            privacy: self.inspector.person_privacy.as_ref(),
+            root_relationship: root_relationship.as_deref(),
             is_root,
-            self.session.tree_settings.surname_first,
-            false,
+            surname_first: self.session.tree_settings.surname_first,
+            editor_mode: false,
             audit_mode,
+            busy: self.app.is_busy(),
+        };
+        let action = inspector::show(
+            ui,
+            &mut self.inspector.form,
+            &mut self.inspector.citations,
+            &mut self.inspector.names,
             &mut self.inspector.audit,
-            self.app.is_busy(),
+            &inspector_ctx,
         );
         if let Some(action) = action {
             let person_id = person_id.to_string();
