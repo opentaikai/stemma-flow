@@ -512,6 +512,7 @@ impl TreeWindow {
             .find(|person| person.id == person_id)?;
         let dates = self.dates.get(person_id);
         let facts = self
+            .inspector
             .person_facts
             .get(person_id)
             .map(|facts| {
@@ -642,6 +643,7 @@ impl TreeWindow {
             .flatten()
             .filter(|notes| !notes.trim().is_empty());
         let facts = self
+            .inspector
             .person_facts
             .get(person_id)
             .map(|facts| {
@@ -1533,7 +1535,13 @@ impl TreeWindow {
                     merge,
                 );
             }
-            for fact in self.person_facts.get(person_id).into_iter().flatten() {
+            for fact in self
+                .inspector
+                .person_facts
+                .get(person_id)
+                .into_iter()
+                .flatten()
+            {
                 let date = fact.date.clone().unwrap_or_default();
                 push_timeline(
                     &mut entries,
@@ -2649,7 +2657,8 @@ impl TreeWindow {
             let facts = if is_living {
                 Vec::new()
             } else {
-                self.person_facts
+                self.inspector
+                    .person_facts
                     .get(&person.id)
                     .map(|facts| {
                         facts

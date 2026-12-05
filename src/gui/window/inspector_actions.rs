@@ -25,11 +25,12 @@ impl TreeWindow {
             return;
         };
         let should_refresh = self
+            .inspector
             .person_editor
             .as_ref()
             .is_some_and(|editor| editor.person_id == person_id && !editor.is_dirty());
         if should_refresh {
-            self.person_editor = self.build_person_editor(person_id);
+            self.inspector.person_editor = self.build_person_editor(person_id);
         }
     }
 
@@ -38,7 +39,7 @@ impl TreeWindow {
             .bookmarks
             .iter()
             .any(|bookmark| bookmark.person_id == person_id);
-        if let Some(editor) = &mut self.person_editor
+        if let Some(editor) = &mut self.inspector.person_editor
             && editor.person_id == person_id
         {
             editor.bookmarked = bookmarked;
@@ -47,6 +48,7 @@ impl TreeWindow {
 
     pub(super) fn refresh_editor_memberships(&mut self) {
         let Some(person_id) = self
+            .inspector
             .person_editor
             .as_ref()
             .map(|editor| editor.person_id.clone())
@@ -58,7 +60,7 @@ impl TreeWindow {
             .app
             .list_labels_for_person(&person_id)
             .unwrap_or_default();
-        if let Some(editor) = &mut self.person_editor {
+        if let Some(editor) = &mut self.inspector.person_editor {
             editor.groups = groups;
             editor.labels = labels;
         }
@@ -66,20 +68,21 @@ impl TreeWindow {
 
     pub(super) fn open_person_editor(&mut self, person_id: &str) {
         if self
+            .inspector
             .person_editor
             .as_ref()
             .is_some_and(|editor| editor.person_id == person_id)
         {
             return;
         }
-        if let Some(editor) = self.person_editor.as_mut()
+        if let Some(editor) = self.inspector.person_editor.as_mut()
             && editor.is_dirty()
         {
             editor.prompt = Some(EditorPrompt::Switch(person_id.to_string()));
             return;
         }
         if let Some(editor) = self.build_person_editor(person_id) {
-            self.person_editor = Some(editor);
+            self.inspector.person_editor = Some(editor);
         }
     }
 
@@ -379,12 +382,12 @@ impl TreeWindow {
                 Err(message) => editor.names.error = Some(message),
             },
             InspectorAction::AddAssociation => {
-                self.pending_association =
+                self.inspector.pending_association =
                     Some(associations_dialog::AssociationForm::new(&person_id));
             }
             InspectorAction::EditAssociation(id) => {
                 if let Some(record) = editor.associations.iter().find(|record| record.id == id) {
-                    self.pending_association =
+                    self.inspector.pending_association =
                         Some(associations_dialog::AssociationForm::from_record(record));
                 }
             }
@@ -396,7 +399,7 @@ impl TreeWindow {
     }
 
     pub(super) fn show_person_editor(&mut self, ctx: &egui::Context) {
-        let Some(mut editor) = self.person_editor.take() else {
+        let Some(mut editor) = self.inspector.person_editor.take() else {
             return;
         };
         let Some(person) = self
@@ -419,6 +422,7 @@ impl TreeWindow {
             inspector::reverse_marriage_places(&mut connections);
         }
         let facts = self
+            .inspector
             .person_facts
             .get(&person_id)
             .cloned()
@@ -519,23 +523,23 @@ impl TreeWindow {
                 _ => {}
             }
             if keep {
-                self.person_editor = Some(editor);
+                self.inspector.person_editor = Some(editor);
             }
         } else {
-            self.person_editor = Some(editor);
+            self.inspector.person_editor = Some(editor);
         }
     }
 
     /// Rebuilds a clean person editor after place names changed.
     pub(super) fn refresh_clean_person_editor(&mut self) {
-        let Some(editor) = self.person_editor.as_ref() else {
+        let Some(editor) = self.inspector.person_editor.as_ref() else {
             return;
         };
         if editor.is_dirty() {
             return;
         }
         let person_id = editor.person_id.clone();
-        self.person_editor = self.build_person_editor(&person_id);
+        self.inspector.person_editor = self.build_person_editor(&person_id);
     }
 
     /// Renders the inspector side panel for the selected person.
@@ -564,10 +568,11 @@ impl TreeWindow {
         if self.config.reverse_place_names {
             inspector::reverse_marriage_places(&mut connections);
         }
-        let associations = &self.associations;
+        let associations = &self.inspector.associations;
         let is_root = self.tree_settings.root_person_id.as_deref() == Some(person_id);
         let audit_mode = self.tree_settings.audit_mode;
         let facts = self
+            .inspector
             .person_facts
             .get(person_id)
             .map(Vec::as_slice)
@@ -576,23 +581,23 @@ impl TreeWindow {
         let action = inspector::show(
             ui,
             person,
-            &mut self.inspector,
+            &mut self.inspector.form,
             self.dates.get(person_id),
             connections,
             associations,
             &[],
             &[],
             bookmarked,
-            &mut self.citations,
+            &mut self.inspector.citations,
             facts,
-            self.person_privacy.as_ref(),
-            &mut self.names,
+            self.inspector.person_privacy.as_ref(),
+            &mut self.inspector.names,
             root_relationship.as_deref(),
             is_root,
             self.tree_settings.surname_first,
             false,
             audit_mode,
-            &mut self.inspector_audit,
+            &mut self.inspector.audit,
             self.app.is_busy(),
         );
         if let Some(action) = action {
@@ -636,10 +641,10 @@ impl TreeWindow {
                     }
                 }
                 if let Some(message) = failure {
-                    self.citations.error = Some(message);
+                    self.inspector.citations.error = Some(message);
                 } else {
-                    self.citations.dirty = false;
-                    self.citations.loaded = false;
+                    self.inspector.citations.dirty = false;
+                    self.inspector.citations.loaded = false;
                 }
             }
             InspectorAction::AddCitation {
@@ -651,35 +656,35 @@ impl TreeWindow {
                 .add_citation(&source_id, person_id, &target, page.as_deref())
             {
                 Ok(_) => {
-                    self.citations.add_page.clear();
-                    self.citations.loaded = false;
+                    self.inspector.citations.add_page.clear();
+                    self.inspector.citations.loaded = false;
                 }
-                Err(message) => self.citations.error = Some(message),
+                Err(message) => self.inspector.citations.error = Some(message),
             },
             InspectorAction::AttachCitation {
                 citation_id,
                 target,
             } => match self.app.attach_citation(&citation_id, person_id, &target) {
-                Ok(_) => self.citations.loaded = false,
-                Err(message) => self.citations.error = Some(message),
+                Ok(_) => self.inspector.citations.loaded = false,
+                Err(message) => self.inspector.citations.error = Some(message),
             },
             InspectorAction::DetachCitation {
                 citation_id,
                 event_id,
             } => match self.app.detach_citation(&citation_id, &event_id) {
-                Ok(()) => self.citations.loaded = false,
-                Err(message) => self.citations.error = Some(message),
+                Ok(()) => self.inspector.citations.loaded = false,
+                Err(message) => self.inspector.citations.error = Some(message),
             },
             InspectorAction::DeleteCitation(id) => match self.app.delete_citation(&id) {
                 Ok(()) => {
                     self.research.tasks.loaded = false;
-                    self.citations.pending_delete = None;
-                    self.citations.loaded = false;
+                    self.inspector.citations.pending_delete = None;
+                    self.inspector.citations.loaded = false;
                 }
-                Err(message) => self.citations.error = Some(message),
+                Err(message) => self.inspector.citations.error = Some(message),
             },
             InspectorAction::LoadCitationChoices(source_id) => {
-                self.citations.add_source = Some(source_id);
+                self.inspector.citations.add_source = Some(source_id);
                 self.load_citation_choices();
             }
             InspectorAction::EditParticipants(event_id) => self.open_participants(&event_id),
@@ -702,18 +707,23 @@ impl TreeWindow {
                 }
             }
             InspectorAction::AddAssociation => {
-                self.pending_association =
+                self.inspector.pending_association =
                     Some(associations_dialog::AssociationForm::new(person_id));
             }
             InspectorAction::EditAssociation(id) => {
-                if let Some(record) = self.associations.iter().find(|record| record.id == id) {
-                    self.pending_association =
+                if let Some(record) = self
+                    .inspector
+                    .associations
+                    .iter()
+                    .find(|record| record.id == id)
+                {
+                    self.inspector.pending_association =
                         Some(associations_dialog::AssociationForm::from_record(record));
                 }
             }
             InspectorAction::DeleteAssociation(id) => match self.app.delete_association(&id) {
                 Ok(()) => {
-                    self.associations_owner = None;
+                    self.inspector.associations_owner = None;
                     self.sync_associations();
                 }
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -724,32 +734,33 @@ impl TreeWindow {
             InspectorAction::SaveAlternateName(draft) => {
                 match self.app.save_alternate_name(person_id, &draft) {
                     Ok(_) => {
-                        self.names.loaded = false;
-                        self.names.editing = false;
-                        self.names.draft = crate::db::names::AlternateNameDraft::default();
+                        self.inspector.names.loaded = false;
+                        self.inspector.names.editing = false;
+                        self.inspector.names.draft =
+                            crate::db::names::AlternateNameDraft::default();
                     }
-                    Err(message) => self.names.error = Some(message),
+                    Err(message) => self.inspector.names.error = Some(message),
                 }
             }
             InspectorAction::DeleteAlternateName(id) => match self.app.delete_alternate_name(&id) {
-                Ok(()) => self.names.loaded = false,
-                Err(message) => self.names.error = Some(message),
+                Ok(()) => self.inspector.names.loaded = false,
+                Err(message) => self.inspector.names.error = Some(message),
             },
         }
     }
 
     pub(super) fn open_notes(&mut self, owner: NoteOwner, title: String) {
         match self.app.list_notes(&owner) {
-            Ok(notes) => self.notes.open(owner, title, notes),
+            Ok(notes) => self.inspector.notes.open(owner, title, notes),
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
     pub(super) fn show_notes(&mut self, ctx: &egui::Context) {
-        let Some(outcome) = notes_dialog::show(ctx, &mut self.notes) else {
+        let Some(outcome) = notes_dialog::show(ctx, &mut self.inspector.notes) else {
             return;
         };
-        let Some(owner) = self.notes.target.clone() else {
+        let Some(owner) = self.inspector.notes.target.clone() else {
             return;
         };
         let result = match outcome {
@@ -761,43 +772,43 @@ impl TreeWindow {
         };
         match result {
             Ok(()) => {
-                self.notes.finish_edit();
+                self.inspector.notes.finish_edit();
                 match self.app.list_notes(&owner) {
-                    Ok(notes) => self.notes.replace_notes(notes),
-                    Err(message) => self.notes.error = Some(message),
+                    Ok(notes) => self.inspector.notes.replace_notes(notes),
+                    Err(message) => self.inspector.notes.error = Some(message),
                 }
                 match owner {
                     NoteOwner::Place(_) => self.places.loaded = false,
-                    NoteOwner::Citation(_) => self.citations.loaded = false,
+                    NoteOwner::Citation(_) => self.inspector.citations.loaded = false,
                     NoteOwner::Event(_) => self.reload_scene_quiet(),
                     NoteOwner::Person(_) | NoteOwner::Family(_) => {}
                 }
             }
-            Err(message) => self.notes.error = Some(message),
+            Err(message) => self.inspector.notes.error = Some(message),
         }
     }
 
     pub(super) fn sync_associations(&mut self) {
         let current = self.app.selected_person_id().map(str::to_string);
-        if self.associations_owner == current {
+        if self.inspector.associations_owner == current {
             return;
         }
-        self.associations_owner = current.clone();
+        self.inspector.associations_owner = current.clone();
         let Some(person_id) = current else {
-            self.associations.clear();
+            self.inspector.associations.clear();
             return;
         };
         match self
             .app
             .list_associations(&person_id, self.tree_settings.surname_first)
         {
-            Ok(associations) => self.associations = associations,
+            Ok(associations) => self.inspector.associations = associations,
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
     pub(super) fn show_association_window(&mut self, ctx: &egui::Context) {
-        let Some(mut form) = self.pending_association.take() else {
+        let Some(mut form) = self.inspector.pending_association.take() else {
             return;
         };
         match associations_dialog::show(
@@ -806,17 +817,17 @@ impl TreeWindow {
             &self.tree,
             self.tree_settings.surname_first,
         ) {
-            None => self.pending_association = Some(form),
+            None => self.inspector.pending_association = Some(form),
             Some(AssociationOutcome::Cancel) => {}
             Some(AssociationOutcome::Save(draft)) => match self.app.save_association(&draft) {
                 Ok(_) => {
-                    self.associations_owner = None;
+                    self.inspector.associations_owner = None;
                     self.association_view.loaded = false;
                     self.sync_associations();
                 }
                 Err(message) => {
                     form.error = Some(message);
-                    self.pending_association = Some(form);
+                    self.inspector.pending_association = Some(form);
                 }
             },
         }
@@ -824,24 +835,24 @@ impl TreeWindow {
 
     pub(super) fn sync_alternate_names(&mut self) {
         let current = self.app.selected_person_id().map(str::to_string);
-        if self.names.loaded && self.names.person_id == current {
+        if self.inspector.names.loaded && self.inspector.names.person_id == current {
             return;
         }
-        self.names.person_id = current.clone();
-        self.names.loaded = true;
-        self.names.error = None;
+        self.inspector.names.person_id = current.clone();
+        self.inspector.names.loaded = true;
+        self.inspector.names.error = None;
         let Some(person_id) = current else {
-            self.names.names.clear();
+            self.inspector.names.names.clear();
             return;
         };
         match self.app.alternate_names(&person_id) {
-            Ok(names) => self.names.names = names,
-            Err(message) => self.names.error = Some(message),
+            Ok(names) => self.inspector.names.names = names,
+            Err(message) => self.inspector.names.error = Some(message),
         }
     }
 
     pub(super) fn reload_person_privacy(&mut self) {
-        self.person_privacy = if let Some(id) = self.inspected.as_deref() {
+        self.inspector.person_privacy = if let Some(id) = self.inspector.inspected.as_deref() {
             match self.app.person_privacy(id) {
                 Ok(privacy) => privacy,
                 Err(message) => {
@@ -860,7 +871,8 @@ impl TreeWindow {
             .load_event_context(event_id, self.tree_settings.surname_first)
         {
             Ok(Some(context)) => {
-                self.pending_participants = Some(inspector::ParticipantForm::from_context(context));
+                self.inspector.pending_participants =
+                    Some(inspector::ParticipantForm::from_context(context));
             }
             Ok(None) => self
                 .app
@@ -870,7 +882,7 @@ impl TreeWindow {
     }
 
     pub(super) fn show_participant_window(&mut self, ctx: &egui::Context) {
-        let Some(mut form) = self.pending_participants.take() else {
+        let Some(mut form) = self.inspector.pending_participants.take() else {
             return;
         };
         match inspector::participant_window(
@@ -879,7 +891,7 @@ impl TreeWindow {
             &self.tree,
             self.tree_settings.surname_first,
         ) {
-            None => self.pending_participants = Some(form),
+            None => self.inspector.pending_participants = Some(form),
             Some(inspector::ParticipantOutcome::Cancel) => {}
             Some(inspector::ParticipantOutcome::Save {
                 event_id,
@@ -888,7 +900,7 @@ impl TreeWindow {
                 Ok(()) => self.reload_scene_quiet(),
                 Err(message) => {
                     form.error = Some(message);
-                    self.pending_participants = Some(form);
+                    self.inspector.pending_participants = Some(form);
                 }
             },
         }
@@ -897,20 +909,20 @@ impl TreeWindow {
     /// Loads citations, sources and attachment targets for the selected person.
     pub(super) fn sync_citations(&mut self) {
         let current = self.app.selected_person_id().map(str::to_string);
-        if self.citations.loaded && self.citations.person_id == current {
+        if self.inspector.citations.loaded && self.inspector.citations.person_id == current {
             return;
         }
-        self.citations.person_id = current.clone();
-        self.citations.loaded = true;
-        self.citations.error = None;
-        self.citations.dirty = false;
-        self.citations.pending_delete = None;
-        self.citations.choices.clear();
-        self.citations.choices_source = None;
+        self.inspector.citations.person_id = current.clone();
+        self.inspector.citations.loaded = true;
+        self.inspector.citations.error = None;
+        self.inspector.citations.dirty = false;
+        self.inspector.citations.pending_delete = None;
+        self.inspector.citations.choices.clear();
+        self.inspector.citations.choices_source = None;
         let Some(person_id) = current else {
-            self.citations.citations.clear();
-            self.citations.sources.clear();
-            self.citations.targets.clear();
+            self.inspector.citations.citations.clear();
+            self.inspector.citations.sources.clear();
+            self.inspector.citations.targets.clear();
             return;
         };
         match (
@@ -919,55 +931,58 @@ impl TreeWindow {
             self.app.citation_targets(&person_id),
         ) {
             (Ok(citations), Ok(sources), Ok(targets)) => {
-                self.citations.citations = CitationDraft::from_records(&citations);
-                self.citations.sources = sources;
-                self.citations.targets = targets;
+                self.inspector.citations.citations = CitationDraft::from_records(&citations);
+                self.inspector.citations.sources = sources;
+                self.inspector.citations.targets = targets;
                 if !self
+                    .inspector
                     .citations
                     .targets
                     .iter()
-                    .any(|target| target.key == self.citations.add_target)
+                    .any(|target| target.key == self.inspector.citations.add_target)
                 {
-                    self.citations.add_target = self
+                    self.inspector.citations.add_target = self
+                        .inspector
                         .citations
                         .targets
                         .first()
                         .map(|target| target.key.clone())
                         .unwrap_or_else(|| "BIRTH".to_string());
                 }
-                if let Some(source_id) = self.citations.add_source.as_deref()
+                if let Some(source_id) = self.inspector.citations.add_source.as_deref()
                     && !self
+                        .inspector
                         .citations
                         .sources
                         .iter()
                         .any(|source| source.id == source_id)
                 {
-                    self.citations.add_source = None;
+                    self.inspector.citations.add_source = None;
                 }
                 self.load_citation_choices();
             }
             (Err(message), _, _) | (_, Err(message), _) | (_, _, Err(message)) => {
-                self.citations.error = Some(message);
+                self.inspector.citations.error = Some(message);
             }
         }
     }
 
     /// Loads the citations of the source selected for reuse.
     pub(super) fn load_citation_choices(&mut self) {
-        let Some(source_id) = self.citations.add_source.clone() else {
-            self.citations.choices.clear();
-            self.citations.choices_source = None;
+        let Some(source_id) = self.inspector.citations.add_source.clone() else {
+            self.inspector.citations.choices.clear();
+            self.inspector.citations.choices_source = None;
             return;
         };
         match self.app.source_citations(&source_id) {
             Ok(choices) => {
-                self.citations.choices = choices;
-                self.citations.choices_source = Some(source_id);
+                self.inspector.citations.choices = choices;
+                self.inspector.citations.choices_source = Some(source_id);
             }
             Err(message) => {
-                self.citations.choices.clear();
-                self.citations.choices_source = None;
-                self.citations.error = Some(message);
+                self.inspector.citations.choices.clear();
+                self.inspector.citations.choices_source = None;
+                self.inspector.citations.error = Some(message);
             }
         }
     }
@@ -975,27 +990,27 @@ impl TreeWindow {
     /// Refills the buffer whenever the selection changes.
     pub(super) fn sync_inspector_form(&mut self) {
         let selected = self.app.selected_person_id().map(str::to_string);
-        if selected == self.inspected {
+        if selected == self.inspector.inspected {
             return;
         }
-        self.inspected = selected;
-        let person = self.inspected.as_ref().and_then(|person_id| {
+        self.inspector.inspected = selected;
+        let person = self.inspector.inspected.as_ref().and_then(|person_id| {
             self.tree
                 .people
                 .iter()
                 .find(|person| person.id == *person_id)
         });
-        self.inspector = person
+        self.inspector.form = person
             .map(|person| InspectorForm::from_person(person, &self.dates))
             .unwrap_or_default();
-        self.inspector_audit = crate::gui::audit::AuditDraft::default();
-        self.inspector_draft_base = None;
-        if let Some(person_id) = self.inspected.clone()
+        self.inspector.audit = crate::gui::audit::AuditDraft::default();
+        self.inspector.draft_base = None;
+        if let Some(person_id) = self.inspector.inspected.clone()
             && let Ok(Some(draft)) = self.app.person_draft(&person_id)
         {
-            self.inspector = InspectorForm::from_details(&draft.details);
-            self.inspector_audit.stale = draft.stale;
-            self.inspector_draft_base = Some(draft.base_payload);
+            self.inspector.form = InspectorForm::from_details(&draft.details);
+            self.inspector.audit.stale = draft.stale;
+            self.inspector.draft_base = Some(draft.base_payload);
         }
         self.reload_person_privacy();
     }
@@ -1013,28 +1028,29 @@ impl TreeWindow {
         };
         if self.tree_settings.audit_mode {
             let input = self
-                .inspector_audit
+                .inspector
+                .audit
                 .input(self.config.researcher_name.clone());
             if !input.can_commit() {
-                self.inspector_audit.error =
+                self.inspector.audit.error =
                     Some(crate::i18n::tr("audit.explanation_required").to_string());
                 return;
             }
-            let expected = self.inspector_draft_base.clone();
+            let expected = self.inspector.draft_base.clone();
             match self
                 .app
                 .edit_person_audited(&person_id, details, input, expected)
             {
                 Ok(()) => {
-                    self.inspector_audit.clear();
-                    self.inspector_draft_base = None;
+                    self.inspector.audit.clear();
+                    self.inspector.draft_base = None;
                     self.places.loaded = false;
                     self.apply_pending_changes();
                     self.reload_person_privacy();
                 }
                 Err(error) => {
                     let message = error.to_string();
-                    self.inspector_audit.error = Some(message.clone());
+                    self.inspector.audit.error = Some(message.clone());
                     self.app.set_status(UiStatus::Error(message));
                 }
             }
@@ -1042,8 +1058,8 @@ impl TreeWindow {
         }
         match self.app.edit_person(&person_id, details) {
             Ok(()) => {
-                self.inspector_audit.clear();
-                self.inspector_draft_base = None;
+                self.inspector.audit.clear();
+                self.inspector.draft_base = None;
                 self.places.loaded = false;
                 self.apply_pending_changes();
                 self.reload_person_privacy();
@@ -1141,16 +1157,16 @@ impl TreeWindow {
         };
         match self.app.save_person_draft(&person_id, details) {
             Ok(()) => {
-                self.inspector_audit.error = None;
+                self.inspector.audit.error = None;
                 if let Ok(Some(draft)) = self.app.person_draft(&person_id) {
-                    self.inspector_draft_base = Some(draft.base_payload);
-                    self.inspector_audit.stale = draft.stale;
+                    self.inspector.draft_base = Some(draft.base_payload);
+                    self.inspector.audit.stale = draft.stale;
                 }
                 self.app.set_status(UiStatus::success("status.draft_saved"));
             }
             Err(error) => {
                 let message = error.to_string();
-                self.inspector_audit.error = Some(message.clone());
+                self.inspector.audit.error = Some(message.clone());
                 self.app.set_status(UiStatus::Error(message));
             }
         }
@@ -1168,17 +1184,17 @@ impl TreeWindow {
                     .iter()
                     .find(|person| person.id == person_id)
                 {
-                    self.inspector =
+                    self.inspector.form =
                         crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
                 }
-                self.inspector_audit.clear();
-                self.inspector_draft_base = None;
+                self.inspector.audit.clear();
+                self.inspector.draft_base = None;
                 self.app
                     .set_status(UiStatus::success("status.draft_discarded"));
             }
             Err(error) => {
                 let message = error.to_string();
-                self.inspector_audit.error = Some(message.clone());
+                self.inspector.audit.error = Some(message.clone());
                 self.app.set_status(UiStatus::Error(message));
             }
         }
@@ -1192,7 +1208,7 @@ impl TreeWindow {
             .find(|person| person.id == target)
             .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
             .unwrap_or_else(|| "(unnamed)".to_string());
-        self.pending_relation = Some(RelationForm::new(target, kind, &target_label));
+        self.inspector.pending_relation = Some(RelationForm::new(target, kind, &target_label));
     }
 
     pub(super) fn open_relation_with_role(
@@ -1208,7 +1224,7 @@ impl TreeWindow {
             .find(|person| person.id == target)
             .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
             .unwrap_or_else(|| "(unnamed)".to_string());
-        self.pending_relation = Some(inspector::RelationForm::new_with_role(
+        self.inspector.pending_relation = Some(inspector::RelationForm::new_with_role(
             target,
             kind,
             &target_label,
@@ -1217,7 +1233,7 @@ impl TreeWindow {
     }
 
     pub(super) fn show_relation_window(&mut self, ctx: &egui::Context) {
-        let Some(mut form) = self.pending_relation.take() else {
+        let Some(mut form) = self.inspector.pending_relation.take() else {
             return;
         };
         match inspector::relation_window(
@@ -1227,7 +1243,7 @@ impl TreeWindow {
             &self.dates,
             self.tree_settings.surname_first,
         ) {
-            None => self.pending_relation = Some(form),
+            None => self.inspector.pending_relation = Some(form),
             Some(RelationOutcome::Cancel) => {}
             Some(RelationOutcome::Submit) => self.submit_relation(form),
             Some(RelationOutcome::Link(person_id)) => {

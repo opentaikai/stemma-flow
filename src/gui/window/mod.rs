@@ -4,6 +4,7 @@
 mod actions;
 mod canvas_state;
 mod inspector_actions;
+mod inspector_state;
 mod lifecycle;
 mod loading;
 mod panels;
@@ -13,9 +14,7 @@ use loading::loadable;
 
 use super::about;
 use super::advanced_search;
-use super::associations as associations_dialog;
 use super::associations_view;
-use super::citations;
 use super::couples;
 use super::database_tools;
 use super::dataclean as dataclean_ui;
@@ -27,17 +26,11 @@ use super::find_everywhere;
 use super::gazetteer;
 use super::geocode;
 use super::import_report;
-use super::inspector::InspectorForm;
-use super::inspector::ParticipantForm;
-use super::inspector::RelationForm;
 use super::map;
 use super::media;
 use super::media_repair;
 use super::merge as merge_dialog;
-use super::names;
-use super::notes as notes_dialog;
 use super::pedigree;
-use super::person_editor;
 use super::place_clean;
 use super::places;
 use super::print_settings;
@@ -57,11 +50,8 @@ use crate::app::UiStatus;
 use crate::config::AppConfig;
 use crate::db::FamilyTree;
 use crate::db::MarriageInfo;
-use crate::db::associations::AssociationRecord;
 use crate::db::bookmarks::BookmarkPerson;
-use crate::db::facts::PersonFact;
 use crate::db::people::{PersonExtras, VitalDates};
-use crate::db::privacy::PersonPrivacy;
 use crate::db::settings::TreeSettings;
 use crate::gedcom::ImportReport;
 use crate::i18n;
@@ -119,9 +109,6 @@ pub struct TreeWindow {
     pub(super) media_attach: Option<media::MediaAttachState>,
     pub(super) research: research::ResearchState,
     pub(super) task_attach: Option<tasks::TaskAttachState>,
-    pub(super) names: names::NamesState,
-    pub(super) notes: notes_dialog::NotesState,
-    pub(super) person_editor: Option<person_editor::PersonEditor>,
     pub(super) reports: reports::ReportCenter,
     pub(super) print_settings: print_settings::PrintSettingsState,
     pub(super) event_editor: Option<event_editor::EventEditor>,
@@ -129,31 +116,19 @@ pub struct TreeWindow {
     pub(super) fact_types: fact_types::FactTypesState,
     pub(super) sources: sources::SourcesState,
     pub(super) soundex: soundex::SoundexState,
-    pub(super) citations: citations::CitationsState,
     pub(super) repositories: repositories::RepositoriesState,
     pub(super) tree: FamilyTree,
     pub(super) relationship_cache: RefCell<Option<RelationshipCache>>,
     pub(super) dates: HashMap<String, VitalDates>,
     pub(super) extras: HashMap<String, PersonExtras>,
     pub(super) marriages: HashMap<String, MarriageInfo>,
-    pub(super) person_facts: HashMap<String, Vec<PersonFact>>,
-    pub(super) associations: Vec<AssociationRecord>,
-    pub(super) associations_owner: Option<String>,
-    pub(super) pending_association: Option<associations_dialog::AssociationForm>,
     pub(super) tree_settings: TreeSettings,
-    pub(super) person_privacy: Option<PersonPrivacy>,
     pub(super) rows: Vec<PersonRow>,
     pub(super) person_badges: HashMap<String, Vec<PersonBadge>>,
     pub(super) bookmarks: Vec<BookmarkPerson>,
     pub(super) history: NavigationHistory,
     pub(super) pending_history_nav: Option<String>,
-    pub(super) inspector: InspectorForm,
-    pub(super) inspector_audit: crate::gui::audit::AuditDraft,
-    pub(super) inspector_draft_base: Option<String>,
-    pub(super) inspected: Option<String>,
-    pub(super) pending_relation: Option<RelationForm>,
-    pub(super) pending_new_person: Option<super::inspector::NewPersonState>,
-    pub(super) pending_participants: Option<ParticipantForm>,
+    pub(super) inspector: inspector_state::InspectorState,
     pub(super) config: AppConfig,
     pub(super) show_settings: bool,
     pub(super) show_about: bool,
@@ -204,9 +179,6 @@ impl TreeWindow {
             media_attach: None,
             research: research::ResearchState::default(),
             task_attach: None,
-            names: names::NamesState::default(),
-            notes: notes_dialog::NotesState::default(),
-            person_editor: None,
             reports: reports::ReportCenter::default(),
             print_settings: print_settings::PrintSettingsState::default(),
             event_editor: None,
@@ -214,31 +186,19 @@ impl TreeWindow {
             fact_types: fact_types::FactTypesState::default(),
             sources: sources::SourcesState::default(),
             soundex: soundex::SoundexState::default(),
-            citations: citations::CitationsState::default(),
             repositories: repositories::RepositoriesState::default(),
             tree: FamilyTree::default(),
             relationship_cache: RefCell::new(None),
             dates: HashMap::new(),
             extras: HashMap::new(),
             marriages: HashMap::new(),
-            person_facts: HashMap::new(),
-            associations: Vec::new(),
-            associations_owner: None,
-            pending_association: None,
             tree_settings: TreeSettings::default(),
-            person_privacy: None,
             rows: Vec::new(),
             person_badges: HashMap::new(),
             bookmarks: Vec::new(),
             history: NavigationHistory::default(),
             pending_history_nav: None,
-            inspector: InspectorForm::default(),
-            inspector_audit: crate::gui::audit::AuditDraft::default(),
-            inspector_draft_base: None,
-            inspected: None,
-            pending_relation: None,
-            pending_new_person: None,
-            pending_participants: None,
+            inspector: inspector_state::InspectorState::default(),
             config: AppConfig::load(),
             show_settings: false,
             show_about: false,
@@ -472,6 +432,7 @@ mod tests {
     use crate::gui::fact_types::FactTypesEvent;
     use crate::gui::inspector;
     use crate::gui::inspector::InspectorAction;
+    use crate::gui::inspector::RelationForm;
     use crate::gui::inspector::RelationKind;
     use crate::gui::media::MediaEvent;
     use crate::gui::places::PlacesEvent;
@@ -942,6 +903,7 @@ mod tests {
         let merge_id = window.rows[1].id.clone();
         window.open_person_editor(&keep_id);
         window
+            .inspector
             .person_editor
             .as_mut()
             .expect("editor")
@@ -1018,11 +980,14 @@ mod tests {
 
         window.add_person();
 
-        assert!(window.pending_new_person.is_some(), "the dialog is open");
+        assert!(
+            window.inspector.pending_new_person.is_some(),
+            "the dialog is open"
+        );
         assert_eq!(window.rows.len(), before, "nothing is inserted yet");
 
         let details = PersonDetails::new("New", "", "Person", "", "U", None, None);
-        window.pending_new_person = None;
+        window.inspector.pending_new_person = None;
         window.submit_new_person(&details);
 
         assert_eq!(window.rows.len(), before + 1, "the grid sees the new row");
@@ -1065,19 +1030,19 @@ mod tests {
             .to_string();
         window.sync_inspector_form();
         assert!(
-            !window.inspector.to_details().has_name(),
+            !window.inspector.form.to_details().has_name(),
             "the draft starts unnamed"
         );
 
-        let blank = window.inspector.to_details();
+        let blank = window.inspector.form.to_details();
         window.edit_person(&blank);
         assert!(
             matches!(window.app.status(), UiStatus::Error(message) if message.contains("first or last name")),
             "an unnamed draft is rejected"
         );
 
-        window.inspector.given_name = "New".to_string();
-        let named = window.inspector.to_details();
+        window.inspector.form.given_name = "New".to_string();
+        let named = window.inspector.form.to_details();
         window.edit_person(&named);
         assert!(matches!(window.app.status(), UiStatus::Success(_)));
         let person = window
@@ -1155,24 +1120,27 @@ mod tests {
             .expect("citation adds");
 
         window.sync_citations();
-        assert_eq!(window.citations.citations.len(), 1);
-        assert_eq!(window.citations.citations[0].source_title, "Parish Book");
-        assert_eq!(window.citations.citations[0].page, "12");
-        assert_eq!(window.citations.citations[0].usage, 1);
-        assert_eq!(window.citations.sources.len(), 1);
-        assert_eq!(window.citations.targets.len(), 2);
-        assert_eq!(window.citations.targets[0].key, "BIRTH");
-
-        window.citations.add_source = Some(source_id.clone());
-        window.citations.loaded = false;
-        window.sync_citations();
-        assert_eq!(window.citations.choices.len(), 1);
+        assert_eq!(window.inspector.citations.citations.len(), 1);
         assert_eq!(
-            window.citations.choices_source.as_deref(),
+            window.inspector.citations.citations[0].source_title,
+            "Parish Book"
+        );
+        assert_eq!(window.inspector.citations.citations[0].page, "12");
+        assert_eq!(window.inspector.citations.citations[0].usage, 1);
+        assert_eq!(window.inspector.citations.sources.len(), 1);
+        assert_eq!(window.inspector.citations.targets.len(), 2);
+        assert_eq!(window.inspector.citations.targets[0].key, "BIRTH");
+
+        window.inspector.citations.add_source = Some(source_id.clone());
+        window.inspector.citations.loaded = false;
+        window.sync_citations();
+        assert_eq!(window.inspector.citations.choices.len(), 1);
+        assert_eq!(
+            window.inspector.citations.choices_source.as_deref(),
             Some(source_id.as_str())
         );
 
-        let citation_id = window.citations.citations[0].id.clone();
+        let citation_id = window.inspector.citations.citations[0].id.clone();
         window.apply_inspector_action(
             InspectorAction::AttachCitation {
                 citation_id: citation_id.clone(),
@@ -1180,31 +1148,31 @@ mod tests {
             },
             &person_id,
         );
-        window.citations.loaded = false;
+        window.inspector.citations.loaded = false;
         window.sync_citations();
         assert_eq!(
-            window.citations.citations.len(),
+            window.inspector.citations.citations.len(),
             1,
             "the shared citation is grouped into one draft"
         );
-        assert_eq!(window.citations.citations[0].uses.len(), 2);
-        assert_eq!(window.citations.citations[0].usage, 2);
-        assert_eq!(window.citations.choices[0].usage, 2);
+        assert_eq!(window.inspector.citations.citations[0].uses.len(), 2);
+        assert_eq!(window.inspector.citations.citations[0].usage, 2);
+        assert_eq!(window.inspector.citations.choices[0].usage, 2);
 
-        let mut edit = window.citations.citations[0].to_edit();
+        let mut edit = window.inspector.citations.citations[0].to_edit();
         edit.quality_source = Some(SourceQuality::Original);
         window.apply_inspector_action(
             InspectorAction::SaveCitations(Box::new(vec![edit])),
             &person_id,
         );
-        window.citations.loaded = false;
+        window.inspector.citations.loaded = false;
         window.sync_citations();
         assert_eq!(
-            window.citations.citations[0].quality_source,
+            window.inspector.citations.citations[0].quality_source,
             Some(SourceQuality::Original)
         );
 
-        let death_event = window.citations.citations[0]
+        let death_event = window.inspector.citations.citations[0]
             .uses
             .iter()
             .find(|use_| use_.event_type == "DEATH")
@@ -1218,17 +1186,17 @@ mod tests {
             },
             &person_id,
         );
-        window.citations.loaded = false;
+        window.inspector.citations.loaded = false;
         window.sync_citations();
-        assert_eq!(window.citations.citations[0].uses.len(), 1);
-        assert_eq!(window.citations.citations[0].usage, 1);
+        assert_eq!(window.inspector.citations.citations[0].uses.len(), 1);
+        assert_eq!(window.inspector.citations.citations[0].usage, 1);
 
         window.apply_inspector_action(
             InspectorAction::LoadCitationChoices(source_id.clone()),
             &person_id,
         );
         assert_eq!(
-            window.citations.choices_source.as_deref(),
+            window.inspector.citations.choices_source.as_deref(),
             Some(source_id.as_str())
         );
 
@@ -1306,8 +1274,8 @@ mod tests {
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
         window.sync_alternate_names();
-        assert!(window.names.loaded);
-        assert!(window.names.names.is_empty());
+        assert!(window.inspector.names.loaded);
+        assert!(window.inspector.names.names.is_empty());
 
         window.apply_inspector_action(
             InspectorAction::SaveAlternateName(Box::new(crate::db::names::AlternateNameDraft {
@@ -1319,14 +1287,17 @@ mod tests {
             &person_id,
         );
         window.sync_alternate_names();
-        assert_eq!(window.names.names.len(), 1);
-        assert_eq!(window.names.names[0].name_type, "married");
-        assert_eq!(window.names.names[0].display_name(false), "Ada Lovelace");
+        assert_eq!(window.inspector.names.names.len(), 1);
+        assert_eq!(window.inspector.names.names[0].name_type, "married");
+        assert_eq!(
+            window.inspector.names.names[0].display_name(false),
+            "Ada Lovelace"
+        );
 
-        let id = window.names.names[0].id.clone();
+        let id = window.inspector.names.names[0].id.clone();
         window.apply_inspector_action(InspectorAction::DeleteAlternateName(id), &person_id);
         window.sync_alternate_names();
-        assert!(window.names.names.is_empty());
+        assert!(window.inspector.names.names.is_empty());
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -1833,7 +1804,12 @@ mod tests {
 
         assert_eq!(window.app.selected_person_id(), Some(person_id.as_str()));
         assert_eq!(
-            window.person_editor.as_ref().expect("editor").person_id,
+            window
+                .inspector
+                .person_editor
+                .as_ref()
+                .expect("editor")
+                .person_id,
             person_id
         );
 
@@ -1855,7 +1831,11 @@ mod tests {
             ),
             &person_id,
         );
-        let form = window.pending_relation.as_ref().expect("relation form");
+        let form = window
+            .inspector
+            .pending_relation
+            .as_ref()
+            .expect("relation form");
         assert_eq!(form.kind, crate::gui::inspector::RelationKind::Parent);
         assert_eq!(form.role, crate::db::people::ParentRole::Mother);
         assert_eq!(form.details.gender, "F");
@@ -1894,7 +1874,7 @@ mod tests {
         window.sync_inspector_form();
         window.open_person_editor(&ada);
         {
-            let editor = window.person_editor.as_mut().expect("editor");
+            let editor = window.inspector.person_editor.as_mut().expect("editor");
             editor.form.given_name = "Augusta".to_string();
             assert!(editor.is_dirty());
         }
@@ -1902,12 +1882,18 @@ mod tests {
         window.app.set_selected_person(Some(charles.clone()));
         window.sync_inspector_form();
         assert_eq!(
-            window.person_editor.as_ref().expect("editor").person_id,
+            window
+                .inspector
+                .person_editor
+                .as_ref()
+                .expect("editor")
+                .person_id,
             ada,
             "browsing does not retarget the editor"
         );
         assert_eq!(
             window
+                .inspector
                 .person_editor
                 .as_ref()
                 .expect("editor")
@@ -1917,13 +1903,13 @@ mod tests {
             "the draft survives selection changes"
         );
 
-        let mut editor = window.person_editor.take().expect("editor");
+        let mut editor = window.inspector.person_editor.take().expect("editor");
         let details = editor.form.to_details();
         window.apply_editor_action(
             &mut editor,
             crate::gui::inspector::InspectorAction::Save(Box::new(details)),
         );
-        window.person_editor = Some(editor);
+        window.inspector.person_editor = Some(editor);
         let ada_row = window
             .rows
             .iter()
@@ -1937,7 +1923,12 @@ mod tests {
             .expect("Charles row");
         assert_eq!(charles_row.given_name, "Charles");
         assert!(
-            !window.person_editor.as_ref().expect("editor").is_dirty(),
+            !window
+                .inspector
+                .person_editor
+                .as_ref()
+                .expect("editor")
+                .is_dirty(),
             "save clears dirty state"
         );
 
@@ -1972,19 +1963,24 @@ mod tests {
 
         window.app.set_selected_person(Some(ada.clone()));
         window.open_person_editor(&ada);
-        let mut editor = window.person_editor.take().expect("editor");
+        let mut editor = window.inspector.person_editor.take().expect("editor");
         window.apply_editor_action(
             &mut editor,
             crate::gui::inspector::InspectorAction::SwitchEditor(charles.clone()),
         );
-        window.person_editor = Some(editor);
+        window.inspector.person_editor = Some(editor);
         assert_eq!(
-            window.person_editor.as_ref().expect("editor").person_id,
+            window
+                .inspector
+                .person_editor
+                .as_ref()
+                .expect("editor")
+                .person_id,
             charles
         );
         assert_eq!(window.app.selected_person_id(), Some(charles.as_str()));
 
-        let mut editor = window.person_editor.take().expect("editor");
+        let mut editor = window.inspector.person_editor.take().expect("editor");
         editor.form.given_name = "Changed".to_string();
         window.apply_editor_action(
             &mut editor,
@@ -2003,7 +1999,7 @@ mod tests {
             Some(charles.as_str()),
             "selection follows only committed switches"
         );
-        window.person_editor = Some(editor);
+        window.inspector.person_editor = Some(editor);
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -2023,6 +2019,7 @@ mod tests {
         let ids: Vec<String> = window.rows.iter().map(|row| row.id.clone()).collect();
         window.open_person_editor(&ids[0]);
         window
+            .inspector
             .person_editor
             .as_mut()
             .expect("editor")
@@ -2030,7 +2027,7 @@ mod tests {
             .given_name = "Changed".to_string();
         window.open_person_editor(&ids[1]);
 
-        let editor = window.person_editor.as_ref().expect("editor");
+        let editor = window.inspector.person_editor.as_ref().expect("editor");
         assert_eq!(editor.person_id, ids[0], "switch waits for confirmation");
         assert_eq!(
             editor.prompt,
@@ -3834,7 +3831,7 @@ mod tests {
             .clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_associations();
-        assert!(window.associations.is_empty());
+        assert!(window.inspector.associations.is_empty());
 
         let mut draft = crate::db::associations::AssociationDraft::new(person_id.clone());
         draft.associate_id = associate_id;
@@ -3843,21 +3840,24 @@ mod tests {
             .app
             .save_association(&draft)
             .expect("association saves");
-        window.associations_owner = None;
+        window.inspector.associations_owner = None;
         window.sync_associations();
 
-        assert_eq!(window.associations.len(), 1);
-        assert_eq!(window.associations[0].relationship, "Friend");
-        assert_eq!(window.associations[0].associate_name, "Charles Babbage");
+        assert_eq!(window.inspector.associations.len(), 1);
+        assert_eq!(window.inspector.associations[0].relationship, "Friend");
+        assert_eq!(
+            window.inspector.associations[0].associate_name,
+            "Charles Babbage"
+        );
 
-        let id = window.associations[0].id.clone();
+        let id = window.inspector.associations[0].id.clone();
         window
             .app
             .delete_association(&id)
             .expect("association deletes");
-        window.associations_owner = None;
+        window.inspector.associations_owner = None;
         window.sync_associations();
-        assert!(window.associations.is_empty());
+        assert!(window.inspector.associations.is_empty());
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -3874,18 +3874,21 @@ mod tests {
         let owner = crate::db::notes::NoteOwner::Person(person_id.clone());
 
         window.open_notes(owner.clone(), "Notes — Ada King".to_string());
-        assert!(window.notes.notes.is_empty());
-        assert_eq!(window.notes.target.as_ref(), Some(&owner));
+        assert!(window.inspector.notes.notes.is_empty());
+        assert_eq!(window.inspector.notes.target.as_ref(), Some(&owner));
 
         window
             .app
             .add_note(&owner, "First line\nSecond line")
             .expect("note saves");
         window.open_notes(owner.clone(), "Notes — Ada King".to_string());
-        assert_eq!(window.notes.notes.len(), 1);
-        assert_eq!(window.notes.notes[0].body, "First line\nSecond line");
+        assert_eq!(window.inspector.notes.notes.len(), 1);
+        assert_eq!(
+            window.inspector.notes.notes[0].body,
+            "First line\nSecond line"
+        );
 
-        let note_id = window.notes.notes[0].id.clone();
+        let note_id = window.inspector.notes.notes[0].id.clone();
         window.app.delete_note(&note_id).expect("note deletes");
         assert!(window.app.list_notes(&owner).expect("list").is_empty());
 
@@ -3906,15 +3909,26 @@ mod tests {
         let person_id = window.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
-        let privacy = window.person_privacy.as_ref().expect("privacy loads");
+        let privacy = window
+            .inspector
+            .person_privacy
+            .as_ref()
+            .expect("privacy loads");
         assert!(privacy.auto_living);
         assert!(!privacy.private);
         let event_id = privacy.events[0].event_id.clone();
 
         window.apply_inspector_action(InspectorAction::SetPersonPrivate(true), &person_id);
-        assert!(window.person_privacy.as_ref().expect("privacy").private);
+        assert!(
+            window
+                .inspector
+                .person_privacy
+                .as_ref()
+                .expect("privacy")
+                .private
+        );
         window.apply_inspector_action(InspectorAction::SetLivingOverride(Some(false)), &person_id);
-        let privacy = window.person_privacy.as_ref().expect("privacy");
+        let privacy = window.inspector.person_privacy.as_ref().expect("privacy");
         assert!(privacy.auto_living);
         assert!(!privacy.effective_living);
         window.apply_inspector_action(
@@ -3926,6 +3940,7 @@ mod tests {
         );
         assert!(
             window
+                .inspector
                 .person_privacy
                 .as_ref()
                 .expect("privacy")
@@ -3964,14 +3979,14 @@ mod tests {
             .expect("Bo")
             .id
             .clone();
-        let ada_facts = window.person_facts.get(&ada).expect("Ada facts");
+        let ada_facts = window.inspector.person_facts.get(&ada).expect("Ada facts");
         let birth = ada_facts
             .iter()
             .find(|fact| fact.event_type == "BIRTH")
             .expect("birth with witness");
         assert_eq!(birth.participants.len(), 1);
         assert_eq!(birth.participants[0].role_label, "Godparent");
-        let bo_facts = window.person_facts.get(&bo).expect("Bo facts");
+        let bo_facts = window.inspector.person_facts.get(&bo).expect("Bo facts");
         assert_eq!(bo_facts.len(), 1);
         assert_eq!(bo_facts[0].role.as_deref(), Some("Godparent"));
         assert_eq!(bo_facts[0].principal.as_deref(), Some("Ada King"));
@@ -3980,6 +3995,7 @@ mod tests {
         window.app.set_selected_person(Some(ada.clone()));
         window.apply_inspector_action(InspectorAction::EditParticipants(event_id.clone()), &ada);
         let form = window
+            .inspector
             .pending_participants
             .as_ref()
             .expect("participant editor opens");
@@ -4003,6 +4019,7 @@ mod tests {
         let window = TreeWindow::new(app, None);
         let person_id = window.rows.first().expect("one person").id.clone();
         let facts = window
+            .inspector
             .person_facts
             .get(&person_id)
             .expect("facts loaded for the person");
@@ -4032,8 +4049,8 @@ mod tests {
         let person_id = window.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
-        window.inspector.birth_place = "Uppsala".to_string();
-        let details = window.inspector.to_details();
+        window.inspector.form.birth_place = "Uppsala".to_string();
+        let details = window.inspector.form.to_details();
         window.edit_person(&details);
         window.reload_places();
         assert_eq!(window.places.places.len(), 1);
@@ -4053,7 +4070,7 @@ mod tests {
         assert_eq!(window.app.selected_person_id(), Some(person_id.as_str()));
         assert_eq!(window.tab, crate::gui::tabs::AppTab::Places);
         window.sync_inspector_form();
-        assert_eq!(window.inspector.given_name, "Johan");
+        assert_eq!(window.inspector.form.given_name, "Johan");
 
         window.places.draft.name = "Uppsala, Sweden".to_string();
         let draft = window.places.draft.to_draft().expect("draft parses");
@@ -4062,7 +4079,7 @@ mod tests {
         assert_eq!(window.places.places[0].name, "Uppsala, Sweden");
         window.sync_inspector_form();
         assert_eq!(
-            window.inspector.birth_place, "Uppsala, Sweden",
+            window.inspector.form.birth_place, "Uppsala, Sweden",
             "the inspector reloads the renamed place"
         );
 
@@ -4072,7 +4089,7 @@ mod tests {
         assert!(!window.places.editing);
         window.sync_inspector_form();
         assert!(
-            window.inspector.birth_place.is_empty(),
+            window.inspector.form.birth_place.is_empty(),
             "deleting the place clears the event place"
         );
 
@@ -4093,8 +4110,8 @@ mod tests {
         let person_id = window.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
-        window.inspector.birth_place = "Uppsala".to_string();
-        let details = window.inspector.to_details();
+        window.inspector.form.birth_place = "Uppsala".to_string();
+        let details = window.inspector.form.to_details();
         window.edit_person(&details);
         window.reload_places();
 
@@ -4127,7 +4144,7 @@ mod tests {
         assert_eq!(record.description.as_deref(), Some("Moved into the parish"));
         assert!(record.private);
         window.sync_inspector_form();
-        assert_eq!(window.inspector.birth, "3 MAR 1851");
+        assert_eq!(window.inspector.form.birth, "3 MAR 1851");
 
         window.apply_places_event(PlacesEvent::EditEvent(event_id));
         let editor = window.event_editor.take().expect("editor reopens");
@@ -4214,8 +4231,8 @@ mod tests {
         for (person_id, place) in [(&ada, "Uppsala"), (&bo, "Lund")] {
             window.app.set_selected_person(Some(person_id.clone()));
             window.sync_inspector_form();
-            window.inspector.birth_place = place.to_string();
-            let details = window.inspector.to_details();
+            window.inspector.form.birth_place = place.to_string();
+            let details = window.inspector.form.to_details();
             window.edit_person(&details);
         }
         window.reload_places();
@@ -4484,14 +4501,20 @@ mod tests {
         assert_eq!(window.sources.selected.as_deref(), Some(target_id.as_str()));
         assert_eq!(window.sources.draft.title, "Target");
         assert!(!window.sources.merge_open);
-        assert!(!window.citations.loaded, "the inspector reloads citations");
+        assert!(
+            !window.inspector.citations.loaded,
+            "the inspector reloads citations"
+        );
         assert!(matches!(window.app.status(), UiStatus::Success(_)));
 
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_citations();
-        assert_eq!(window.citations.citations.len(), 1);
-        assert_eq!(window.citations.citations[0].source_title, "Target");
-        assert_eq!(window.citations.citations[0].page, "12");
+        assert_eq!(window.inspector.citations.citations.len(), 1);
+        assert_eq!(
+            window.inspector.citations.citations[0].source_title,
+            "Target"
+        );
+        assert_eq!(window.inspector.citations.citations[0].page, "12");
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -4563,12 +4586,12 @@ mod tests {
         let person_id = window.rows.first().expect("one imported person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
-        assert_eq!(window.inspector.given_name, "Johan", "buffer synced");
+        assert_eq!(window.inspector.form.given_name, "Johan", "buffer synced");
 
-        window.inspector.given_name = "Hans".to_string();
-        window.inspector.birth = "1870".to_string();
-        window.inspector.birth_place = "Cuckfield".to_string();
-        let details = window.inspector.to_details();
+        window.inspector.form.given_name = "Hans".to_string();
+        window.inspector.form.birth = "1870".to_string();
+        window.inspector.form.birth_place = "Cuckfield".to_string();
+        let details = window.inspector.form.to_details();
         window.edit_person(&details);
 
         let row = window.rows.first().expect("the row survived");
@@ -4760,9 +4783,9 @@ mod tests {
                 .is_empty(),
             "a missing explanation writes nothing"
         );
-        assert!(window.inspector_audit.error.is_some());
+        assert!(window.inspector.audit.error.is_some());
 
-        window.inspector_audit.explanation = "fixed the given name".to_string();
+        window.inspector.audit.explanation = "fixed the given name".to_string();
         window.edit_person(&details);
         let (rows, total) = window.app.load_audit_logs(&filter, None).expect("logs");
         assert_eq!(total, 1);
@@ -4795,7 +4818,7 @@ mod tests {
         window.sync_inspector_form();
 
         let details = PersonDetails::new("Augusta", "", "King", "", "F", None, None);
-        window.inspector_audit.explanation = "fixed the given name".to_string();
+        window.inspector.audit.explanation = "fixed the given name".to_string();
         window.app.set_busy_for_test(true);
         window.edit_person(&details);
 
