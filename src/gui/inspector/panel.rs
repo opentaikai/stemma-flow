@@ -156,3 +156,6 @@ pub(super) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
             body(ui);
         });
 }
+
+#[cfg(test)]
+mod tests;
