@@ -469,7 +469,7 @@ impl TreeWindow {
         self.pedigree.family_id = Some(family_id.to_string());
         self.tab = tabs::AppTab::Graph;
         self.rebuild_scene_layout();
-        self.pending_framing = true;
+        self.canvas.pending_framing = true;
     }
 
     pub(super) fn associations_tab(&mut self, ui: &mut Ui) {
@@ -3583,12 +3583,14 @@ impl TreeWindow {
         self.app.set_selected_person(Some(person_id.to_string()));
         self.tab = tabs::AppTab::Graph;
         if let Some(node) = self
+            .canvas
             .scene
             .nodes
             .iter()
             .find(|node| node.person_id == person_id)
         {
-            self.viewport.pan = pan_centering(node.bounds.center(), self.viewport.zoom);
+            self.canvas.viewport.pan =
+                pan_centering(node.bounds.center(), self.canvas.viewport.zoom);
         }
     }
 

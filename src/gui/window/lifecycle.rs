@@ -7,7 +7,7 @@ use crate::db::MarriageInfo;
 use crate::db::facts::PersonFact;
 use crate::db::people::{PersonExtras, VitalDates};
 use crate::db::settings::TreeSettings;
-use crate::gui::connectors::{ConnectorCache, paint_connectors};
+use crate::gui::connectors::paint_connectors;
 use crate::gui::inspector;
 use crate::gui::layout;
 use crate::gui::layout::build_pedigree_scene;
@@ -21,7 +21,6 @@ use crate::model::family_view::{candidate_families, family_tree};
 use egui::Align2;
 use egui::FontId;
 use egui::PointerButton;
-use egui::Rect;
 use egui::Sense;
 use egui::Ui;
 use egui::Vec2;
@@ -195,7 +194,7 @@ impl TreeWindow {
         self.reload_person_privacy();
         self.tree_revision = self.tree_revision.wrapping_add(1);
         *self.relationship_cache.borrow_mut() = None;
-        layout::relabel_scene(&mut self.scene, &self.tree, surname_first);
+        layout::relabel_scene(&mut self.canvas.scene, &self.tree, surname_first);
     }
 
     fn refresh_group_member_counts(&mut self) {
@@ -214,7 +213,7 @@ impl TreeWindow {
     /// refreshes the watch-list rows and queues a re-centre of the viewport.
     pub(super) fn reload_scene(&mut self) {
         self.reload_data(true);
-        self.pending_framing = true;
+        self.canvas.pending_framing = true;
     }
 
     fn reload_data(&mut self, layout_changed: bool) {
@@ -325,7 +324,7 @@ impl TreeWindow {
             self.rebuild_scene_layout();
         } else {
             layout::relabel_scene(
-                &mut self.scene,
+                &mut self.canvas.scene,
                 &self.tree,
                 self.tree_settings.surname_first,
             );
@@ -338,7 +337,7 @@ impl TreeWindow {
         match self.pedigree.mode {
             pedigree::GraphMode::All => {
                 let scene = layout::build_scene(&self.tree, surname_first);
-                self.replace_scene(scene);
+                self.canvas.replace_scene(scene);
             }
             pedigree::GraphMode::Pedigree => match self.pedigree.root_id.as_deref() {
                 Some(root) if self.tree.people.iter().any(|person| person.id == root) => {
@@ -348,9 +347,9 @@ impl TreeWindow {
                         self.pedigree.generations.levels(),
                         surname_first,
                     );
-                    self.replace_scene(scene);
+                    self.canvas.replace_scene(scene);
                 }
-                _ => self.replace_scene(super::loading::empty_scene()),
+                _ => self.canvas.replace_scene(super::loading::empty_scene()),
             },
             pedigree::GraphMode::Family => match self.pedigree.family_root_id.as_deref() {
                 Some(root) if self.tree.people.iter().any(|person| person.id == root) => {
@@ -367,9 +366,9 @@ impl TreeWindow {
                     let filtered =
                         family_tree(&self.tree, root, self.pedigree.family_id.as_deref());
                     let scene = layout::build_scene(&filtered, surname_first);
-                    self.replace_scene(scene);
+                    self.canvas.replace_scene(scene);
                 }
-                _ => self.replace_scene(super::loading::empty_scene()),
+                _ => self.canvas.replace_scene(super::loading::empty_scene()),
             },
             pedigree::GraphMode::Descendants => match self.pedigree.descendant_root_id.as_deref() {
                 Some(root) if self.tree.people.iter().any(|person| person.id == root) => {
@@ -379,26 +378,11 @@ impl TreeWindow {
                         self.pedigree.descendant_generations.levels(),
                     );
                     let scene = layout::build_scene(&filtered, surname_first);
-                    self.replace_scene(scene);
+                    self.canvas.replace_scene(scene);
                 }
-                _ => self.replace_scene(super::loading::empty_scene()),
+                _ => self.canvas.replace_scene(super::loading::empty_scene()),
             },
         }
-    }
-
-    fn replace_scene(&mut self, mut scene: crate::gui::layout::TreeScene) {
-        self.connectors = ConnectorCache::new(&scene);
-        if let Some(bounds) = self.connectors.bounds() {
-            scene.bounds = scene.bounds.union(bounds);
-        }
-        self.scene = scene;
-    }
-
-    /// Scales and centres the whole loaded scene inside `viewport_rect`
-    /// once per reload, so even a very wide tree opens fully visible
-    /// instead of showing a small slice at 1:1.
-    pub(super) fn fit_scene(&mut self, viewport_rect: Rect) {
-        self.viewport.fit_to(self.scene.bounds, viewport_rect);
     }
 
     pub(super) fn canvas(&mut self, ui: &mut Ui) {
@@ -468,7 +452,7 @@ impl TreeWindow {
             descendant_root_label.as_deref(),
         ) {
             self.rebuild_scene_layout();
-            self.pending_framing = true;
+            self.canvas.pending_framing = true;
         }
         ui.separator();
         let (response, painter) =
@@ -478,9 +462,9 @@ impl TreeWindow {
             return;
         }
 
-        if self.pending_framing {
-            self.fit_scene(viewport_rect);
-            self.pending_framing = false;
+        if self.canvas.pending_framing {
+            self.canvas.fit_scene(viewport_rect);
+            self.canvas.pending_framing = false;
         }
 
         let (scroll_y, pointer_pos) =
@@ -488,27 +472,29 @@ impl TreeWindow {
         if response.hovered()
             && let Some(cursor) = pointer_pos
         {
-            self.viewport
+            self.canvas
+                .viewport
                 .apply_scroll_y(scroll_y, cursor, viewport_rect);
         }
 
         if response.drag_started_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
         {
-            let canvas_pos = self.viewport.screen_to_canvas(pos, viewport_rect);
-            self.drag_started_on_node = hit_test(&self.scene, canvas_pos).is_some();
+            let canvas_pos = self.canvas.viewport.screen_to_canvas(pos, viewport_rect);
+            self.canvas.drag_started_on_node = hit_test(&self.canvas.scene, canvas_pos).is_some();
         }
 
         let pointer_delta = ui.input(|i| i.pointer.delta());
-        let pans = (response.dragged_by(PointerButton::Primary) && !self.drag_started_on_node)
+        let pans = (response.dragged_by(PointerButton::Primary)
+            && !self.canvas.drag_started_on_node)
             || response.dragged_by(PointerButton::Middle);
         if pans && pointer_delta != Vec2::ZERO {
-            self.viewport.pan_by(pointer_delta);
+            self.canvas.viewport.pan_by(pointer_delta);
         }
 
         let hit = response.interact_pointer_pos().and_then(|pos| {
-            let canvas_pos = self.viewport.screen_to_canvas(pos, viewport_rect);
-            hit_test(&self.scene, canvas_pos).map(|node| node.person_id.clone())
+            let canvas_pos = self.canvas.viewport.screen_to_canvas(pos, viewport_rect);
+            hit_test(&self.canvas.scene, canvas_pos).map(|node| node.person_id.clone())
         });
         match canvas_click_action(
             response.double_clicked(),
@@ -523,17 +509,22 @@ impl TreeWindow {
             None => {}
         }
 
-        paint_connectors(&painter, &self.connectors, &self.viewport, viewport_rect);
+        paint_connectors(
+            &painter,
+            &self.canvas.connectors,
+            &self.canvas.viewport,
+            viewport_rect,
+        );
         paint_nodes(
             &painter,
-            &self.scene,
-            &self.viewport,
+            &self.canvas.scene,
+            &self.canvas.viewport,
             viewport_rect,
             self.app.selected_person_id(),
             &self.person_badges,
         );
 
-        if self.scene.nodes.is_empty() {
+        if self.canvas.scene.nodes.is_empty() {
             let hint = match self.pedigree.mode {
                 pedigree::GraphMode::Pedigree => crate::i18n::tr("pedigree.no_root"),
                 pedigree::GraphMode::Family => crate::i18n::tr("family.no_root"),
