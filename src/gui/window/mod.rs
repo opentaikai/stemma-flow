@@ -10,39 +10,26 @@ mod reports;
 use loading::{empty_scene, loadable};
 
 use super::about;
-use super::administrative_lists;
 use super::advanced_search;
-use super::ahnentafel_list;
 use super::associations as associations_dialog;
 use super::associations_view;
-use super::audit_report;
-use super::calendar_report;
 use super::canvas::ViewportState;
 use super::citations;
-use super::cleanup_report;
 use super::connectors::ConnectorCache;
 use super::couples;
 use super::database_tools;
 use super::dataclean as dataclean_ui;
 use super::date_calculator;
-use super::descendant_list;
 use super::event_editor;
 use super::fact_types;
-use super::family_book;
-use super::family_sheet;
-use super::fan_chart;
 use super::file_prompt;
 use super::find_everywhere;
 use super::gazetteer;
 use super::geocode;
-use super::hourglass_chart;
 use super::import_report;
-use super::individual_list;
-use super::individual_summary;
 use super::inspector::InspectorForm;
 use super::inspector::ParticipantForm;
 use super::inspector::RelationForm;
-use super::kinship_report;
 use super::layout::TreeScene;
 use super::map;
 use super::media;
@@ -51,28 +38,21 @@ use super::merge as merge_dialog;
 use super::names;
 use super::notes as notes_dialog;
 use super::pedigree;
-use super::pedigree_chart;
 use super::person_editor;
-use super::photo_tree;
 use super::place_clean;
 use super::places;
 use super::print_settings;
 use super::relationship_calculator;
 use super::repositories;
 use super::research;
-use super::scrapbook;
 use super::search_replace;
 use super::settings;
-use super::share_bundle;
 use super::soundex;
 use super::sources;
 use super::tabs;
 use super::tasks;
-use super::timeline;
-use super::wall_chart;
 use super::watchlist;
 use super::watchlist::PersonRow;
-use super::website_export;
 use crate::app::StemmaApp;
 use crate::app::UiStatus;
 use crate::config::AppConfig;
@@ -147,26 +127,7 @@ pub struct TreeWindow {
     pub(super) names: names::NamesState,
     pub(super) notes: notes_dialog::NotesState,
     pub(super) person_editor: Option<person_editor::PersonEditor>,
-    pub(super) photo_tree: photo_tree::PhotoTreeState,
-    pub(super) scrapbook: scrapbook::ScrapbookState,
-    pub(super) pedigree_chart: pedigree_chart::PedigreeChartState,
-    pub(super) family_sheet: family_sheet::FamilySheetState,
-    pub(super) family_book: family_book::FamilyBookState,
-    pub(super) website_export: website_export::WebsiteExportState,
-    pub(super) share_bundle: share_bundle::ShareBundleState,
-    pub(super) individual_summary: individual_summary::IndividualSummaryState,
-    pub(super) individual_list: individual_list::IndividualListState,
-    pub(super) ahnentafel_list: ahnentafel_list::AhnentafelListState,
-    pub(super) descendant_list: descendant_list::DescendantListState,
-    pub(super) kinship_report: kinship_report::KinshipReportState,
-    pub(super) calendar_report: calendar_report::CalendarReportState,
-    pub(super) timeline: timeline::TimelineState,
-    pub(super) administrative_lists: administrative_lists::AdministrativeListsState,
-    pub(super) cleanup_report: cleanup_report::CleanupReportState,
-    pub(super) audit_report: audit_report::AuditReportState,
-    pub(super) fan_chart: fan_chart::FanChartState,
-    pub(super) hourglass_chart: hourglass_chart::HourglassChartState,
-    pub(super) wall_chart: wall_chart::WallChartState,
+    pub(super) reports: reports::ReportCenter,
     pub(super) print_settings: print_settings::PrintSettingsState,
     pub(super) event_editor: Option<event_editor::EventEditor>,
     pub(super) pedigree: pedigree::PedigreeState,
@@ -255,26 +216,7 @@ impl TreeWindow {
             names: names::NamesState::default(),
             notes: notes_dialog::NotesState::default(),
             person_editor: None,
-            photo_tree: photo_tree::PhotoTreeState::default(),
-            scrapbook: scrapbook::ScrapbookState::default(),
-            pedigree_chart: pedigree_chart::PedigreeChartState::default(),
-            family_sheet: family_sheet::FamilySheetState::default(),
-            family_book: family_book::FamilyBookState::default(),
-            website_export: website_export::WebsiteExportState::default(),
-            share_bundle: share_bundle::ShareBundleState::default(),
-            individual_summary: individual_summary::IndividualSummaryState::default(),
-            individual_list: individual_list::IndividualListState::default(),
-            ahnentafel_list: ahnentafel_list::AhnentafelListState::default(),
-            descendant_list: descendant_list::DescendantListState::default(),
-            kinship_report: kinship_report::KinshipReportState::default(),
-            calendar_report: calendar_report::CalendarReportState::default(),
-            timeline: timeline::TimelineState::default(),
-            administrative_lists: administrative_lists::AdministrativeListsState::default(),
-            cleanup_report: cleanup_report::CleanupReportState::default(),
-            audit_report: audit_report::AuditReportState::default(),
-            fan_chart: fan_chart::FanChartState::default(),
-            hourglass_chart: hourglass_chart::HourglassChartState::default(),
-            wall_chart: wall_chart::WallChartState::default(),
+            reports: reports::ReportCenter::default(),
             print_settings: print_settings::PrintSettingsState::default(),
             event_editor: None,
             pedigree: pedigree::PedigreeState::default(),
@@ -715,6 +657,35 @@ mod tests {
             "switching databases reloads without a generation bump"
         );
         assert_eq!(window.seen_db, Some(db_two.clone()));
+
+        let _ = std::fs::remove_file(&db_one);
+        let _ = std::fs::remove_file(&db_two);
+    }
+
+    #[test]
+    fn switching_trees_closes_report_dialogs() {
+        let db_one = temp_path("db");
+        let db_two = temp_path("db");
+        import_people(
+            &db_one,
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Johan /Ahlberg/\n0 TRLR\n",
+        );
+        import_people(&db_two, "0 HEAD\n0 @I1@ INDI\n1 NAME Anna /Berg/\n0 TRLR\n");
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_one);
+        let mut window = TreeWindow::new(app, None);
+
+        window.reports.photo_tree.open = true;
+        window.reports.fan_chart.open = true;
+        window.reports.wall_chart.open = true;
+
+        window.app.activate_tree(&db_two);
+        window.sync_scene();
+
+        assert!(!window.reports.photo_tree.open, "photo tree must close");
+        assert!(!window.reports.fan_chart.open, "fan chart must close");
+        assert!(!window.reports.wall_chart.open, "wall chart must close");
 
         let _ = std::fs::remove_file(&db_one);
         let _ = std::fs::remove_file(&db_two);
@@ -3350,9 +3321,9 @@ mod tests {
             })
             .expect("media");
         window.open_wall_chart();
-        assert_eq!(window.wall_chart.media.len(), 1);
-        assert_eq!(window.wall_chart.media[0].label, "Garden");
-        assert_eq!(window.wall_chart.media[0].path, image);
+        assert_eq!(window.reports.wall_chart.media.len(), 1);
+        assert_eq!(window.reports.wall_chart.media[0].label, "Garden");
+        assert_eq!(window.reports.wall_chart.media[0].path, image);
 
         let with_background = window
             .build_wall_chart_report(
