@@ -207,10 +207,10 @@ impl TreeWindow {
         let events = watchlist::show(
             ui,
             &mut self.watch,
-            &self.rows,
+            &self.session.rows,
             self.app.selected_person_id(),
             &self.config.people_columns,
-            self.tree_settings.root_person_id.as_deref(),
+            self.session.tree_settings.root_person_id.as_deref(),
         );
         for event in events {
             self.apply_watch_event(event);
@@ -329,7 +329,7 @@ impl TreeWindow {
             Some(SearchReplaceEvent::Preview(request)) => {
                 match self
                     .app
-                    .preview_search_replace(&request, self.tree_settings.surname_first)
+                    .preview_search_replace(&request, self.session.tree_settings.surname_first)
                 {
                     Ok(plan) => self.search_replace.set_plan(plan),
                     Err(error) => self.search_replace.error = Some(error),
@@ -382,7 +382,7 @@ impl TreeWindow {
         }
         match self
             .app
-            .find_everywhere(&query, self.tree_settings.surname_first)
+            .find_everywhere(&query, self.session.tree_settings.surname_first)
         {
             Ok(results) => {
                 self.find.submitted_query = query;
@@ -447,6 +447,7 @@ impl TreeWindow {
 
     pub(super) fn open_couple_family(&mut self, family_id: &str) {
         let Some(family) = self
+            .session
             .tree
             .families
             .iter()
@@ -469,7 +470,7 @@ impl TreeWindow {
         if !self.association_view.loaded {
             match self
                 .app
-                .list_all_associations(self.tree_settings.surname_first)
+                .list_all_associations(self.session.tree_settings.surname_first)
             {
                 Ok(rows) => {
                     self.association_rows = rows;
@@ -613,7 +614,7 @@ impl TreeWindow {
                 for group in &mut groups {
                     if let Some(rule) = &group.rule {
                         group.member_count =
-                            crate::gui::groups::rule_members(&self.rows, rule).len() as i64;
+                            crate::gui::groups::rule_members(&self.session.rows, rule).len() as i64;
                     }
                 }
                 groups
@@ -644,13 +645,13 @@ impl TreeWindow {
             return;
         };
         let person_ids: Vec<String> = match &group.rule {
-            Some(rule) => crate::gui::groups::rule_members(&self.rows, rule)
+            Some(rule) => crate::gui::groups::rule_members(&self.session.rows, rule)
                 .into_iter()
                 .map(|member| member.person_id)
                 .collect(),
             None => match self
                 .app
-                .list_group_members(&group.id, self.tree_settings.surname_first)
+                .list_group_members(&group.id, self.session.tree_settings.surname_first)
             {
                 Ok(members) => members.into_iter().map(|member| member.person_id).collect(),
                 Err(message) => {
@@ -758,7 +759,8 @@ impl TreeWindow {
     pub(super) fn load_place_draft(&mut self, id: &str) {
         match (
             self.app.load_place(id),
-            self.app.place_usage(id, self.tree_settings.surname_first),
+            self.app
+                .place_usage(id, self.session.tree_settings.surname_first),
         ) {
             (Ok(Some(record)), Ok(usage)) => {
                 self.places.selected = Some(id.to_string());
@@ -839,9 +841,9 @@ impl TreeWindow {
         if let Some(event) = research_ui::show(
             ui,
             &mut self.research,
-            &self.tree.people,
-            self.tree_settings.surname_first,
-            &self.rows,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
+            &self.session.rows,
         ) {
             self.apply_research_event(event);
         }
@@ -869,7 +871,7 @@ impl TreeWindow {
         match (
             self.app.load_task(id),
             self.app
-                .list_task_links(id, self.tree_settings.surname_first),
+                .list_task_links(id, self.session.tree_settings.surname_first),
         ) {
             (Ok(Some(record)), Ok(links)) => {
                 self.research.tasks.selected = Some(id.to_string());
@@ -897,7 +899,7 @@ impl TreeWindow {
                 for group in &mut groups {
                     if let Some(rule) = &group.rule {
                         group.member_count =
-                            crate::gui::groups::rule_members(&self.rows, rule).len() as i64;
+                            crate::gui::groups::rule_members(&self.session.rows, rule).len() as i64;
                     }
                 }
                 self.research.groups.groups = groups;
@@ -919,12 +921,12 @@ impl TreeWindow {
             Ok(Some(record)) => {
                 let members = self
                     .app
-                    .list_group_members(id, self.tree_settings.surname_first)
+                    .list_group_members(id, self.session.tree_settings.surname_first)
                     .unwrap_or_default();
                 let rule_members = record
                     .rule
                     .as_ref()
-                    .map(|rule| crate::gui::groups::rule_members(&self.rows, rule))
+                    .map(|rule| crate::gui::groups::rule_members(&self.session.rows, rule))
                     .unwrap_or_default();
                 self.research.groups.selected = Some(id.to_string());
                 self.research.groups.draft = task_ui_group_edit(&record);
@@ -971,13 +973,17 @@ impl TreeWindow {
             None
         };
         let members = match &rule {
-            Some(criteria) => crate::gui::groups::rule_members(&self.rows, criteria),
+            Some(criteria) => crate::gui::groups::rule_members(&self.session.rows, criteria),
             None => self.research.groups.members.clone(),
         };
         let members = members
             .into_iter()
             .map(|member| {
-                let row = self.rows.iter().find(|row| row.id == member.person_id);
+                let row = self
+                    .session
+                    .rows
+                    .iter()
+                    .find(|row| row.id == member.person_id);
                 crate::report::group_roster::GroupRosterMember {
                     name: member.name,
                     birth: row.and_then(|row| row.birth.clone()).unwrap_or_default(),
@@ -1018,8 +1024,11 @@ impl TreeWindow {
     pub(super) fn reload_problems(&mut self) {
         match self.app.list_problem_dismissals() {
             Ok(dismissed) => {
-                let alerts =
-                    crate::model::problems::detect(&self.tree, &self.dates, &self.marriages);
+                let alerts = crate::model::problems::detect(
+                    &self.session.tree,
+                    &self.session.dates,
+                    &self.session.marriages,
+                );
                 self.research.problems.alerts = alerts;
                 self.research.problems.dismissed = dismissed;
                 self.research.problems.error = None;
@@ -1150,15 +1159,19 @@ impl TreeWindow {
     }
 
     pub(super) fn reload_bookmarks(&mut self) {
-        match self.app.list_bookmarks(self.tree_settings.surname_first) {
-            Ok(bookmarks) => self.bookmarks = bookmarks,
+        match self
+            .app
+            .list_bookmarks(self.session.tree_settings.surname_first)
+        {
+            Ok(bookmarks) => self.session.bookmarks = bookmarks,
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
     }
 
     pub(super) fn selected_is_bookmarked(&self) -> bool {
         self.app.selected_person_id().is_some_and(|id| {
-            self.bookmarks
+            self.session
+                .bookmarks
                 .iter()
                 .any(|bookmark| bookmark.person_id == id)
         })
@@ -1192,28 +1205,28 @@ impl TreeWindow {
     }
 
     pub(super) fn navigate_back(&mut self) {
-        if let Some(person_id) = self.history.back().map(str::to_string) {
-            self.pending_history_nav = Some(person_id.clone());
+        if let Some(person_id) = self.session.history.back().map(str::to_string) {
+            self.session.pending_history_nav = Some(person_id.clone());
             self.focus_person(&person_id);
         }
     }
 
     pub(super) fn navigate_forward(&mut self) {
-        if let Some(person_id) = self.history.forward().map(str::to_string) {
-            self.pending_history_nav = Some(person_id.clone());
+        if let Some(person_id) = self.session.history.forward().map(str::to_string) {
+            self.session.pending_history_nav = Some(person_id.clone());
             self.focus_person(&person_id);
         }
     }
 
     pub(super) fn track_history(&mut self) {
         let current = self.app.selected_person_id().map(str::to_string);
-        if let Some(pending) = self.pending_history_nav.take()
+        if let Some(pending) = self.session.pending_history_nav.take()
             && current.as_deref() == Some(pending.as_str())
         {
             return;
         }
         if let Some(person_id) = current {
-            self.history.record(person_id);
+            self.session.history.record(person_id);
         }
     }
 
@@ -1239,7 +1252,7 @@ impl TreeWindow {
             Ok(Some(record)) => {
                 let members = self
                     .app
-                    .list_label_members(id, self.tree_settings.surname_first)
+                    .list_label_members(id, self.session.tree_settings.surname_first)
                     .unwrap_or_default();
                 self.research.labels.selected = Some(id.to_string());
                 self.research.labels.draft = label_ui::LabelEdit::from_record(&record);
@@ -1266,10 +1279,10 @@ impl TreeWindow {
         if let Ok(groups) = self.app.list_groups() {
             for group in &groups {
                 let members = match &group.rule {
-                    Some(rule) => crate::gui::groups::rule_members(&self.rows, rule),
+                    Some(rule) => crate::gui::groups::rule_members(&self.session.rows, rule),
                     None => self
                         .app
-                        .list_group_members(&group.id, self.tree_settings.surname_first)
+                        .list_group_members(&group.id, self.session.tree_settings.surname_first)
                         .unwrap_or_default(),
                 };
                 for member in members {
@@ -1299,10 +1312,10 @@ impl TreeWindow {
             let mut seen = std::collections::HashSet::new();
             badges.retain(|badge| seen.insert(badge.name.to_lowercase()));
         }
-        for row in &mut self.rows {
+        for row in &mut self.session.rows {
             row.badges = map.get(&row.id).cloned().unwrap_or_default();
         }
-        self.person_badges = map;
+        self.session.person_badges = map;
     }
 
     pub(super) fn person_group_summaries(&self, person_id: &str) -> Vec<GroupSummary> {
@@ -1310,7 +1323,7 @@ impl TreeWindow {
             .app
             .list_groups_for_person(person_id)
             .unwrap_or_default();
-        if let Some(row) = self.rows.iter().find(|row| row.id == person_id)
+        if let Some(row) = self.session.rows.iter().find(|row| row.id == person_id)
             && let Ok(all_groups) = self.app.list_groups()
         {
             let document = row.search_document();
@@ -1531,8 +1544,8 @@ impl TreeWindow {
         if let Some(event) = media_ui::show(
             ui,
             &mut self.media,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
             self.app.active_db().and_then(Path::parent),
         ) {
             self.apply_media_event(event);
@@ -1557,7 +1570,10 @@ impl TreeWindow {
     }
 
     pub(super) fn reload_albums(&mut self) {
-        match self.app.list_albums(self.tree_settings.surname_first) {
+        match self
+            .app
+            .list_albums(self.session.tree_settings.surname_first)
+        {
             Ok(list) => {
                 self.media.albums = list;
                 self.media.albums_loaded = true;
@@ -1600,7 +1616,7 @@ impl TreeWindow {
         };
         self.media.media_albums = self
             .app
-            .albums_for_media(&id, self.tree_settings.surname_first)
+            .albums_for_media(&id, self.session.tree_settings.surname_first)
             .unwrap_or_default();
     }
 
@@ -1608,7 +1624,7 @@ impl TreeWindow {
         match (
             self.app.load_media(id),
             self.app
-                .list_media_links(id, self.tree_settings.surname_first),
+                .list_media_links(id, self.session.tree_settings.surname_first),
         ) {
             (Ok(Some(record)), Ok(links)) => {
                 self.media.selected = Some(id.to_string());
@@ -1616,7 +1632,7 @@ impl TreeWindow {
                 self.media.links = links;
                 self.media.media_albums = self
                     .app
-                    .albums_for_media(id, self.tree_settings.surname_first)
+                    .albums_for_media(id, self.session.tree_settings.surname_first)
                     .unwrap_or_default();
                 self.media.editing = true;
                 self.media.error = None;
@@ -1870,31 +1886,36 @@ impl TreeWindow {
     }
 
     pub(super) fn root_relationship(&self, person_id: &str) -> Option<Kinship> {
-        let root = self.tree_settings.root_person_id.as_deref()?;
+        let root = self.session.tree_settings.root_person_id.as_deref()?;
         if root == person_id {
             return None;
         }
         let hit = self
+            .session
             .relationship_cache
             .borrow()
             .as_ref()
             .is_some_and(|cached| {
-                cached.tree_revision == self.tree_revision
+                cached.tree_revision == self.session.tree_revision
                     && cached.root_id == root
                     && cached.person_id == person_id
             });
         if !hit {
-            let kinship =
-                crate::model::relationship::relationship_to_root(&self.tree, root, person_id);
-            *self.relationship_cache.borrow_mut() = Some(RelationshipCache {
+            let kinship = crate::model::relationship::relationship_to_root(
+                &self.session.tree,
+                root,
+                person_id,
+            );
+            *self.session.relationship_cache.borrow_mut() = Some(RelationshipCache {
                 root_id: root.to_string(),
                 person_id: person_id.to_string(),
-                tree_revision: self.tree_revision,
+                tree_revision: self.session.tree_revision,
                 kinship: kinship.clone(),
             });
             return kinship;
         }
-        self.relationship_cache
+        self.session
+            .relationship_cache
             .borrow()
             .as_ref()
             .and_then(|cached| cached.kinship.clone())
@@ -1903,7 +1924,7 @@ impl TreeWindow {
     pub(super) fn set_root_person(&mut self, person_id: Option<&str>) {
         match self.app.set_root_person(person_id) {
             Ok(()) => {
-                self.tree_settings.root_person_id = person_id.map(str::to_string);
+                self.session.tree_settings.root_person_id = person_id.map(str::to_string);
                 self.reload_rows();
             }
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -1911,7 +1932,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_relationship_calculator(&mut self) {
-        let root = self.tree_settings.root_person_id.as_deref();
+        let root = self.session.tree_settings.root_person_id.as_deref();
         let selected = self.app.selected_person_id();
         self.relationship_calculator.open_prefilled(root, selected);
     }
@@ -1920,8 +1941,8 @@ impl TreeWindow {
         if let Some((from, to)) = crate::gui::relationship_calculator::show(
             ctx,
             &mut self.relationship_calculator,
-            &self.tree,
-            self.tree_settings.surname_first,
+            &self.session.tree,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_relationship_report(&from, &to) {
                 Ok(report) => self.app.begin_relationship_report_export(report),
@@ -2496,8 +2517,8 @@ impl TreeWindow {
         let event = merge_dialog::show(
             ctx,
             &mut self.merge,
-            &self.tree,
-            self.tree_settings.surname_first,
+            &self.session.tree,
+            self.session.tree_settings.surname_first,
         );
         if let Some(MergeEvent::Confirm(draft)) = event {
             self.apply_merge(&draft);
@@ -2564,9 +2585,9 @@ impl TreeWindow {
         match inspector::new_person_window(
             ctx,
             &mut state,
-            &self.tree,
-            &self.dates,
-            self.tree_settings.surname_first,
+            &self.session.tree,
+            &self.session.dates,
+            self.session.tree_settings.surname_first,
         ) {
             None => self.inspector.pending_new_person = Some(state),
             Some(NewPersonOutcome::Cancel) => {}
@@ -2641,7 +2662,7 @@ impl TreeWindow {
     pub(super) fn set_surname_first(&mut self, surname_first: bool) {
         match self.app.set_surname_first(surname_first) {
             Ok(()) => {
-                self.tree_settings.surname_first = surname_first;
+                self.session.tree_settings.surname_first = surname_first;
                 self.inspector.associations_owner = None;
                 self.places.loaded = false;
                 self.research.tasks.loaded = false;

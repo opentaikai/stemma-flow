@@ -86,7 +86,7 @@ impl TreeWindow {
     /// Applies pending tree changes and reloads when the active tree switches.
     pub(super) fn sync_scene(&mut self) {
         let active = self.app.active_db().map(Path::to_path_buf);
-        if active != self.seen_db {
+        if active != self.session.seen_db {
             self.reload_scene();
             let _ = self.app.take_changes();
             return;
@@ -148,11 +148,12 @@ impl TreeWindow {
                 return;
             }
         };
-        let root_id = self.tree_settings.root_person_id.clone();
-        let surname_first = self.tree_settings.surname_first;
+        let root_id = self.session.tree_settings.root_person_id.clone();
+        let surname_first = self.session.tree_settings.surname_first;
         let mut refreshed = Vec::with_capacity(loaded.len());
         for (person, vitals) in loaded {
             if let Some(slot) = self
+                .session
                 .tree
                 .people
                 .iter_mut()
@@ -160,12 +161,12 @@ impl TreeWindow {
             {
                 *slot = person.clone();
             }
-            self.dates.insert(person.id.clone(), vitals);
+            self.session.dates.insert(person.id.clone(), vitals);
             refreshed.push(watchlist::person_row(
-                &self.tree,
+                &self.session.tree,
                 &person,
-                self.dates.get(&person.id),
-                self.extras.get(&person.id),
+                self.session.dates.get(&person.id),
+                self.session.extras.get(&person.id),
                 self.inspector
                     .person_facts
                     .get(&person.id)
@@ -176,14 +177,22 @@ impl TreeWindow {
             ));
         }
         for row in refreshed {
-            if let Some(slot) = self.rows.iter_mut().find(|existing| existing.id == row.id) {
+            if let Some(slot) = self
+                .session
+                .rows
+                .iter_mut()
+                .find(|existing| existing.id == row.id)
+            {
                 *slot = row;
             } else {
-                self.rows.push(row);
+                self.session.rows.push(row);
             }
         }
-        self.couple_rows =
-            crate::model::couples::couples(&self.tree, &self.marriages, surname_first);
+        self.couple_rows = crate::model::couples::couples(
+            &self.session.tree,
+            &self.session.marriages,
+            surname_first,
+        );
         self.couples.mark_dirty();
         self.watch.mark_dirty();
         self.refresh_person_badges();
@@ -193,9 +202,9 @@ impl TreeWindow {
         self.places.loaded = false;
         self.map.loaded = false;
         self.reload_person_privacy();
-        self.tree_revision = self.tree_revision.wrapping_add(1);
-        *self.relationship_cache.borrow_mut() = None;
-        layout::relabel_scene(&mut self.canvas.scene, &self.tree, surname_first);
+        self.session.tree_revision = self.session.tree_revision.wrapping_add(1);
+        *self.session.relationship_cache.borrow_mut() = None;
+        layout::relabel_scene(&mut self.canvas.scene, &self.session.tree, surname_first);
     }
 
     fn refresh_group_member_counts(&mut self) {
@@ -203,7 +212,7 @@ impl TreeWindow {
             for group in &mut self.research.groups.groups {
                 if let Some(rule) = &group.rule {
                     group.member_count =
-                        crate::gui::groups::rule_members(&self.rows, rule).len() as i64;
+                        crate::gui::groups::rule_members(&self.session.rows, rule).len() as i64;
                 }
             }
             self.research.groups.rule_signature = None;
@@ -219,7 +228,7 @@ impl TreeWindow {
 
     fn reload_data(&mut self, layout_changed: bool) {
         let active = self.app.active_db().map(Path::to_path_buf);
-        let switched = self.seen_db != active;
+        let switched = self.session.seen_db != active;
         let data = match active.as_deref() {
             Some(path) => match self.app.with_conn(load_scene_data) {
                 Ok(data) => data,
@@ -228,13 +237,13 @@ impl TreeWindow {
                         "Could not load {}: {error}",
                         path.display()
                     )));
-                    self.seen_db = active;
+                    self.session.seen_db = active;
                     return;
                 }
             },
             None => LoadedData::default(),
         };
-        self.tree_revision = self.tree_revision.wrapping_add(1);
+        self.session.tree_revision = self.session.tree_revision.wrapping_add(1);
         let LoadedData {
             tree,
             dates,
@@ -243,24 +252,24 @@ impl TreeWindow {
             facts,
             settings,
         } = data;
-        self.tree = tree;
-        self.dates = dates;
-        self.extras = extras;
-        self.marriages = marriages;
+        self.session.tree = tree;
+        self.session.dates = dates;
+        self.session.extras = extras;
+        self.session.marriages = marriages;
         self.inspector.person_facts = facts;
-        self.tree_settings = settings;
-        self.rows = watchlist::rows(
-            &self.tree,
-            &self.dates,
-            &self.extras,
+        self.session.tree_settings = settings;
+        self.session.rows = watchlist::rows(
+            &self.session.tree,
+            &self.session.dates,
+            &self.session.extras,
             &self.inspector.person_facts,
-            self.tree_settings.root_person_id.as_deref(),
-            self.tree_settings.surname_first,
+            self.session.tree_settings.root_person_id.as_deref(),
+            self.session.tree_settings.surname_first,
         );
         self.couple_rows = crate::model::couples::couples(
-            &self.tree,
-            &self.marriages,
-            self.tree_settings.surname_first,
+            &self.session.tree,
+            &self.session.marriages,
+            self.session.tree_settings.surname_first,
         );
         self.couples.mark_dirty();
         self.map.loaded = false;
@@ -268,17 +277,19 @@ impl TreeWindow {
         self.refresh_person_badges();
         self.reload_bookmarks();
         let ids: std::collections::HashSet<String> = self
+            .session
             .tree
             .people
             .iter()
             .map(|person| person.id.clone())
             .collect();
-        self.history
+        self.session
+            .history
             .retain_existing(|person_id| ids.contains(person_id));
         self.watch.mark_dirty();
         self.research.problems.loaded = false;
         self.refresh_group_member_counts();
-        self.seen_db = self.app.active_db().map(Path::to_path_buf);
+        self.session.seen_db = self.app.active_db().map(Path::to_path_buf);
         if switched {
             self.places = crate::gui::places::PlacesState::default();
             self.map = crate::gui::map::MapState::default();
@@ -295,9 +306,9 @@ impl TreeWindow {
             self.advanced_search = crate::gui::advanced_search::AdvancedSearchState::default();
             self.find = crate::gui::find_everywhere::FindState::default();
             self.search_replace = crate::gui::search_replace::SearchReplaceState::default();
-            self.history.clear();
-            self.pending_history_nav = None;
-            self.bookmarks.clear();
+            self.session.history.clear();
+            self.session.pending_history_nav = None;
+            self.session.bookmarks.clear();
             self.watch.advanced = None;
             self.inspector.reset();
             self.reports.reset();
@@ -317,24 +328,31 @@ impl TreeWindow {
         } else {
             layout::relabel_scene(
                 &mut self.canvas.scene,
-                &self.tree,
-                self.tree_settings.surname_first,
+                &self.session.tree,
+                self.session.tree_settings.surname_first,
             );
         }
     }
 
     /// Rebuilds the canvas scene for the active All or Pedigree mode.
     pub(super) fn rebuild_scene_layout(&mut self) {
-        let surname_first = self.tree_settings.surname_first;
+        let surname_first = self.session.tree_settings.surname_first;
         match self.pedigree.mode {
             pedigree::GraphMode::All => {
-                let scene = layout::build_scene(&self.tree, surname_first);
+                let scene = layout::build_scene(&self.session.tree, surname_first);
                 self.canvas.replace_scene(scene);
             }
             pedigree::GraphMode::Pedigree => match self.pedigree.root_id.as_deref() {
-                Some(root) if self.tree.people.iter().any(|person| person.id == root) => {
+                Some(root)
+                    if self
+                        .session
+                        .tree
+                        .people
+                        .iter()
+                        .any(|person| person.id == root) =>
+                {
                     let scene = build_pedigree_scene(
-                        &self.tree,
+                        &self.session.tree,
                         root,
                         self.pedigree.generations.levels(),
                         surname_first,
@@ -344,8 +362,15 @@ impl TreeWindow {
                 _ => self.canvas.replace_scene(super::loading::empty_scene()),
             },
             pedigree::GraphMode::Family => match self.pedigree.family_root_id.as_deref() {
-                Some(root) if self.tree.people.iter().any(|person| person.id == root) => {
-                    let candidates = candidate_families(&self.tree, root);
+                Some(root)
+                    if self
+                        .session
+                        .tree
+                        .people
+                        .iter()
+                        .any(|person| person.id == root) =>
+                {
+                    let candidates = candidate_families(&self.session.tree, root);
                     if self
                         .pedigree
                         .family_id
@@ -356,16 +381,23 @@ impl TreeWindow {
                             candidates.first().map(|family| family.id.clone());
                     }
                     let filtered =
-                        family_tree(&self.tree, root, self.pedigree.family_id.as_deref());
+                        family_tree(&self.session.tree, root, self.pedigree.family_id.as_deref());
                     let scene = layout::build_scene(&filtered, surname_first);
                     self.canvas.replace_scene(scene);
                 }
                 _ => self.canvas.replace_scene(super::loading::empty_scene()),
             },
             pedigree::GraphMode::Descendants => match self.pedigree.descendant_root_id.as_deref() {
-                Some(root) if self.tree.people.iter().any(|person| person.id == root) => {
+                Some(root)
+                    if self
+                        .session
+                        .tree
+                        .people
+                        .iter()
+                        .any(|person| person.id == root) =>
+                {
                     let filtered = descendant_tree(
-                        &self.tree,
+                        &self.session.tree,
                         root,
                         self.pedigree.descendant_generations.levels(),
                     );
@@ -379,9 +411,10 @@ impl TreeWindow {
 
     pub(super) fn canvas(&mut self, ui: &mut Ui) {
         let selected = self.app.selected_person_id().map(str::to_string);
-        let surname_first = self.tree_settings.surname_first;
+        let surname_first = self.session.tree_settings.surname_first;
         let person_label = |id: &str| {
-            self.tree
+            self.session
+                .tree
                 .people
                 .iter()
                 .find(|person| person.id == id)
@@ -403,7 +436,7 @@ impl TreeWindow {
             .family_root_id
             .as_deref()
             .map(|root| {
-                candidate_families(&self.tree, root)
+                candidate_families(&self.session.tree, root)
                     .into_iter()
                     .map(|family| {
                         let label = if family.husband_id.as_deref() == Some(root)
@@ -513,7 +546,7 @@ impl TreeWindow {
             &self.canvas.viewport,
             viewport_rect,
             self.app.selected_person_id(),
-            &self.person_badges,
+            &self.session.person_badges,
         );
 
         if self.canvas.scene.nodes.is_empty() {

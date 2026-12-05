@@ -88,8 +88,14 @@ impl TreeWindow {
         self.app
             .selected_person_id()
             .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()))
+            .or_else(|| self.session.tree_settings.root_person_id.clone())
+            .or_else(|| {
+                self.session
+                    .tree
+                    .people
+                    .first()
+                    .map(|person| person.id.clone())
+            })
     }
 
     pub(super) fn open_photo_tree(&mut self) {
@@ -119,8 +125,8 @@ impl TreeWindow {
         if let Some(event) = photo_tree_ui::show(
             ctx,
             &mut self.reports.photo_tree,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             let PhotoTreeEvent {
                 root_id,
@@ -154,16 +160,17 @@ impl TreeWindow {
         generations: usize,
     ) -> Result<crate::report::photo_tree::PhotoTreeReport, String> {
         let root = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
             .ok_or_else(|| "root person not found".to_string())?;
         let scene = crate::gui::layout::build_pedigree_scene(
-            &self.tree,
+            &self.session.tree,
             root_id,
             generations,
-            self.tree_settings.surname_first,
+            self.session.tree_settings.surname_first,
         );
         let portraits = self.app.portrait_paths().unwrap_or_default();
         let people = scene
@@ -171,14 +178,15 @@ impl TreeWindow {
             .iter()
             .filter_map(|node| {
                 let person = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == node.person_id)?;
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(crate::report::photo_tree::PhotoTreePerson {
                     person_id: person.id.clone(),
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     number: None,
                     birth: dates
                         .and_then(|dates| dates.birth.clone())
@@ -200,7 +208,7 @@ impl TreeWindow {
             title: "Photo Tree".to_string(),
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            root_name: inspector::person_label(root, self.tree_settings.surname_first),
+            root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             scene,
             people,
@@ -210,7 +218,10 @@ impl TreeWindow {
     }
 
     pub(super) fn open_scrapbook(&mut self) {
-        match self.app.list_albums(self.tree_settings.surname_first) {
+        match self
+            .app
+            .list_albums(self.session.tree_settings.surname_first)
+        {
             Ok(albums) => self.reports.scrapbook.open_with(albums),
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
         }
@@ -232,7 +243,9 @@ impl TreeWindow {
         &self,
         album_ids: &[String],
     ) -> Result<crate::report::scrapbook::ScrapbookReport, String> {
-        let albums = self.app.list_albums(self.tree_settings.surname_first)?;
+        let albums = self
+            .app
+            .list_albums(self.session.tree_settings.surname_first)?;
         let selected: std::collections::HashSet<&str> =
             album_ids.iter().map(String::as_str).collect();
         let mut sections = Vec::new();
@@ -279,8 +292,8 @@ impl TreeWindow {
         if let Some(event) = pedigree_chart_ui::show(
             ctx,
             &mut self.reports.pedigree_chart,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             let PedigreeChartEvent {
                 root_id,
@@ -313,18 +326,19 @@ impl TreeWindow {
         include_photos: bool,
     ) -> Result<crate::report::pedigree::PedigreeReport, String> {
         let root = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
             .ok_or_else(|| "root person not found".to_string())?;
         let scene = crate::gui::layout::build_pedigree_scene(
-            &self.tree,
+            &self.session.tree,
             root_id,
             generations,
-            self.tree_settings.surname_first,
+            self.session.tree_settings.surname_first,
         );
-        let numbers = crate::model::pedigree::ahnentafel_numbers(&self.tree, root_id);
+        let numbers = crate::model::pedigree::ahnentafel_numbers(&self.session.tree, root_id);
         let portraits = if include_photos {
             self.app.portrait_paths().unwrap_or_default()
         } else {
@@ -335,14 +349,15 @@ impl TreeWindow {
             .iter()
             .filter_map(|node| {
                 let person = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == node.person_id)?;
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(crate::report::pedigree::PedigreePerson {
                     person_id: person.id.clone(),
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     number: numbers.get(&person.id).copied(),
                     birth: dates
                         .and_then(|dates| dates.birth.clone())
@@ -364,7 +379,7 @@ impl TreeWindow {
             title: crate::report::pedigree::TITLE.to_string(),
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            root_name: inspector::person_label(root, self.tree_settings.surname_first),
+            root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             scene,
             people,
@@ -378,7 +393,8 @@ impl TreeWindow {
     }
 
     pub(super) fn family_choices(&self) -> Vec<FamilyChoice> {
-        self.tree
+        self.session
+            .tree
             .families
             .iter()
             .map(|family| {
@@ -386,9 +402,18 @@ impl TreeWindow {
                     [family.husband_id.as_deref(), family.wife_id.as_deref()]
                         .into_iter()
                         .flatten()
-                        .filter_map(|id| self.tree.people.iter().find(|person| person.id == id))
+                        .filter_map(|id| {
+                            self.session
+                                .tree
+                                .people
+                                .iter()
+                                .find(|person| person.id == id)
+                        })
                         .map(|person| {
-                            inspector::person_label(person, self.tree_settings.surname_first)
+                            inspector::person_label(
+                                person,
+                                self.session.tree_settings.surname_first,
+                            )
                         })
                         .collect();
                 let label = if partners.is_empty() {
@@ -397,6 +422,7 @@ impl TreeWindow {
                     partners.join(" & ")
                 };
                 let children = self
+                    .session
                     .tree
                     .child_links
                     .iter()
@@ -432,6 +458,7 @@ impl TreeWindow {
         family_id: &str,
     ) -> Result<crate::report::family_group::FamilyGroupSheetReport, String> {
         let family = self
+            .session
             .tree
             .families
             .iter()
@@ -453,20 +480,22 @@ impl TreeWindow {
             (None, None) => "Unnamed family".to_string(),
         };
         let children = self
+            .session
             .tree
             .child_links
             .iter()
             .filter(|(candidate, _)| candidate == family_id)
             .filter_map(|(_, child_id)| {
                 let person = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| &person.id == child_id)?;
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(crate::report::family_group::FamilySheetChild {
                     person_id: person.id.clone(),
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     birth: dates
                         .and_then(|dates| dates.birth.clone())
                         .unwrap_or_default(),
@@ -482,7 +511,7 @@ impl TreeWindow {
                 })
             })
             .collect();
-        let marriage = self.marriages.get(family_id);
+        let marriage = self.session.marriages.get(family_id);
         Ok(crate::report::family_group::FamilyGroupSheetReport {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
@@ -506,11 +535,12 @@ impl TreeWindow {
         portraits: &HashMap<String, PathBuf>,
     ) -> Option<crate::report::family_group::FamilySheetPerson> {
         let person = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == person_id)?;
-        let dates = self.dates.get(person_id);
+        let dates = self.session.dates.get(person_id);
         let facts = self
             .inspector
             .person_facts
@@ -530,7 +560,7 @@ impl TreeWindow {
         Some(crate::report::family_group::FamilySheetPerson {
             role: role.to_string(),
             person_id: person.id.clone(),
-            name: inspector::person_label(person, self.tree_settings.surname_first),
+            name: inspector::person_label(person, self.session.tree_settings.surname_first),
             birth: dates
                 .and_then(|dates| dates.birth.clone())
                 .unwrap_or_default(),
@@ -551,11 +581,12 @@ impl TreeWindow {
 
     fn parent_names(&self, person_id: &str) -> Vec<String> {
         let mut names = Vec::new();
-        for (family_id, child_id) in &self.tree.child_links {
+        for (family_id, child_id) in &self.session.tree.child_links {
             if child_id != person_id {
                 continue;
             }
             let Some(family) = self
+                .session
                 .tree
                 .families
                 .iter()
@@ -568,6 +599,7 @@ impl TreeWindow {
                 .flatten()
             {
                 let Some(parent) = self
+                    .session
                     .tree
                     .people
                     .iter()
@@ -575,7 +607,8 @@ impl TreeWindow {
                 else {
                     continue;
                 };
-                let name = inspector::person_label(parent, self.tree_settings.surname_first);
+                let name =
+                    inspector::person_label(parent, self.session.tree_settings.surname_first);
                 if !names.contains(&name) {
                     names.push(name);
                 }
@@ -596,8 +629,8 @@ impl TreeWindow {
         if let Some(event) = individual_summary_ui::show(
             ctx,
             &mut self.reports.individual_summary,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             let IndividualSummaryEvent {
                 person_id,
@@ -616,17 +649,18 @@ impl TreeWindow {
         include_notes: bool,
     ) -> Result<crate::report::individual_summary::IndividualSummaryReport, String> {
         let person = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == person_id)
             .ok_or_else(|| "person not found".to_string())?;
-        let dates = self.dates.get(person_id);
+        let dates = self.session.dates.get(person_id);
         let links = inspector::connections(
-            &self.tree,
+            &self.session.tree,
             person_id,
-            &self.marriages,
-            self.tree_settings.surname_first,
+            &self.session.marriages,
+            self.session.tree_settings.surname_first,
         );
         let portrait = self
             .app
@@ -635,7 +669,8 @@ impl TreeWindow {
             .and_then(|portraits| portraits.get(person_id).cloned());
         let notes = include_notes
             .then(|| {
-                self.rows
+                self.session
+                    .rows
                     .iter()
                     .find(|row| row.id == person_id)
                     .map(|row| row.notes_text.clone())
@@ -667,7 +702,7 @@ impl TreeWindow {
         Ok(crate::report::individual_summary::IndividualSummaryReport {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            name: inspector::person_label(person, self.tree_settings.surname_first),
+            name: inspector::person_label(person, self.session.tree_settings.surname_first),
             photo: portrait,
             birth: dates
                 .and_then(|dates| dates.birth.clone())
@@ -693,7 +728,7 @@ impl TreeWindow {
         &self,
         relative: &inspector::Relative,
     ) -> crate::report::individual_summary::SummaryRelative {
-        let dates = self.dates.get(&relative.id);
+        let dates = self.session.dates.get(&relative.id);
         crate::report::individual_summary::SummaryRelative {
             name: relative.label.clone(),
             birth: dates
@@ -721,7 +756,7 @@ impl TreeWindow {
     }
 
     pub(super) fn individual_list_preview(&mut self) -> individual_list_ui::IndividualListPreview {
-        let count = self.watch.visible(&self.rows).len();
+        let count = self.watch.visible(&self.session.rows).len();
         individual_list_ui::IndividualListPreview {
             count,
             columns: self.visible_people_columns().len(),
@@ -755,7 +790,7 @@ impl TreeWindow {
             .collect();
         let rows = self
             .watch
-            .visible(&self.rows)
+            .visible(&self.session.rows)
             .into_iter()
             .map(|row| {
                 columns
@@ -815,8 +850,8 @@ impl TreeWindow {
         if let Some(event) = ahnentafel_list_ui::show(
             ctx,
             &mut self.reports.ahnentafel_list,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_ahnentafel_list_report(&event.root_id, event.generations) {
                 Ok(report) => self.app.begin_ahnentafel_list_export(report),
@@ -831,14 +866,16 @@ impl TreeWindow {
         generations: usize,
     ) -> Result<crate::report::ahnentafel_list::AhnentafelListReport, String> {
         let root = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
             .ok_or_else(|| "root person not found".to_string())?;
-        let numbers = crate::model::pedigree::ahnentafel_numbers(&self.tree, root_id);
+        let numbers = crate::model::pedigree::ahnentafel_numbers(&self.session.tree, root_id);
         let limit = 1u32.checked_shl(generations as u32).unwrap_or(u32::MAX);
         let mut entries: Vec<_> = self
+            .session
             .tree
             .people
             .iter()
@@ -847,11 +884,11 @@ impl TreeWindow {
                 if number >= limit {
                     return None;
                 }
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(crate::report::ahnentafel_list::AhnentafelEntry {
                     number,
                     generation: (u32::BITS - number.leading_zeros()) as usize,
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     birth: dates
                         .and_then(|dates| dates.birth.clone())
                         .unwrap_or_default(),
@@ -872,7 +909,7 @@ impl TreeWindow {
         Ok(crate::report::ahnentafel_list::AhnentafelListReport {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            root_name: inspector::person_label(root, self.tree_settings.surname_first),
+            root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             entries,
         })
@@ -895,10 +932,11 @@ impl TreeWindow {
                 .root_id
                 .as_deref()
                 .map(|root_id| {
-                    crate::model::descendant_list::descendant_targets(&self.tree, root_id)
+                    crate::model::descendant_list::descendant_targets(&self.session.tree, root_id)
                         .into_iter()
                         .filter_map(|id| {
-                            self.tree
+                            self.session
+                                .tree
                                 .people
                                 .iter()
                                 .find(|person| person.id == id)
@@ -913,9 +951,9 @@ impl TreeWindow {
         if let Some(event) = descendant_list_ui::show(
             ctx,
             &mut self.reports.descendant_list,
-            &self.tree.people,
+            &self.session.tree.people,
             &targets,
-            self.tree_settings.surname_first,
+            self.session.tree_settings.surname_first,
         ) {
             let DescendantListEvent {
                 root_id,
@@ -947,6 +985,7 @@ impl TreeWindow {
     ) -> Result<crate::report::descendant_list::DescendantListReport, String> {
         use crate::report::descendant_list::DescendantListMode;
         let root = self
+            .session
             .tree
             .people
             .iter()
@@ -954,7 +993,7 @@ impl TreeWindow {
             .ok_or_else(|| "root person not found".to_string())?;
         let numbers = match mode {
             DescendantListMode::Indented => crate::model::descendant_list::descendant_entries(
-                &self.tree,
+                &self.session.tree,
                 root_id,
                 generations,
                 numbering,
@@ -962,7 +1001,10 @@ impl TreeWindow {
             DescendantListMode::Direct => {
                 let target_id = target_id.ok_or_else(|| "select a descendant".to_string())?;
                 crate::model::descendant_list::direct_line(
-                    &self.tree, root_id, target_id, numbering,
+                    &self.session.tree,
+                    root_id,
+                    target_id,
+                    numbering,
                 )
                 .ok_or_else(|| "selected person is not a descendant of the root".to_string())?
             }
@@ -970,23 +1012,32 @@ impl TreeWindow {
         let target_name = (mode == DescendantListMode::Direct)
             .then(|| {
                 target_id
-                    .and_then(|id| self.tree.people.iter().find(|person| person.id == id))
-                    .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
+                    .and_then(|id| {
+                        self.session
+                            .tree
+                            .people
+                            .iter()
+                            .find(|person| person.id == id)
+                    })
+                    .map(|person| {
+                        inspector::person_label(person, self.session.tree_settings.surname_first)
+                    })
             })
             .flatten();
         let entries = numbers
             .into_iter()
             .filter_map(|entry| {
                 let person = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == entry.person_id)?;
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(crate::report::descendant_list::DescendantEntry {
                     number: entry.number,
                     depth: entry.depth,
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     birth: dates
                         .and_then(|dates| dates.birth.clone())
                         .unwrap_or_default(),
@@ -1006,7 +1057,7 @@ impl TreeWindow {
         Ok(crate::report::descendant_list::DescendantListReport {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            root_name: inspector::person_label(root, self.tree_settings.surname_first),
+            root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             target_name,
             generations,
             mode,
@@ -1018,7 +1069,7 @@ impl TreeWindow {
     /// Marriage lines for list reports: one per spouse family.
     fn list_marriages(&self, person_id: &str) -> Vec<crate::report::list_entry::ListMarriage> {
         let mut marriages = Vec::new();
-        for family in &self.tree.families {
+        for family in &self.session.tree.families {
             let is_spouse = family.husband_id.as_deref() == Some(person_id)
                 || family.wife_id.as_deref() == Some(person_id);
             if !is_spouse {
@@ -1030,15 +1081,18 @@ impl TreeWindow {
                 family.husband_id.as_deref()
             };
             let Some(spouse) = other_id.and_then(|id| {
-                self.tree
+                self.session
+                    .tree
                     .people
                     .iter()
                     .find(|person| person.id == id)
-                    .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
+                    .map(|person| {
+                        inspector::person_label(person, self.session.tree_settings.surname_first)
+                    })
             }) else {
                 continue;
             };
-            let info = self.marriages.get(&family.id);
+            let info = self.session.marriages.get(&family.id);
             marriages.push(crate::report::list_entry::ListMarriage {
                 spouse,
                 date: info.and_then(|info| info.date.clone()).unwrap_or_default(),
@@ -1060,8 +1114,8 @@ impl TreeWindow {
         if let Some(event) = kinship_report_ui::show(
             ctx,
             &mut self.reports.kinship_report,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_kinship_report(&event.subject_id, event.only_relatives) {
                 Ok(report) => self.app.begin_kinship_report_export(report),
@@ -1076,18 +1130,21 @@ impl TreeWindow {
         only_relatives: bool,
     ) -> Result<crate::report::kinship::KinshipReport, String> {
         let subject = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == subject_id)
             .ok_or_else(|| "subject person not found".to_string())?;
         let mut rows: Vec<(bool, String, crate::report::kinship::KinshipRow)> = Vec::new();
-        for person in &self.tree.people {
+        for person in &self.session.tree.people {
             if person.id == subject_id {
                 continue;
             }
             let Some(kinship) = crate::model::relationship::relationship_to_root(
-                &self.tree, subject_id, &person.id,
+                &self.session.tree,
+                subject_id,
+                &person.id,
             ) else {
                 continue;
             };
@@ -1096,12 +1153,12 @@ impl TreeWindow {
                 continue;
             }
             let relationship = kinship.label();
-            let dates = self.dates.get(&person.id);
+            let dates = self.session.dates.get(&person.id);
             rows.push((
                 unrelated,
                 relationship.clone(),
                 crate::report::kinship::KinshipRow {
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     relationship,
                     birth: dates
                         .and_then(|dates| dates.birth.clone())
@@ -1127,7 +1184,10 @@ impl TreeWindow {
         Ok(crate::report::kinship::KinshipReport {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            subject_name: inspector::person_label(subject, self.tree_settings.surname_first),
+            subject_name: inspector::person_label(
+                subject,
+                self.session.tree_settings.surname_first,
+            ),
             only_relatives,
             rows: rows.into_iter().map(|(_, _, row)| row).collect(),
         })
@@ -1140,19 +1200,22 @@ impl TreeWindow {
     ) -> Result<crate::report::relationship::RelationshipReport, String> {
         use crate::model::relationship::PathKind;
         let from = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == from_id)
             .ok_or_else(|| "first person not found".to_string())?;
         let to = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == to_id)
             .ok_or_else(|| "second person not found".to_string())?;
-        let result = crate::model::relationship::relationship_between(&self.tree, from_id, to_id)
-            .ok_or_else(|| "no relationship result".to_string())?;
+        let result =
+            crate::model::relationship::relationship_between(&self.session.tree, from_id, to_id)
+                .ok_or_else(|| "no relationship result".to_string())?;
         let hops = result
             .path
             .iter()
@@ -1164,24 +1227,35 @@ impl TreeWindow {
                 })
                 .to_string(),
                 person: self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == step.to_person_id)
-                    .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
+                    .map(|person| {
+                        inspector::person_label(person, self.session.tree_settings.surname_first)
+                    })
                     .unwrap_or_default(),
             })
             .collect();
         let common_ancestor = result
             .common_ancestor
             .as_deref()
-            .and_then(|id| self.tree.people.iter().find(|person| person.id == id))
-            .map(|person| inspector::person_label(person, self.tree_settings.surname_first));
+            .and_then(|id| {
+                self.session
+                    .tree
+                    .people
+                    .iter()
+                    .find(|person| person.id == id)
+            })
+            .map(|person| {
+                inspector::person_label(person, self.session.tree_settings.surname_first)
+            });
         Ok(crate::report::relationship::RelationshipReport {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            from_name: inspector::person_label(from, self.tree_settings.surname_first),
-            to_name: inspector::person_label(to, self.tree_settings.surname_first),
+            from_name: inspector::person_label(from, self.session.tree_settings.surname_first),
+            to_name: inspector::person_label(to, self.session.tree_settings.surname_first),
             kinship: result.kinship.label(),
             common_ancestor,
             hops,
@@ -1290,9 +1364,9 @@ impl TreeWindow {
     fn calendar_events(&self) -> Vec<crate::model::calendar::CalendarEvent> {
         use crate::model::calendar::{CalendarEvent, CalendarEventKind};
         let mut events = Vec::new();
-        for person in &self.tree.people {
-            let name = inspector::person_label(person, self.tree_settings.surname_first);
-            let dates = self.dates.get(&person.id);
+        for person in &self.session.tree.people {
+            let name = inspector::person_label(person, self.session.tree_settings.surname_first);
+            let dates = self.session.dates.get(&person.id);
             if let Some(parts) = dates
                 .and_then(|dates| dates.birth.as_deref())
                 .and_then(exact_calendar_date)
@@ -1324,8 +1398,8 @@ impl TreeWindow {
                 });
             }
         }
-        for family in &self.tree.families {
-            let Some(info) = self.marriages.get(&family.id) else {
+        for family in &self.session.tree.families {
+            let Some(info) = self.session.marriages.get(&family.id) else {
                 continue;
             };
             let Some(parts) = info.date.as_deref().and_then(exact_calendar_date) else {
@@ -1334,8 +1408,16 @@ impl TreeWindow {
             let people: Vec<String> = [family.husband_id.as_deref(), family.wife_id.as_deref()]
                 .into_iter()
                 .flatten()
-                .filter_map(|id| self.tree.people.iter().find(|person| person.id == id))
-                .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
+                .filter_map(|id| {
+                    self.session
+                        .tree
+                        .people
+                        .iter()
+                        .find(|person| person.id == id)
+                })
+                .map(|person| {
+                    inspector::person_label(person, self.session.tree_settings.surname_first)
+                })
                 .collect();
             if people.is_empty() {
                 continue;
@@ -1368,8 +1450,8 @@ impl TreeWindow {
         if let Some(event) = timeline_ui::show(
             ctx,
             &mut self.reports.timeline,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_timeline_report(
                 event.mode,
@@ -1393,13 +1475,14 @@ impl TreeWindow {
             TimelineMode::Person => {
                 let person_id = person_id.ok_or_else(|| "select a person".to_string())?;
                 let person = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == person_id)
                     .ok_or_else(|| "person not found".to_string())?;
                 (
-                    inspector::person_label(person, self.tree_settings.surname_first),
+                    inspector::person_label(person, self.session.tree_settings.surname_first),
                     vec![person.id.clone()],
                 )
             }
@@ -1411,13 +1494,13 @@ impl TreeWindow {
                     .find(|group| group.id == group_id)
                     .ok_or_else(|| "group not found".to_string())?;
                 let member_ids = match &group.rule {
-                    Some(rule) => crate::gui::groups::rule_members(&self.rows, rule)
+                    Some(rule) => crate::gui::groups::rule_members(&self.session.rows, rule)
                         .into_iter()
                         .map(|member| member.person_id)
                         .collect(),
                     None => self
                         .app
-                        .list_group_members(&group.id, self.tree_settings.surname_first)?
+                        .list_group_members(&group.id, self.session.tree_settings.surname_first)?
                         .into_iter()
                         .map(|member| member.person_id)
                         .collect(),
@@ -1445,6 +1528,7 @@ impl TreeWindow {
         let mut index = HashMap::new();
         for person_id in member_ids {
             let Some(person) = self
+                .session
                 .tree
                 .people
                 .iter()
@@ -1452,8 +1536,8 @@ impl TreeWindow {
             else {
                 continue;
             };
-            let name = inspector::person_label(person, self.tree_settings.surname_first);
-            let dates = self.dates.get(person_id);
+            let name = inspector::person_label(person, self.session.tree_settings.surname_first);
+            let dates = self.session.dates.get(person_id);
             let birth = dates.and_then(|dates| dates.birth.clone());
             if let Some(date) = dates.and_then(|dates| dates.birth.clone()) {
                 push_timeline(
@@ -1491,7 +1575,7 @@ impl TreeWindow {
                     merge,
                 );
             }
-            for family in &self.tree.families {
+            for family in &self.session.tree.families {
                 let is_spouse = family.husband_id.as_deref() == Some(person_id.as_str())
                     || family.wife_id.as_deref() == Some(person_id.as_str());
                 if !is_spouse {
@@ -1504,16 +1588,20 @@ impl TreeWindow {
                 };
                 let spouse = other_id
                     .and_then(|id| {
-                        self.tree
+                        self.session
+                            .tree
                             .people
                             .iter()
                             .find(|person| person.id == id)
                             .map(|person| {
-                                inspector::person_label(person, self.tree_settings.surname_first)
+                                inspector::person_label(
+                                    person,
+                                    self.session.tree_settings.surname_first,
+                                )
                             })
                     })
                     .unwrap_or_default();
-                let info = self.marriages.get(&family.id);
+                let info = self.session.marriages.get(&family.id);
                 let date = info.and_then(|info| info.date.clone()).unwrap_or_default();
                 let detail = if spouse.is_empty() {
                     String::new()
@@ -1707,6 +1795,7 @@ impl TreeWindow {
         let mut no_spouses = 0i64;
         let mut no_children = 0i64;
         let parented: std::collections::HashSet<&str> = self
+            .session
             .tree
             .child_links
             .iter()
@@ -1714,7 +1803,7 @@ impl TreeWindow {
             .collect();
         let mut spoused: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut with_children: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        for family in &self.tree.families {
+        for family in &self.session.tree.families {
             for spouse in [family.husband_id.as_deref(), family.wife_id.as_deref()]
                 .into_iter()
                 .flatten()
@@ -1722,8 +1811,9 @@ impl TreeWindow {
                 spoused.insert(spouse);
             }
         }
-        for (family_id, _) in &self.tree.child_links {
+        for (family_id, _) in &self.session.tree.child_links {
             let Some(family) = self
+                .session
                 .tree
                 .families
                 .iter()
@@ -1738,13 +1828,13 @@ impl TreeWindow {
                 with_children.insert(spouse);
             }
         }
-        for person in &self.tree.people {
+        for person in &self.session.tree.people {
             match person.gender.as_str() {
                 "M" => males += 1,
                 "F" => females += 1,
                 _ => unknown += 1,
             }
-            let dates = self.dates.get(&person.id);
+            let dates = self.session.dates.get(&person.id);
             if dates
                 .and_then(|dates| dates.birth.as_deref())
                 .is_some_and(|value| !value.trim().is_empty())
@@ -1875,26 +1965,29 @@ impl TreeWindow {
             crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string());
         match mode {
             CleanupMode::Duplicates => {
-                let rows = crate::model::duplicates::find_all_duplicates(&self.tree, &self.dates)
-                    .into_iter()
-                    .map(|pair| {
-                        let (first_name, first_vitals) = self.cleanup_person(&pair.first_id);
-                        let (second_name, second_vitals) = self.cleanup_person(&pair.second_id);
-                        crate::report::cleanup::DuplicateRow {
-                            first_name,
-                            first_vitals,
-                            second_name,
-                            second_vitals,
-                            score: pair.score,
-                            reasons: pair
-                                .reasons
-                                .iter()
-                                .map(|reason| reason.label())
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                        }
-                    })
-                    .collect();
+                let rows = crate::model::duplicates::find_all_duplicates(
+                    &self.session.tree,
+                    &self.session.dates,
+                )
+                .into_iter()
+                .map(|pair| {
+                    let (first_name, first_vitals) = self.cleanup_person(&pair.first_id);
+                    let (second_name, second_vitals) = self.cleanup_person(&pair.second_id);
+                    crate::report::cleanup::DuplicateRow {
+                        first_name,
+                        first_vitals,
+                        second_name,
+                        second_vitals,
+                        score: pair.score,
+                        reasons: pair
+                            .reasons
+                            .iter()
+                            .map(|reason| reason.label())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    }
+                })
+                .collect();
                 Ok(CleanupReport::Duplicates {
                     tree_name,
                     generated_at,
@@ -1903,8 +1996,11 @@ impl TreeWindow {
             }
             CleanupMode::MissingInformation => {
                 let dismissed = self.app.list_problem_dismissals()?;
-                let alerts =
-                    crate::model::problems::detect(&self.tree, &self.dates, &self.marriages);
+                let alerts = crate::model::problems::detect(
+                    &self.session.tree,
+                    &self.session.dates,
+                    &self.session.marriages,
+                );
                 let mut rows: Vec<(
                     crate::model::problems::ProblemSeverity,
                     String,
@@ -1914,20 +2010,33 @@ impl TreeWindow {
                     .filter(|alert| !dismissed.contains(&alert.key))
                     .map(|alert| {
                         let person = self
+                            .session
                             .tree
                             .people
                             .iter()
                             .find(|person| person.id == alert.person_id)
                             .map(|person| {
-                                inspector::person_label(person, self.tree_settings.surname_first)
+                                inspector::person_label(
+                                    person,
+                                    self.session.tree_settings.surname_first,
+                                )
                             })
                             .unwrap_or_default();
                         let related = alert
                             .related_person_id
                             .as_deref()
-                            .and_then(|id| self.tree.people.iter().find(|person| person.id == id))
+                            .and_then(|id| {
+                                self.session
+                                    .tree
+                                    .people
+                                    .iter()
+                                    .find(|person| person.id == id)
+                            })
                             .map(|person| {
-                                inspector::person_label(person, self.tree_settings.surname_first)
+                                inspector::person_label(
+                                    person,
+                                    self.session.tree_settings.surname_first,
+                                )
                             })
                             .unwrap_or_default();
                         (
@@ -1960,6 +2069,7 @@ impl TreeWindow {
 
     fn cleanup_person(&self, person_id: &str) -> (String, String) {
         let Some(person) = self
+            .session
             .tree
             .people
             .iter()
@@ -1967,8 +2077,8 @@ impl TreeWindow {
         else {
             return (String::new(), String::new());
         };
-        let name = inspector::person_label(person, self.tree_settings.surname_first);
-        let dates = self.dates.get(person_id);
+        let name = inspector::person_label(person, self.session.tree_settings.surname_first);
+        let dates = self.session.dates.get(person_id);
         let mut parts = Vec::new();
         if let Some(date) = dates.and_then(|dates| dates.birth.as_deref()) {
             let place = dates
@@ -2003,8 +2113,8 @@ impl TreeWindow {
         if let Some(event) = fan_chart_ui::show(
             ctx,
             &mut self.reports.fan_chart,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_fan_chart_report(
                 &event.root_id,
@@ -2041,14 +2151,16 @@ impl TreeWindow {
     ) -> Result<crate::report::fan_chart::FanChartReport, String> {
         use crate::report::fan_chart::{FanChartPerson, FanChartReport};
         let root = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
             .ok_or_else(|| "root person not found".to_string())?;
-        let numbers = crate::model::pedigree::ahnentafel_numbers(&self.tree, root_id);
+        let numbers = crate::model::pedigree::ahnentafel_numbers(&self.session.tree, root_id);
         let limit = 1u32.checked_shl(generations as u32).unwrap_or(u32::MAX);
         let people = self
+            .session
             .tree
             .people
             .iter()
@@ -2057,14 +2169,14 @@ impl TreeWindow {
                 if number >= limit {
                     return None;
                 }
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(FanChartPerson {
                     number,
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     short_name: crate::model::name::short_name(
                         &person.given_name,
                         &person.surname,
-                        self.tree_settings.surname_first,
+                        self.session.tree_settings.surname_first,
                     ),
                     surname: person.surname.trim().to_string(),
                     birth_year: crate::model::person_search::year_of(
@@ -2079,7 +2191,7 @@ impl TreeWindow {
         Ok(FanChartReport {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
-            root_name: inspector::person_label(root, self.tree_settings.surname_first),
+            root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             span_degrees,
             start_angle,
@@ -2099,8 +2211,8 @@ impl TreeWindow {
         if let Some(event) = hourglass_chart_ui::show(
             ctx,
             &mut self.reports.hourglass_chart,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_combined_chart_report(
                 event.mode,
@@ -2138,31 +2250,34 @@ impl TreeWindow {
     ) -> Result<crate::report::hourglass::CombinedChartReport, String> {
         use crate::report::hourglass::{CombinedChartReport, CombinedPerson};
         let root = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
             .ok_or_else(|| "root person not found".to_string())?;
         let combined = crate::model::hourglass::combined_tree(
-            &self.tree,
+            &self.session.tree,
             root_id,
             ancestor_generations,
             descendant_generations,
         );
-        let scene = crate::gui::layout::build_scene(&combined, self.tree_settings.surname_first);
+        let scene =
+            crate::gui::layout::build_scene(&combined, self.session.tree_settings.surname_first);
         let people = scene
             .nodes
             .iter()
             .filter_map(|node| {
                 let person = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == node.person_id)?;
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(CombinedPerson {
                     person_id: person.id.clone(),
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     birth_year: crate::model::person_search::year_of(
                         dates.and_then(|dates| dates.birth.as_deref()),
                     ),
@@ -2177,7 +2292,7 @@ impl TreeWindow {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
             root_id: root.id.clone(),
-            root_name: inspector::person_label(root, self.tree_settings.surname_first),
+            root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             ancestor_generations,
             descendant_generations,
             scene,
@@ -2223,8 +2338,8 @@ impl TreeWindow {
         if let Some(event) = wall_chart_ui::show(
             ctx,
             &mut self.reports.wall_chart,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_wall_chart_report(
                 event.mode,
@@ -2271,6 +2386,7 @@ impl TreeWindow {
     ) -> Result<crate::report::wall_chart::WallChartReport, String> {
         use crate::report::wall_chart::{WallChartMode, WallChartPerson, WallChartReport};
         let root = self
+            .session
             .tree
             .people
             .iter()
@@ -2279,21 +2395,24 @@ impl TreeWindow {
         let (scene, generations) = match mode {
             WallChartMode::Ancestors => (
                 crate::gui::layout::build_pedigree_scene(
-                    &self.tree,
+                    &self.session.tree,
                     root_id,
                     ancestor_generations,
-                    self.tree_settings.surname_first,
+                    self.session.tree_settings.surname_first,
                 ),
                 ancestor_generations,
             ),
             WallChartMode::Descendants => {
                 let filtered = crate::model::descendant_view::descendant_tree(
-                    &self.tree,
+                    &self.session.tree,
                     root_id,
                     descendant_generations,
                 );
                 (
-                    crate::gui::layout::build_scene(&filtered, self.tree_settings.surname_first),
+                    crate::gui::layout::build_scene(
+                        &filtered,
+                        self.session.tree_settings.surname_first,
+                    ),
                     descendant_generations,
                 )
             }
@@ -2303,14 +2422,15 @@ impl TreeWindow {
             .iter()
             .filter_map(|node| {
                 let person = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == node.person_id)?;
-                let dates = self.dates.get(&person.id);
+                let dates = self.session.dates.get(&person.id);
                 Some(WallChartPerson {
                     person_id: person.id.clone(),
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                     birth_year: crate::model::person_search::year_of(
                         dates.and_then(|dates| dates.birth.as_deref()),
                     ),
@@ -2325,7 +2445,7 @@ impl TreeWindow {
             tree_name: self.tree_name(),
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
             root_id: root.id.clone(),
-            root_name: inspector::person_label(root, self.tree_settings.surname_first),
+            root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             scene,
             people,
@@ -2367,7 +2487,10 @@ impl TreeWindow {
                 return;
             }
         };
-        let albums = match self.app.list_albums(self.tree_settings.surname_first) {
+        let albums = match self
+            .app
+            .list_albums(self.session.tree_settings.surname_first)
+        {
             Ok(albums) => albums,
             Err(message) => {
                 self.app.set_status(UiStatus::Error(message));
@@ -2381,34 +2504,38 @@ impl TreeWindow {
                 Vec::new()
             }
         };
-        let families =
-            self.tree
-                .families
-                .iter()
-                .map(|family| {
-                    let partners: Vec<String> =
-                        [family.husband_id.as_deref(), family.wife_id.as_deref()]
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|id| {
-                                self.tree.people.iter().find(|person| person.id == id).map(
-                                    |person| {
-                                        inspector::person_label(
-                                            person,
-                                            self.tree_settings.surname_first,
-                                        )
-                                    },
-                                )
-                            })
-                            .collect();
-                    let label = if partners.is_empty() {
-                        "Family".to_string()
-                    } else {
-                        partners.join(" & ")
-                    };
-                    (family.id.clone(), label)
-                })
-                .collect();
+        let families = self
+            .session
+            .tree
+            .families
+            .iter()
+            .map(|family| {
+                let partners: Vec<String> =
+                    [family.husband_id.as_deref(), family.wife_id.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|id| {
+                            self.session
+                                .tree
+                                .people
+                                .iter()
+                                .find(|person| person.id == id)
+                                .map(|person| {
+                                    inspector::person_label(
+                                        person,
+                                        self.session.tree_settings.surname_first,
+                                    )
+                                })
+                        })
+                        .collect();
+                let label = if partners.is_empty() {
+                    "Family".to_string()
+                } else {
+                    partners.join(" & ")
+                };
+                (family.id.clone(), label)
+            })
+            .collect();
         self.reports
             .family_book
             .open_with(books, albums, groups, families);
@@ -2421,8 +2548,8 @@ impl TreeWindow {
         if let Some(outcome) = family_book_ui::show(
             ctx,
             &mut self.reports.family_book,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             if let Err(error) = self.app.save_books(&outcome.books) {
                 self.app.set_status(UiStatus::Error(error.to_string()));
@@ -2444,7 +2571,9 @@ impl TreeWindow {
     ) -> Result<crate::report::book::BookReport, String> {
         use crate::model::book::BookChapter;
         use crate::report::book::{BookChapterContent, BookReport};
-        let albums = self.app.list_albums(self.tree_settings.surname_first)?;
+        let albums = self
+            .app
+            .list_albums(self.session.tree_settings.surname_first)?;
         let groups = self.app.list_groups()?;
         let mut chapters = Vec::new();
         for (index, chapter) in book.chapters.iter().enumerate() {
@@ -2533,15 +2662,19 @@ impl TreeWindow {
             .find(|group| group.id == group_id)
             .ok_or_else(|| "group not found".to_string())?;
         let members = match &group.rule {
-            Some(rule) => crate::gui::groups::rule_members(&self.rows, rule),
+            Some(rule) => crate::gui::groups::rule_members(&self.session.rows, rule),
             None => self
                 .app
-                .list_group_members(group_id, self.tree_settings.surname_first)?,
+                .list_group_members(group_id, self.session.tree_settings.surname_first)?,
         };
         let members = members
             .into_iter()
             .map(|member| {
-                let row = self.rows.iter().find(|row| row.id == member.person_id);
+                let row = self
+                    .session
+                    .rows
+                    .iter()
+                    .find(|row| row.id == member.person_id);
                 crate::report::group_roster::GroupRosterMember {
                     name: member.name,
                     birth: row.and_then(|row| row.birth.clone()).unwrap_or_default(),
@@ -2579,8 +2712,8 @@ impl TreeWindow {
         if let Some(event) = website_export_ui::show(
             ctx,
             &mut self.reports.website_export,
-            &self.tree.people,
-            self.tree_settings.surname_first,
+            &self.session.tree.people,
+            self.session.tree_settings.surname_first,
         ) {
             match self.build_website_report(
                 &event.title,
@@ -2610,6 +2743,7 @@ impl TreeWindow {
             .map(|(id, _)| id.as_str())
             .collect();
         let visible: std::collections::HashSet<&str> = self
+            .session
             .tree
             .people
             .iter()
@@ -2625,28 +2759,29 @@ impl TreeWindow {
             if hidden.contains(id) {
                 return None;
             }
-            self.tree
+            self.session
+                .tree
                 .people
                 .iter()
                 .find(|person| person.id == id)
                 .map(|person| SiteLink {
                     id: person.id.clone(),
-                    name: inspector::person_label(person, self.tree_settings.surname_first),
+                    name: inspector::person_label(person, self.session.tree_settings.surname_first),
                 })
         };
 
         let mut people = Vec::new();
-        for person in &self.tree.people {
+        for person in &self.session.tree.people {
             if hidden.contains(person.id.as_str()) {
                 continue;
             }
-            let dates = self.dates.get(&person.id);
+            let dates = self.session.dates.get(&person.id);
             let is_living = living.contains(person.id.as_str());
             let connections = inspector::connections(
-                &self.tree,
+                &self.session.tree,
                 &person.id,
-                &self.marriages,
-                self.tree_settings.surname_first,
+                &self.session.marriages,
+                self.session.tree_settings.surname_first,
             );
             let relatives = |items: &[inspector::Relative]| -> Vec<SiteLink> {
                 items
@@ -2676,7 +2811,8 @@ impl TreeWindow {
             let notes = if is_living {
                 None
             } else {
-                self.rows
+                self.session
+                    .rows
                     .iter()
                     .find(|row| row.id == person.id)
                     .map(|row| row.notes_text.clone())
@@ -2684,7 +2820,7 @@ impl TreeWindow {
             };
             people.push(SitePerson {
                 id: person.id.clone(),
-                name: inspector::person_label(person, self.tree_settings.surname_first),
+                name: inspector::person_label(person, self.session.tree_settings.surname_first),
                 surname: person.surname.clone(),
                 birth: if is_living {
                     String::new()
@@ -2733,10 +2869,11 @@ impl TreeWindow {
 
         let mut families = Vec::new();
         let mut family_living = std::collections::HashSet::new();
-        for family in &self.tree.families {
+        for family in &self.session.tree.families {
             let husband = family.husband_id.as_deref().and_then(&link);
             let wife = family.wife_id.as_deref().and_then(&link);
             let children: Vec<SiteLink> = self
+                .session
                 .tree
                 .child_links
                 .iter()
@@ -2762,7 +2899,7 @@ impl TreeWindow {
             let marriage = if has_living {
                 None
             } else {
-                self.marriages.get(&family.id)
+                self.session.marriages.get(&family.id)
             };
             families.push(SiteFamily {
                 id: family.id.clone(),
@@ -2784,7 +2921,7 @@ impl TreeWindow {
             let mut usages = Vec::new();
             for usage in self
                 .app
-                .place_usage(&place.id, self.tree_settings.surname_first)?
+                .place_usage(&place.id, self.session.tree_settings.surname_first)?
             {
                 let person = usage
                     .person_id
@@ -2866,7 +3003,7 @@ impl TreeWindow {
             }
             let links = self
                 .app
-                .list_media_links(&item.id, self.tree_settings.surname_first)
+                .list_media_links(&item.id, self.session.tree_settings.surname_first)
                 .unwrap_or_default();
             let allowed = links.is_empty()
                 || links.iter().any(|link| {
