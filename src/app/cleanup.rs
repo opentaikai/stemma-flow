@@ -14,13 +14,17 @@ use super::{StemmaApp, UiStatus};
 
 impl StemmaApp {
     /// Searches every top-level record type in the active tree.
-    pub fn find_everywhere(&self, query: &str, surname_first: bool) -> Result<FindResults, String> {
+    pub(crate) fn find_everywhere(
+        &self,
+        query: &str,
+        surname_first: bool,
+    ) -> Result<FindResults, String> {
         let conn = self.tree.conn()?;
         find_store::find_everywhere(&conn, query, surname_first, find_store::HITS_PER_KIND)
     }
 
     /// Builds a DataClean preview from the active tree.
-    pub fn data_clean_plan(&self) -> Result<DataCleanPlan, String> {
+    pub(crate) fn data_clean_plan(&self) -> Result<DataCleanPlan, String> {
         let conn = self.tree.conn()?;
         let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
         let alternate_names = name_store::list_all_alternate_names(&conn)?;
@@ -29,7 +33,7 @@ impl StemmaApp {
     }
 
     /// Applies the selected DataClean rows and bumps the scene generation.
-    pub fn apply_data_clean(
+    pub(crate) fn apply_data_clean(
         &mut self,
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
@@ -56,7 +60,7 @@ impl StemmaApp {
     }
 
     /// Applies a PlaceClean plan and bumps the scene generation.
-    pub fn apply_place_clean(
+    pub(crate) fn apply_place_clean(
         &mut self,
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
@@ -76,7 +80,7 @@ impl StemmaApp {
     }
 
     /// Builds a literal search-and-replace preview from the active tree.
-    pub fn preview_search_replace(
+    pub(crate) fn preview_search_replace(
         &self,
         request: &ReplaceRequest,
         surname_first: bool,
@@ -86,7 +90,7 @@ impl StemmaApp {
     }
 
     /// Applies selected replacement rows and bumps the scene generation.
-    pub fn apply_search_replace(
+    pub(crate) fn apply_search_replace(
         &mut self,
         plan: &ReplacePlan,
         selection: &ReplaceSelection,
@@ -103,25 +107,27 @@ impl StemmaApp {
     }
 
     /// Loads the keys of problem alerts marked as not a problem.
-    pub fn list_problem_dismissals(&self) -> Result<std::collections::HashSet<String>, String> {
+    pub(crate) fn list_problem_dismissals(
+        &self,
+    ) -> Result<std::collections::HashSet<String>, String> {
         let conn = self.tree.conn()?;
         problem_store::list_dismissed(&conn)
     }
 
     /// Marks one problem alert as not a problem.
-    pub fn dismiss_problem(&mut self, alert_key: &str) -> Result<(), String> {
+    pub(crate) fn dismiss_problem(&mut self, alert_key: &str) -> Result<(), String> {
         let conn = self.tree.conn()?;
         problem_store::dismiss(&conn, alert_key)
     }
 
     /// Restores one dismissed problem alert.
-    pub fn restore_problem(&mut self, alert_key: &str) -> Result<(), String> {
+    pub(crate) fn restore_problem(&mut self, alert_key: &str) -> Result<(), String> {
         let conn = self.tree.conn()?;
         problem_store::restore(&conn, alert_key)
     }
 
     /// Restores every dismissed problem alert.
-    pub fn clear_problem_dismissals(&mut self) -> Result<(), String> {
+    pub(crate) fn clear_problem_dismissals(&mut self) -> Result<(), String> {
         let conn = self.tree.conn()?;
         problem_store::clear(&conn)
     }

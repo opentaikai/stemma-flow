@@ -12,7 +12,7 @@ const OK_COLOR: egui::Color32 = egui::Color32::from_rgb(34, 197, 94);
 
 /// State of the Database Tools window.
 #[derive(Debug, Default)]
-pub struct DatabaseToolsState {
+pub(crate) struct DatabaseToolsState {
     pub open: bool,
     pub pending: Option<MaintenanceKind>,
     pub backup_first: bool,
@@ -21,7 +21,7 @@ pub struct DatabaseToolsState {
 }
 
 impl DatabaseToolsState {
-    pub fn open_with(&mut self) {
+    pub(crate) fn open_with(&mut self) {
         *self = Self {
             open: true,
             backup_first: true,
@@ -40,7 +40,7 @@ pub enum DatabaseToolsEvent {
 }
 
 /// Draws the window; the caller starts the worker job.
-pub fn show(
+pub(crate) fn show(
     ctx: &egui::Context,
     state: &mut DatabaseToolsState,
     db_path: Option<&Path>,

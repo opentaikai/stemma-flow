@@ -28,7 +28,7 @@ use super::{
 
 impl StemmaApp {
     /// Streams `source` into the active tree on a worker thread.
-    pub fn begin_import(&mut self, source: PathBuf) {
+    pub(crate) fn begin_import(&mut self, source: PathBuf) {
         if self.tree.active_db.is_none() {
             return;
         }
@@ -38,12 +38,12 @@ impl StemmaApp {
 
     /// Imports `source` into a brand-new `target` database on a worker thread;
     /// the resulting tree becomes active.
-    pub fn begin_import_new(&mut self, source: PathBuf, target: PathBuf) {
+    pub(crate) fn begin_import_new(&mut self, source: PathBuf, target: PathBuf) {
         self.jobs.begin(Job::ImportNew { source, target }, None);
     }
 
     /// Runs a database maintenance operation on a worker thread.
-    pub fn begin_maintenance(&mut self, kind: MaintenanceKind, backup_first: bool) {
+    pub(crate) fn begin_maintenance(&mut self, kind: MaintenanceKind, backup_first: bool) {
         if self.tree.active_db.is_none() || self.jobs.busy {
             return;
         }
@@ -55,22 +55,22 @@ impl StemmaApp {
     }
 
     /// Whether a maintenance operation is blocking normal editing.
-    pub fn is_maintenance(&self) -> bool {
+    pub(crate) fn is_maintenance(&self) -> bool {
         self.jobs.maintenance
     }
 
     /// Returns the last maintenance result exactly once.
-    pub fn take_maintenance_result(&mut self) -> Option<MaintenanceResult> {
+    pub(crate) fn take_maintenance_result(&mut self) -> Option<MaintenanceResult> {
         self.jobs.maintenance_result.take()
     }
 
     /// Returns a maintenance failure exactly once for the tools dialog.
-    pub fn take_maintenance_error(&mut self) -> Option<String> {
+    pub(crate) fn take_maintenance_error(&mut self) -> Option<String> {
         self.jobs.maintenance_error.take()
     }
 
     /// Starts a cache-first place geocoding batch.
-    pub fn begin_geocode(&mut self, requests: Vec<GeocodeRequest>) -> Result<(), String> {
+    pub(crate) fn begin_geocode(&mut self, requests: Vec<GeocodeRequest>) -> Result<(), String> {
         if self.jobs.busy {
             return Err("Another operation is running".to_string());
         }
@@ -89,24 +89,24 @@ impl StemmaApp {
     }
 
     /// Requests cancellation of the running geocoding batch.
-    pub fn cancel_geocode(&mut self) {
+    pub(crate) fn cancel_geocode(&mut self) {
         if let Some(cancel) = &self.jobs.geocode_cancel {
             cancel.store(true, Ordering::Relaxed);
         }
     }
 
     /// Reports the latest geocoding progress as `(done, total)`.
-    pub fn geocode_progress(&self) -> Option<(usize, usize)> {
+    pub(crate) fn geocode_progress(&self) -> Option<(usize, usize)> {
         self.jobs.geocode_progress
     }
 
     /// Returns a completed geocoding report exactly once.
-    pub fn take_geocode_report(&mut self) -> Option<GeocodeReport> {
+    pub(crate) fn take_geocode_report(&mut self) -> Option<GeocodeReport> {
         self.jobs.geocode_report.take()
     }
 
     /// Removes every cached geocoding result from the active tree.
-    pub fn clear_geocode_cache(&mut self) -> Result<usize, String> {
+    pub(crate) fn clear_geocode_cache(&mut self) -> Result<usize, String> {
         let conn = self.tree.conn()?;
         let removed = db::geocode_cache::clear(&conn)?;
         drop(conn);
@@ -118,7 +118,10 @@ impl StemmaApp {
     }
 
     /// Writes coordinates from approved geocoding results.
-    pub fn apply_geocode_results(&mut self, results: &[GeocodeResult]) -> Result<usize, String> {
+    pub(crate) fn apply_geocode_results(
+        &mut self,
+        results: &[GeocodeResult],
+    ) -> Result<usize, String> {
         let mut conn = self.tree.conn_mut()?;
         let tx = db::write_transaction(&mut conn).map_err(|error| error.to_string())?;
         let mut changed = 0;
@@ -138,7 +141,7 @@ impl StemmaApp {
     }
 
     /// Writes a timestamped backup archive of the active tree and its media.
-    pub fn begin_backup(&mut self) {
+    pub(crate) fn begin_backup(&mut self) {
         if self.tree.active_db.is_none() {
             return;
         }
@@ -146,12 +149,12 @@ impl StemmaApp {
     }
 
     /// Opens a backup archive in a new tree on a worker thread.
-    pub fn begin_restore(&mut self) {
+    pub(crate) fn begin_restore(&mut self) {
         self.jobs.begin(Job::Restore, None);
     }
 
     /// Writes the active database as GEDCOM to `dest` on a worker thread.
-    pub fn begin_export_with_options(&mut self, options: ExportOptions, dest: PathBuf) {
+    pub(crate) fn begin_export_with_options(&mut self, options: ExportOptions, dest: PathBuf) {
         if self.tree.active_db.is_none() {
             return;
         }
@@ -162,7 +165,7 @@ impl StemmaApp {
     /// Applies every job event that arrived since the last frame.
     ///
     /// Returns `true` when at least one event was applied.
-    pub fn poll(&mut self) -> bool {
+    pub(crate) fn poll(&mut self) -> bool {
         let Some(rx) = self.jobs.rx.take() else {
             return false;
         };
@@ -191,7 +194,7 @@ impl StemmaApp {
     }
 
     /// Applies a single job event to the presentation state.
-    pub fn apply_event(&mut self, event: JobEvent) {
+    pub(crate) fn apply_event(&mut self, event: JobEvent) {
         if let JobEvent::GeocodeProgress { done, total } = event {
             self.jobs.geocode_progress = Some((done, total));
             return;
@@ -215,11 +218,9 @@ impl StemmaApp {
             JobEvent::ResearchLogExported { path, bytes, tasks } => {
                 report_status(ReportKind::ResearchLog, path, bytes, tasks)
             }
-            JobEvent::AuditLogExported {
-                path: _,
-                bytes: _,
-                rows,
-            } => UiStatus::success_args("status.audit_log_exported", &[("rows", rows.to_string())]),
+            JobEvent::AuditLogExported { rows } => {
+                UiStatus::success_args("status.audit_log_exported", &[("rows", rows.to_string())])
+            }
             JobEvent::GroupRosterExported {
                 path,
                 bytes,
@@ -437,13 +438,13 @@ impl StemmaApp {
     }
 
     /// Returns the path of a tree restored since the last UI pass.
-    pub fn take_restored_path(&mut self) -> Option<PathBuf> {
+    pub(crate) fn take_restored_path(&mut self) -> Option<PathBuf> {
         self.tree.restored_path.take()
     }
 
     /// Returns the latest import's report exactly once so the UI can open
     /// the report window when it carries warnings.
-    pub fn take_new_import_report(&mut self) -> Option<ImportReport> {
+    pub(crate) fn take_new_import_report(&mut self) -> Option<ImportReport> {
         self.tree.new_import_report.take()
     }
 }
@@ -622,9 +623,7 @@ impl Job {
                     }
                 };
                 match result {
-                    Ok(bytes) => JobEvent::AuditLogExported {
-                        path: dest,
-                        bytes,
+                    Ok(_) => JobEvent::AuditLogExported {
                         rows: report.rows.len(),
                     },
                     Err(message) => JobEvent::Failed(message),

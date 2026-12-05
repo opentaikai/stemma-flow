@@ -14,7 +14,7 @@ use super::{StemmaApp, UiStatus};
 
 impl StemmaApp {
     /// Loads an event with its roles and participants.
-    pub fn load_event_context(
+    pub(crate) fn load_event_context(
         &self,
         event_id: &str,
         surname_first: bool,
@@ -24,7 +24,7 @@ impl StemmaApp {
     }
 
     /// Replaces an event's participants.
-    pub fn save_event_participants(
+    pub(crate) fn save_event_participants(
         &mut self,
         event_id: &str,
         participants: &[ParticipantDraft],
@@ -37,19 +37,19 @@ impl StemmaApp {
     }
 
     /// Lists fact types with role/event counts.
-    pub fn list_fact_types(&self) -> Result<Vec<FactTypeSummary>, String> {
+    pub(crate) fn list_fact_types(&self) -> Result<Vec<FactTypeSummary>, String> {
         let conn = self.tree.conn()?;
         Ok(fact_store::list_fact_type_summaries(&conn)?)
     }
 
     /// Loads one fact type and its roles.
-    pub fn load_fact_type(&self, key: &str) -> Result<Option<FactTypeRecord>, String> {
+    pub(crate) fn load_fact_type(&self, key: &str) -> Result<Option<FactTypeRecord>, String> {
         let conn = self.tree.conn()?;
         Ok(fact_store::load_fact_type(&conn, key)?)
     }
 
     /// Inserts or updates a custom fact type.
-    pub fn save_fact_type(&mut self, draft: &FactTypeDraft) -> Result<String, String> {
+    pub(crate) fn save_fact_type(&mut self, draft: &FactTypeDraft) -> Result<String, String> {
         let mut conn = self.tree.conn_mut()?;
         let key = fact_store::save_fact_type(&mut conn, draft)?;
         drop(conn);
@@ -58,7 +58,11 @@ impl StemmaApp {
     }
 
     /// Replaces the roles of a fact type, including built-ins.
-    pub fn save_fact_roles(&mut self, key: &str, roles: &[FactRoleDraft]) -> Result<(), String> {
+    pub(crate) fn save_fact_roles(
+        &mut self,
+        key: &str,
+        roles: &[FactRoleDraft],
+    ) -> Result<(), String> {
         let mut conn = self.tree.conn_mut()?;
         fact_store::save_fact_roles(&mut conn, key, roles)?;
         drop(conn);
@@ -67,7 +71,7 @@ impl StemmaApp {
     }
 
     /// Deletes an unused custom fact type.
-    pub fn delete_fact_type(&mut self, key: &str) -> Result<(), String> {
+    pub(crate) fn delete_fact_type(&mut self, key: &str) -> Result<(), String> {
         let mut conn = self.tree.conn_mut()?;
         fact_store::delete_fact_type(&mut conn, key)?;
         drop(conn);
@@ -76,25 +80,29 @@ impl StemmaApp {
     }
 
     /// Lists places with their event counts.
-    pub fn list_places(&self) -> Result<Vec<PlaceSummary>, String> {
+    pub(crate) fn list_places(&self) -> Result<Vec<PlaceSummary>, String> {
         let conn = self.tree.conn()?;
         place_store::list_places(&conn)
     }
 
     /// Loads one place for editing.
-    pub fn load_place(&self, id: &str) -> Result<Option<PlaceRecord>, String> {
+    pub(crate) fn load_place(&self, id: &str) -> Result<Option<PlaceRecord>, String> {
         let conn = self.tree.conn()?;
         place_store::load_place(&conn, id)
     }
 
     /// Lists the events that use a place.
-    pub fn place_usage(&self, id: &str, surname_first: bool) -> Result<Vec<PlaceUsage>, String> {
+    pub(crate) fn place_usage(
+        &self,
+        id: &str,
+        surname_first: bool,
+    ) -> Result<Vec<PlaceUsage>, String> {
         let conn = self.tree.conn()?;
         place_store::list_place_usage(&conn, id, surname_first)
     }
 
     /// Returns the places linked to any of `person_ids`.
-    pub fn place_ids_for_people(
+    pub(crate) fn place_ids_for_people(
         &self,
         person_ids: &[String],
     ) -> Result<std::collections::HashSet<String>, String> {
@@ -103,13 +111,13 @@ impl StemmaApp {
     }
 
     /// Loads one event for editing from the place list.
-    pub fn load_event(&self, id: &str) -> Result<Option<PlaceEventRecord>, String> {
+    pub(crate) fn load_event(&self, id: &str) -> Result<Option<PlaceEventRecord>, String> {
         let conn = self.tree.conn()?;
         event_store::load_event(&conn, id)
     }
 
     /// Updates an event's date, description and privacy.
-    pub fn save_event(&mut self, draft: &PlaceEventDraft) -> Result<(), String> {
+    pub(crate) fn save_event(&mut self, draft: &PlaceEventDraft) -> Result<(), String> {
         let conn = self.tree.conn()?;
         event_store::save_event(&conn, draft)?;
         drop(conn);
@@ -118,7 +126,7 @@ impl StemmaApp {
     }
 
     /// Inserts or updates a place.
-    pub fn save_place(&mut self, draft: &PlaceDraft) -> Result<String, String> {
+    pub(crate) fn save_place(&mut self, draft: &PlaceDraft) -> Result<String, String> {
         let mut conn = self.tree.conn_mut()?;
         let id = place_store::save_place(&mut conn, draft)?;
         drop(conn);
@@ -127,7 +135,7 @@ impl StemmaApp {
     }
 
     /// Deletes a place; events lose their place reference.
-    pub fn delete_place(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_place(&mut self, id: &str) -> Result<(), String> {
         let mut conn = self.tree.conn_mut()?;
         place_store::delete_place(&mut conn, id)?;
         drop(conn);
@@ -136,19 +144,19 @@ impl StemmaApp {
     }
 
     /// Lists repositories with their linked-source counts.
-    pub fn list_repositories(&self) -> Result<Vec<RepositorySummary>, String> {
+    pub(crate) fn list_repositories(&self) -> Result<Vec<RepositorySummary>, String> {
         let conn = self.tree.conn()?;
         repository_store::list_repositories(&conn)
     }
 
     /// Loads one repository for editing.
-    pub fn load_repository(&self, id: &str) -> Result<Option<RepositoryRecord>, String> {
+    pub(crate) fn load_repository(&self, id: &str) -> Result<Option<RepositoryRecord>, String> {
         let conn = self.tree.conn()?;
         repository_store::load_repository(&conn, id)
     }
 
     /// Inserts or updates a repository and its source links.
-    pub fn save_repository(&mut self, draft: &RepositoryDraft) -> Result<String, String> {
+    pub(crate) fn save_repository(&mut self, draft: &RepositoryDraft) -> Result<String, String> {
         let mut conn = self.tree.conn_mut()?;
         let id = repository_store::save_repository(&mut conn, draft)?;
         drop(conn);
@@ -157,7 +165,7 @@ impl StemmaApp {
     }
 
     /// Deletes a repository and its source links.
-    pub fn delete_repository(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_repository(&mut self, id: &str) -> Result<(), String> {
         let mut conn = self.tree.conn_mut()?;
         repository_store::delete_repository(&mut conn, id)?;
         drop(conn);
