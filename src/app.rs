@@ -9,6 +9,7 @@ mod cleanup;
 mod events;
 mod import_export;
 mod job_runner;
+mod job_steps;
 mod jobs;
 mod media;
 mod persons;
