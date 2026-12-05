@@ -1,7 +1,8 @@
 //! Report payloads and their background export details.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::model::print_profile::ReportKind;
 use crate::report::administrative::AdministrativeReport;
 use crate::report::ahnentafel_list::AhnentafelListReport;
 use crate::report::book::BookReport;
@@ -27,8 +28,6 @@ use crate::report::{
     hourglass, individual_list, individual_summary, kinship, pedigree, photo_tree, relationship,
     research_log, scrapbook, timeline, wall_chart,
 };
-
-use super::JobEvent;
 
 /// One generated report ready to be written on a worker thread.
 pub(super) enum ReportPayload {
@@ -121,115 +120,58 @@ impl ReportPayload {
         }
     }
 
-    /// Completion event for a written report.
-    pub(super) fn event(&self, path: PathBuf, bytes: usize) -> JobEvent {
+    /// Report identity used by the generic completion event and status bar.
+    pub(super) fn kind(&self) -> ReportKind {
         match self {
-            Self::ResearchLog(report) => JobEvent::ResearchLogExported {
-                path,
-                bytes,
-                tasks: report.tasks.len(),
+            Self::ResearchLog(_) => ReportKind::ResearchLog,
+            Self::GroupRoster(_) => ReportKind::GroupRoster,
+            Self::PhotoTree(_) => ReportKind::PhotoTree,
+            Self::Scrapbook(_) => ReportKind::Scrapbook,
+            Self::Pedigree(_) => ReportKind::PedigreeChart,
+            Self::FamilySheet(_) => ReportKind::FamilyGroupSheet,
+            Self::IndividualSummary(_) => ReportKind::IndividualSummary,
+            Self::IndividualList(_) => ReportKind::IndividualList,
+            Self::AhnentafelList(_) => ReportKind::AhnentafelList,
+            Self::DescendantList(_) => ReportKind::DescendantList,
+            Self::KinshipReport(_) => ReportKind::KinshipReport,
+            Self::RelationshipReport(_) => ReportKind::RelationshipReport,
+            Self::CalendarReport(_) => ReportKind::CalendarReports,
+            Self::Timeline(_) => ReportKind::TimelineReport,
+            Self::AdministrativeList(_) => ReportKind::AdministrativeLists,
+            Self::CleanupReport(_) => ReportKind::CleanupReports,
+            Self::FanChart(_) => ReportKind::FanChart,
+            Self::CombinedChart(_) => ReportKind::HourglassChart,
+            Self::WallChart(_) => ReportKind::WallChart,
+            Self::Book(_) => ReportKind::FamilyHistoryBook,
+        }
+    }
+
+    /// Number of records shown in the completion status.
+    pub(super) fn count(&self) -> usize {
+        match self {
+            Self::ResearchLog(report) => report.tasks.len(),
+            Self::GroupRoster(report) => report.members.len(),
+            Self::PhotoTree(report) => report.people.len(),
+            Self::Scrapbook(report) => report.albums.len(),
+            Self::Pedigree(report) => report.people.len(),
+            Self::FamilySheet(report) => report.children.len(),
+            Self::IndividualSummary(report) => report.facts.len(),
+            Self::IndividualList(report) => report.rows.len(),
+            Self::AhnentafelList(report) => report.entries.len(),
+            Self::DescendantList(report) => report.entries.len(),
+            Self::KinshipReport(report) => report.rows.len(),
+            Self::RelationshipReport(report) => report.hops.len(),
+            Self::CalendarReport(report) => match report.mode {
+                crate::report::calendar::CalendarMode::Year => report.events.len(),
+                _ => report.entries.len(),
             },
-            Self::GroupRoster(report) => JobEvent::GroupRosterExported {
-                path,
-                bytes,
-                members: report.members.len(),
-            },
-            Self::PhotoTree(report) => JobEvent::PhotoTreeExported {
-                path,
-                bytes,
-                people: report.people.len(),
-            },
-            Self::Scrapbook(report) => JobEvent::ScrapbookExported {
-                path,
-                bytes,
-                albums: report.albums.len(),
-            },
-            Self::Pedigree(report) => JobEvent::PedigreeExported {
-                path,
-                bytes,
-                people: report.people.len(),
-            },
-            Self::FamilySheet(report) => JobEvent::FamilySheetExported {
-                path,
-                bytes,
-                children: report.children.len(),
-            },
-            Self::IndividualSummary(report) => JobEvent::IndividualSummaryExported {
-                path,
-                bytes,
-                facts: report.facts.len(),
-            },
-            Self::IndividualList(report) => JobEvent::IndividualListExported {
-                path,
-                bytes,
-                people: report.rows.len(),
-            },
-            Self::AhnentafelList(report) => JobEvent::AhnentafelListExported {
-                path,
-                bytes,
-                people: report.entries.len(),
-            },
-            Self::DescendantList(report) => JobEvent::DescendantListExported {
-                path,
-                bytes,
-                people: report.entries.len(),
-            },
-            Self::KinshipReport(report) => JobEvent::KinshipReportExported {
-                path,
-                bytes,
-                people: report.rows.len(),
-            },
-            Self::RelationshipReport(report) => JobEvent::RelationshipReportExported {
-                path,
-                bytes,
-                steps: report.hops.len(),
-            },
-            Self::CalendarReport(report) => {
-                let events = match report.mode {
-                    crate::report::calendar::CalendarMode::Year => report.events.len(),
-                    _ => report.entries.len(),
-                };
-                JobEvent::CalendarReportExported {
-                    path,
-                    bytes,
-                    events,
-                }
-            }
-            Self::Timeline(report) => JobEvent::TimelineExported {
-                path,
-                bytes,
-                entries: report.entries.len(),
-            },
-            Self::AdministrativeList(report) => JobEvent::AdministrativeListExported {
-                path,
-                bytes,
-                rows: report.row_count(),
-            },
-            Self::CleanupReport(report) => JobEvent::CleanupReportExported {
-                path,
-                bytes,
-                rows: report.row_count(),
-            },
-            Self::FanChart(report) => JobEvent::FanChartExported {
-                path,
-                bytes,
-                people: report.people.len(),
-            },
-            Self::CombinedChart(report) => JobEvent::CombinedChartExported {
-                path,
-                bytes,
-                people: report.people.len(),
-            },
-            Self::WallChart(report) => JobEvent::WallChartExported {
-                path,
-                bytes,
-                people: report.people.len(),
-            },
-            Self::Book(report) => JobEvent::BookExported {
-                path,
-                bytes,
-                chapters: report.chapters.len(),
-            },
+            Self::Timeline(report) => report.entries.len(),
+            Self::AdministrativeList(report) => report.row_count(),
+            Self::CleanupReport(report) => report.row_count(),
+            Self::FanChart(report) => report.people.len(),
+            Self::CombinedChart(report) => report.people.len(),
+            Self::WallChart(report) => report.people.len(),
+            Self::Book(report) => report.chapters.len(),
         }
     }
 }

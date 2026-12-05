@@ -205,102 +205,18 @@ impl StemmaApp {
                 report,
                 backup_path,
             } => self.apply_maintenance(report, backup_path),
-            JobEvent::ResearchLogExported { path, bytes, tasks } => {
-                report_status(ReportKind::ResearchLog, path, bytes, tasks)
-            }
+            JobEvent::ReportExported {
+                kind,
+                path,
+                bytes,
+                count,
+            } => report_status(kind, path, bytes, count),
             JobEvent::AuditLogExported { rows } => {
                 UiStatus::success_args("status.audit_log_exported", &[("rows", rows.to_string())])
             }
-            JobEvent::GroupRosterExported {
-                path,
-                bytes,
-                members,
-            } => report_status(ReportKind::GroupRoster, path, bytes, members),
-            JobEvent::PhotoTreeExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::PhotoTree, path, bytes, people),
-            JobEvent::ScrapbookExported {
-                path,
-                bytes,
-                albums,
-            } => report_status(ReportKind::Scrapbook, path, bytes, albums),
-            JobEvent::PedigreeExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::PedigreeChart, path, bytes, people),
-            JobEvent::FamilySheetExported {
-                path,
-                bytes,
-                children,
-            } => report_status(ReportKind::FamilyGroupSheet, path, bytes, children),
-            JobEvent::IndividualSummaryExported { path, bytes, facts } => {
-                report_status(ReportKind::IndividualSummary, path, bytes, facts)
-            }
-            JobEvent::IndividualListExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::IndividualList, path, bytes, people),
-            JobEvent::AhnentafelListExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::AhnentafelList, path, bytes, people),
-            JobEvent::DescendantListExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::DescendantList, path, bytes, people),
-            JobEvent::KinshipReportExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::KinshipReport, path, bytes, people),
-            JobEvent::RelationshipReportExported { path, bytes, steps } => {
-                report_status(ReportKind::RelationshipReport, path, bytes, steps)
-            }
-            JobEvent::CalendarReportExported {
-                path,
-                bytes,
-                events,
-            } => report_status(ReportKind::CalendarReports, path, bytes, events),
-            JobEvent::TimelineExported {
-                path,
-                bytes,
-                entries,
-            } => report_status(ReportKind::TimelineReport, path, bytes, entries),
-            JobEvent::AdministrativeListExported { path, bytes, rows } => {
-                report_status(ReportKind::AdministrativeLists, path, bytes, rows)
-            }
-            JobEvent::CleanupReportExported { path, bytes, rows } => {
-                report_status(ReportKind::CleanupReports, path, bytes, rows)
-            }
-            JobEvent::FanChartExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::FanChart, path, bytes, people),
-            JobEvent::CombinedChartExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::HourglassChart, path, bytes, people),
-            JobEvent::WallChartExported {
-                path,
-                bytes,
-                people,
-            } => report_status(ReportKind::WallChart, path, bytes, people),
             JobEvent::SvgExported { path, bytes } => {
                 UiStatus::Job(JobOutcome::SvgExported { path, bytes })
             }
-            JobEvent::BookExported {
-                path,
-                bytes,
-                chapters,
-            } => report_status(ReportKind::FamilyHistoryBook, path, bytes, chapters),
             JobEvent::WebsiteExported {
                 path,
                 pages,
