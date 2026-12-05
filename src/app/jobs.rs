@@ -4,27 +4,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, TryRecvError};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use crate::backup::{self, BackupReport, RestoreReport};
 use crate::db;
-use crate::db::maintenance::{self as maintenance_store, MaintenanceKind, MaintenanceReport};
+use crate::db::maintenance::{MaintenanceKind, MaintenanceReport};
 use crate::gedcom::{ExportOptions, ImportReport};
-use crate::geocode;
 use crate::gui::dialogs;
-use crate::model::audit::AuditExportFormat;
 use crate::model::geocode::{GeocodeReport, GeocodeRequest, GeocodeResult};
 use crate::model::print_profile::{PrintProfiles, ReportKind};
 use crate::model::report_format::ReportFormat;
-use crate::report::audit::{self as audit_report, AuditReport};
 use crate::report::group_roster::{self};
 use crate::report::research_log::{self};
 
-use super::{
-    Job, JobEvent, JobOutcome, MaintenanceResult, StemmaApp, UiStatus, perform_export,
-    perform_import,
-};
+use super::job_steps;
+use super::{Job, JobEvent, JobOutcome, MaintenanceResult, StemmaApp, UiStatus};
 
 impl StemmaApp {
     /// Streams `source` into the active tree on a worker thread.
@@ -492,67 +485,11 @@ impl Job {
         report_format: ReportFormat,
     ) -> JobEvent {
         match self {
-            Job::Import { source } => {
-                let Some(db_path) = db_path else {
-                    return JobEvent::Failed("No tree is open".to_string());
-                };
-                match perform_import(&db_path, &source) {
-                    Ok(report) => JobEvent::Imported(report),
-                    Err(message) => JobEvent::Failed(message),
-                }
-            }
-            Job::ImportNew { source, target } => match perform_import(&target, &source) {
-                Ok(report) => JobEvent::TreeReady {
-                    report,
-                    path: target,
-                },
-                Err(message) => JobEvent::Failed(message),
-            },
-            Job::Export { options, dest } => {
-                let Some(db_path) = db_path else {
-                    return JobEvent::Failed("No tree is open".to_string());
-                };
-                match perform_export(&db_path, &dest, &options) {
-                    Ok(bytes) => JobEvent::Exported { bytes, path: dest },
-                    Err(message) => JobEvent::Failed(message),
-                }
-            }
-            Job::Backup => {
-                let Some(db_path) = db_path else {
-                    return JobEvent::Failed("No tree is open".to_string());
-                };
-                let timestamp = match backup::timestamp_suffix() {
-                    Ok(timestamp) => timestamp,
-                    Err(message) => return JobEvent::Failed(message),
-                };
-                let default_name = backup::backup_file_name(&db_path, &timestamp);
-                let directory = db_path.parent();
-                match dialogs::prompt_backup_path(&default_name, directory) {
-                    None => JobEvent::Cancelled,
-                    Some(dest) => match backup::backup_tree(&db_path, &dest) {
-                        Ok(report) => JobEvent::BackedUp { path: dest, report },
-                        Err(message) => JobEvent::Failed(message),
-                    },
-                }
-            }
-            Job::Restore => {
-                let Some(archive) = dialogs::pick_backup_restore_path() else {
-                    return JobEvent::Cancelled;
-                };
-                let timestamp = match backup::timestamp_suffix() {
-                    Ok(timestamp) => timestamp,
-                    Err(message) => return JobEvent::Failed(message),
-                };
-                let default_name = backup::restore_file_name(&archive, &timestamp);
-                let directory = archive.parent();
-                match dialogs::prompt_restore_target(&default_name, directory) {
-                    None => JobEvent::Cancelled,
-                    Some(dest) => match backup::restore_backup(&archive, &dest) {
-                        Ok(report) => JobEvent::Restored { path: dest, report },
-                        Err(message) => JobEvent::Failed(message),
-                    },
-                }
-            }
+            Job::Import { source } => job_steps::run_import(db_path, source),
+            Job::ImportNew { source, target } => job_steps::run_import_new(source, target),
+            Job::Export { options, dest } => job_steps::run_export(db_path, options, dest),
+            Job::Backup => job_steps::run_backup(db_path),
+            Job::Restore => job_steps::run_restore(),
             Job::ResearchLog(report) => {
                 let timestamp = match backup::timestamp_suffix() {
                     Ok(timestamp) => timestamp,
@@ -576,59 +513,7 @@ impl Job {
                 filter,
                 tree_name,
                 format,
-            } => {
-                let Some(db_path) = db_path else {
-                    return JobEvent::Failed("No tree is open".to_string());
-                };
-                let timestamp = match backup::timestamp_suffix() {
-                    Ok(timestamp) => timestamp,
-                    Err(message) => return JobEvent::Failed(message),
-                };
-                let default_name = audit_report::file_name(&tree_name, &timestamp);
-                let directory = db_path.parent();
-                let path = match format {
-                    AuditExportFormat::Csv => dialogs::prompt_csv_path(&default_name, directory),
-                    AuditExportFormat::Html | AuditExportFormat::Pdf => {
-                        let report_format = if format == AuditExportFormat::Pdf {
-                            ReportFormat::Pdf
-                        } else {
-                            ReportFormat::Html
-                        };
-                        dialogs::prompt_report_path(&default_name, directory, report_format)
-                    }
-                };
-                let Some(dest) = path else {
-                    return JobEvent::Cancelled;
-                };
-                let conn = match db::open_connection(&db_path) {
-                    Ok(conn) => conn,
-                    Err(error) => return JobEvent::Failed(error.to_string()),
-                };
-                let rows = match db::audit::list(&conn, &filter, None) {
-                    Ok(rows) => rows,
-                    Err(error) => return JobEvent::Failed(error.to_string()),
-                };
-                let report = AuditReport {
-                    tree_name,
-                    generated_at: backup::timestamp_text()
-                        .unwrap_or_else(|_| "unknown".to_string()),
-                    filter,
-                    rows,
-                };
-                let result = match format {
-                    AuditExportFormat::Csv => audit_report::write_csv(&dest, &report),
-                    AuditExportFormat::Html | AuditExportFormat::Pdf => {
-                        let html = audit_report::render_html(&report);
-                        crate::report::output::write(&dest, &html)
-                    }
-                };
-                match result {
-                    Ok(_) => JobEvent::AuditLogExported {
-                        rows: report.rows.len(),
-                    },
-                    Err(message) => JobEvent::Failed(message),
-                }
-            }
+            } => job_steps::run_audit_log(db_path, filter, tree_name, format),
             Job::GroupRoster(report) => {
                 let timestamp = match backup::timestamp_suffix() {
                     Ok(timestamp) => timestamp,
@@ -649,35 +534,7 @@ impl Job {
                 }
             }
             Job::Geocode { requests, cancel } => {
-                let Some(db_path) = db_path else {
-                    return JobEvent::Failed("No tree is open".to_string());
-                };
-                let conn = match db::open_connection(&db_path) {
-                    Ok(conn) => conn,
-                    Err(error) => return JobEvent::Failed(error.to_string()),
-                };
-                let agent = geocode::agent();
-                let mut last_request: Option<Instant> = None;
-                let report = geocode::run_batch(
-                    &conn,
-                    &requests,
-                    &cancel,
-                    |query| {
-                        if let Some(last) = last_request {
-                            let elapsed = last.elapsed();
-                            if elapsed < Duration::from_secs(1) {
-                                thread::sleep(Duration::from_secs(1) - elapsed);
-                            }
-                        }
-                        let result = geocode::lookup(&agent, query);
-                        last_request = Some(Instant::now());
-                        result
-                    },
-                    |done, total| {
-                        let _ = tx.send(JobEvent::GeocodeProgress { done, total });
-                    },
-                );
-                JobEvent::Geocoded(Box::new(report))
+                job_steps::run_geocode(db_path, requests, cancel, tx)
             }
             Job::PhotoTree(report) => {
                 let timestamp = match backup::timestamp_suffix() {
@@ -1039,52 +896,8 @@ impl Job {
             Job::ShareBundle {
                 name,
                 include_audit,
-            } => {
-                let Some(db_path) = db_path else {
-                    return JobEvent::Failed("No tree is open".to_string());
-                };
-                let Some(parent) = dialogs::pick_folder() else {
-                    return JobEvent::Cancelled;
-                };
-                let timestamp = match backup::timestamp_suffix() {
-                    Ok(timestamp) => timestamp,
-                    Err(message) => return JobEvent::Failed(message),
-                };
-                match backup::share_folder(&db_path, &parent, &name, &timestamp, include_audit) {
-                    Ok(report) => {
-                        let _ = open::that_detached(&report.path);
-                        JobEvent::ShareBundleExported {
-                            path: report.path,
-                            media: report.media_included,
-                            total_bytes: report.total_bytes,
-                            database_bytes: report.database_bytes,
-                        }
-                    }
-                    Err(message) => JobEvent::Failed(message),
-                }
-            }
-            Job::Website(report) => {
-                let Some(folder) = dialogs::pick_folder() else {
-                    return JobEvent::Cancelled;
-                };
-                let timestamp = match backup::timestamp_suffix() {
-                    Ok(timestamp) => timestamp,
-                    Err(message) => return JobEvent::Failed(message),
-                };
-                let directory = folder.join(format!("family-website-{timestamp}"));
-                match crate::report::website::write_site(&directory, &report) {
-                    Ok(stats) => {
-                        let _ = open::that_detached(directory.join("index.html"));
-                        JobEvent::WebsiteExported {
-                            path: directory,
-                            pages: stats.pages,
-                            media: stats.media,
-                            bytes: stats.bytes,
-                        }
-                    }
-                    Err(message) => JobEvent::Failed(message),
-                }
-            }
+            } => job_steps::run_share_bundle(db_path, name, include_audit),
+            Job::Website(report) => job_steps::run_website(report),
             Job::Book(report) => {
                 let timestamp = match backup::timestamp_suffix() {
                     Ok(timestamp) => timestamp,
@@ -1104,46 +917,9 @@ impl Job {
                     },
                 }
             }
-            Job::Svg { default_name, svg } => {
-                let directory = db_path.as_deref().and_then(Path::parent);
-                match dialogs::prompt_svg_path(&default_name, directory) {
-                    None => JobEvent::Cancelled,
-                    Some(dest) => match std::fs::write(&dest, svg.as_bytes()) {
-                        Ok(()) => JobEvent::SvgExported {
-                            path: dest,
-                            bytes: svg.len(),
-                        },
-                        Err(error) => JobEvent::Failed(error.to_string()),
-                    },
-                }
-            }
+            Job::Svg { default_name, svg } => job_steps::run_svg(db_path, default_name, svg),
             Job::Maintenance { kind, backup_first } => {
-                let Some(db_path) = db_path else {
-                    return JobEvent::Failed("No tree is open".to_string());
-                };
-                let mut backup_path = None;
-                if backup_first {
-                    let timestamp = match backup::timestamp_suffix() {
-                        Ok(timestamp) => timestamp,
-                        Err(message) => return JobEvent::Failed(message),
-                    };
-                    let default_name = backup::backup_file_name(&db_path, &timestamp);
-                    let Some(dest) = dialogs::prompt_backup_path(&default_name, db_path.parent())
-                    else {
-                        return JobEvent::Cancelled;
-                    };
-                    if let Err(message) = backup::backup_tree(&db_path, &dest) {
-                        return JobEvent::Failed(message);
-                    }
-                    backup_path = Some(dest);
-                }
-                match maintenance_store::run(&db_path, kind) {
-                    Ok(report) => JobEvent::Maintenance {
-                        report,
-                        backup_path,
-                    },
-                    Err(message) => JobEvent::Failed(message),
-                }
+                job_steps::run_maintenance(db_path, kind, backup_first)
             }
         }
     }
