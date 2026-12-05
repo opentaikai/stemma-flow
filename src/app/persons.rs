@@ -1,0 +1,256 @@
+//! Person records, relations, drafts and audit actions.
+
+use crate::db;
+use crate::db::merge::{self as merge_store, MergeDraft, MergePreview, MergeReport};
+use crate::db::people::{self, ParentRole, PersonDetails};
+use crate::error::AppError;
+use crate::model::audit::{
+    AuditAction, AuditEntry, AuditFilter, AuditInput, AuditLogRow, person_diff,
+};
+
+use super::{StemmaApp, UiStatus};
+
+impl StemmaApp {
+    /// Inserts an unlinked person into the active tree.
+    pub fn add_person(&mut self, details: &PersonDetails) -> Result<String, String> {
+        let mut conn = self.conn_mut()?;
+        let person_id = people::insert_person(&mut conn, details)?;
+        drop(conn);
+        self.mark_tree_changed();
+        self.set_status(UiStatus::success_args(
+            "status.person_added",
+            &[("name", details.display_name())],
+        ));
+        Ok(person_id)
+    }
+
+    /// Loads both sides of a potential duplicate merge.
+    pub fn preview_people_merge(
+        &self,
+        keep_id: &str,
+        merge_id: &str,
+    ) -> Result<MergePreview, String> {
+        let conn = self.conn()?;
+        merge_store::preview_merge(&conn, keep_id, merge_id)
+    }
+
+    /// Merges one person into another and deletes the merged record.
+    pub fn merge_people(&mut self, draft: &MergeDraft) -> Result<MergeReport, String> {
+        let mut conn = self.conn_mut()?;
+        let report = merge_store::merge_people(&mut conn, draft)?;
+        drop(conn);
+        if self.selected_person_id.as_deref() == Some(draft.merge_id.as_str()) {
+            self.selected_person_id = Some(draft.keep_id.clone());
+        }
+        self.mark_tree_changed();
+        self.set_status(UiStatus::success_args(
+            "status.person_merged",
+            &[("name", draft.details.display_name())],
+        ));
+        Ok(report)
+    }
+
+    /// Removes a person; FK cascades clean up events, citations and links.
+    pub fn delete_person(&mut self, person_id: &str) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        people::delete_person(&mut conn, person_id)?;
+        drop(conn);
+        if self.selected_person_id.as_deref() == Some(person_id) {
+            self.selected_person_id = None;
+        }
+        self.mark_tree_changed();
+        self.set_status(UiStatus::success("status.person_deleted"));
+        Ok(())
+    }
+
+    /// Writes edited profile fields back over `person_id`.
+    pub fn edit_person(
+        &mut self,
+        person_id: &str,
+        details: &PersonDetails,
+    ) -> Result<(), AppError> {
+        let mut conn = self.conn_mut()?;
+        people::update_person(&mut conn, person_id, details)?;
+        drop(conn);
+        self.mark_people_changed([person_id.to_string()]);
+        self.set_status(UiStatus::success_args(
+            "status.person_saved",
+            &[("name", details.display_name())],
+        ));
+        Ok(())
+    }
+
+    /// Applies an audited profile update; audit mode must be enabled.
+    pub fn edit_person_audited(
+        &mut self,
+        person_id: &str,
+        details: &PersonDetails,
+        input: AuditInput,
+        expected_base: Option<String>,
+    ) -> Result<(), AppError> {
+        let audit_mode = self.with_conn(db::settings::audit_mode)?;
+        if !audit_mode {
+            return self.edit_person(person_id, details);
+        }
+        if !input.can_commit() {
+            return Err(AppError::validation("a change explanation is required"));
+        }
+        let previous = self.with_conn(|conn| {
+            people::load_person_details(conn, person_id)?
+                .ok_or_else(|| db::DbError::not_found("person", person_id))
+        })?;
+        let entry = AuditEntry {
+            user_id: crate::model::audit::author(&input.user_id),
+            entity_type: "person".to_string(),
+            entity_id: person_id.to_string(),
+            entity_label: details.display_name(),
+            action: AuditAction::Updated,
+            category: input.category,
+            explanation: input.explanation.trim().to_string(),
+            diff: person_diff(&previous, details),
+        };
+        {
+            let mut conn = self.conn_mut()?;
+            people::update_person_audited(
+                &mut conn,
+                person_id,
+                details,
+                Some(&entry),
+                expected_base.as_deref(),
+            )?;
+        }
+        self.mark_people_changed([person_id.to_string()]);
+        self.set_status(UiStatus::success_args(
+            "status.person_saved",
+            &[("name", details.display_name())],
+        ));
+        Ok(())
+    }
+
+    /// Stores a person's work-in-progress edit without touching the live record.
+    pub fn save_person_draft(
+        &self,
+        person_id: &str,
+        details: &PersonDetails,
+    ) -> Result<(), AppError> {
+        self.with_conn(|conn| db::drafts::save(conn, person_id, details))
+    }
+
+    /// Loads a stored person draft, if any.
+    pub fn person_draft(
+        &self,
+        person_id: &str,
+    ) -> Result<Option<db::drafts::PersonDraft>, AppError> {
+        self.with_conn(|conn| db::drafts::load(conn, person_id))
+    }
+
+    /// Removes a stored person draft.
+    pub fn delete_person_draft(&self, person_id: &str) -> Result<(), AppError> {
+        self.with_conn(|conn| db::drafts::delete(conn, person_id))
+    }
+
+    /// Enables or disables the audit-mode requirement for the active tree.
+    pub fn set_audit_mode(&self, enabled: bool) -> Result<(), AppError> {
+        self.with_conn(|conn| db::settings::set_audit_mode(conn, enabled))
+    }
+
+    /// Loads audit rows and the total count for a filter.
+    pub fn load_audit_logs(
+        &self,
+        filter: &AuditFilter,
+        limit: Option<usize>,
+    ) -> Result<(Vec<AuditLogRow>, usize), AppError> {
+        self.with_conn(|conn| {
+            let rows = db::audit::list(conn, filter, limit)?;
+            let total = db::audit::count(conn, filter)?;
+            Ok((rows, total))
+        })
+    }
+
+    /// Creates a new parent of `child_id` under `role` in one step.
+    pub fn add_parent(
+        &mut self,
+        child_id: &str,
+        role: ParentRole,
+        details: &PersonDetails,
+    ) -> Result<String, String> {
+        let mut conn = self.conn_mut()?;
+        let person_id = people::link_parent(&mut conn, child_id, role, details)?;
+        drop(conn);
+        self.mark_tree_changed();
+        self.set_status(UiStatus::success_args(
+            "status.person_added",
+            &[("name", details.display_name())],
+        ));
+        Ok(person_id)
+    }
+
+    /// Creates a partner for `person_id` in a new family record.
+    pub fn add_spouse(
+        &mut self,
+        person_id: &str,
+        details: &PersonDetails,
+    ) -> Result<String, String> {
+        let mut conn = self.conn_mut()?;
+        let spouse_id = people::link_spouse(&mut conn, person_id, details)?;
+        drop(conn);
+        self.mark_tree_changed();
+        self.set_status(UiStatus::success_args(
+            "status.person_added",
+            &[("name", details.display_name())],
+        ));
+        Ok(spouse_id)
+    }
+
+    /// Adds a child to `person_id`'s primary family, creating it if needed.
+    pub fn add_child(
+        &mut self,
+        person_id: &str,
+        details: &PersonDetails,
+    ) -> Result<String, String> {
+        let mut conn = self.conn_mut()?;
+        let child_id = people::link_child(&mut conn, person_id, details)?;
+        drop(conn);
+        self.mark_tree_changed();
+        self.set_status(UiStatus::success_args(
+            "status.person_added",
+            &[("name", details.display_name())],
+        ));
+        Ok(child_id)
+    }
+
+    /// Links an existing person as `child_id`'s parent.
+    pub fn link_existing_parent(
+        &mut self,
+        child_id: &str,
+        parent_id: &str,
+        role: ParentRole,
+    ) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        people::link_existing_parent(&mut conn, child_id, parent_id, role)?;
+        drop(conn);
+        self.finish_link()
+    }
+
+    /// Links an existing person as `person_id`'s spouse.
+    pub fn link_existing_spouse(&mut self, person_id: &str, spouse_id: &str) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        people::link_existing_spouse(&mut conn, person_id, spouse_id)?;
+        drop(conn);
+        self.finish_link()
+    }
+
+    /// Links an existing person as `parent_id`'s child.
+    pub fn link_existing_child(&mut self, parent_id: &str, child_id: &str) -> Result<(), String> {
+        let mut conn = self.conn_mut()?;
+        people::link_existing_child(&mut conn, parent_id, child_id)?;
+        drop(conn);
+        self.finish_link()
+    }
+
+    fn finish_link(&mut self) -> Result<(), String> {
+        self.mark_tree_changed();
+        self.set_status(UiStatus::success("status.linked_existing_person"));
+        Ok(())
+    }
+}
