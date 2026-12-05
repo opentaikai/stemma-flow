@@ -8,6 +8,7 @@
 mod cleanup;
 mod events;
 mod import_export;
+mod job_runner;
 mod jobs;
 mod media;
 mod persons;
@@ -22,7 +23,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Receiver;
 
 use rusqlite::Connection;
 
@@ -436,23 +436,13 @@ pub struct StemmaApp {
     active_db: Option<PathBuf>,
     conn: RefCell<Option<Connection>>,
     conn_error: Option<String>,
-    busy: bool,
-    status: UiStatus,
-    rx: Option<Receiver<JobEvent>>,
+    jobs: job_runner::JobRunner,
     selected_person_id: Option<String>,
     changes: Changes,
     /// Last import's report waiting for the UI layer to consume it once.
     new_import_report: Option<ImportReport>,
     /// Restored tree waiting for the UI to add it to the recent list.
     restored_path: Option<PathBuf>,
-    maintenance: bool,
-    maintenance_result: Option<MaintenanceResult>,
-    maintenance_error: Option<String>,
-    geocode_progress: Option<(usize, usize)>,
-    geocode_cancel: Option<Arc<AtomicBool>>,
-    geocode_report: Option<GeocodeReport>,
-    print_profiles: PrintProfiles,
-    report_format: ReportFormat,
 }
 
 impl StemmaApp {
@@ -463,53 +453,43 @@ impl StemmaApp {
             active_db: None,
             conn: RefCell::new(None),
             conn_error: None,
-            busy: false,
-            status: UiStatus::Idle,
-            rx: None,
+            jobs: job_runner::JobRunner::default(),
             selected_person_id: None,
             changes: Changes::default(),
             new_import_report: None,
             restored_path: None,
-            maintenance: false,
-            maintenance_result: None,
-            maintenance_error: None,
-            geocode_progress: None,
-            geocode_cancel: None,
-            geocode_report: None,
-            print_profiles: PrintProfiles::default(),
-            report_format: ReportFormat::Html,
         }
     }
 
     /// Updates the per-report print profiles used by background writers.
     pub fn set_print_profiles(&mut self, profiles: PrintProfiles) {
-        self.print_profiles = profiles;
+        self.jobs.print_profiles = profiles;
     }
 
     /// Updates the preferred report output format.
     pub fn set_report_format(&mut self, format: ReportFormat) {
-        self.report_format = format;
+        self.jobs.report_format = format;
     }
 
     pub fn is_busy(&self) -> bool {
-        self.busy
+        self.jobs.busy
     }
 
     /// Marks the app busy from tests that exercise the save gate without
     /// starting a real background job.
     #[cfg(test)]
     pub(crate) fn set_busy_for_test(&mut self, busy: bool) {
-        self.busy = busy;
+        self.jobs.busy = busy;
     }
 
     pub fn status(&self) -> &UiStatus {
-        &self.status
+        &self.jobs.status
     }
 
     /// Overwrites the presentation status, e.g. when an inline action is
     /// cancelled before any background job starts.
     pub fn set_status(&mut self, status: UiStatus) {
-        self.status = status;
+        self.jobs.status = status;
     }
 
     /// The tree database currently open, if any.
@@ -751,7 +731,7 @@ mod tests {
         );
 
         let (tx, rx) = channel();
-        app.rx = Some(rx);
+        app.jobs.rx = Some(rx);
         let _ = tx.send(JobEvent::Imported(ImportReport {
             people: 2,
             families: 1,
@@ -776,9 +756,9 @@ mod tests {
     #[test]
     fn poll_recovers_from_a_crashed_background_job() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         let (tx, rx) = channel();
-        app.rx = Some(rx);
+        app.jobs.rx = Some(rx);
         drop(tx);
 
         assert!(app.poll(), "the failure updates the UI state");
@@ -787,39 +767,39 @@ mod tests {
             app.status(),
             UiStatus::Error(message) if message.contains("ended unexpectedly")
         ));
-        assert!(app.rx.is_none(), "the dead receiver is dropped");
+        assert!(app.jobs.rx.is_none(), "the dead receiver is dropped");
         assert!(!app.poll(), "a cleared channel applies nothing");
     }
 
     #[test]
     fn poll_clears_a_finished_channel_without_overwriting_success() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         let (tx, rx) = channel();
-        app.rx = Some(rx);
+        app.jobs.rx = Some(rx);
         tx.send(JobEvent::Cancelled).expect("send terminal event");
         drop(tx);
 
         assert!(app.poll());
         assert_eq!(app.status(), &UiStatus::Cancelled);
         assert!(!app.is_busy());
-        assert!(app.rx.is_none(), "the finished receiver is dropped");
+        assert!(app.jobs.rx.is_none(), "the finished receiver is dropped");
     }
 
     #[test]
     fn poll_clears_geocode_state_when_a_running_job_disconnects() {
         let mut app = StemmaApp::new();
-        app.busy = true;
-        app.geocode_cancel = Some(Arc::new(AtomicBool::new(false)));
-        app.geocode_progress = Some((0, 2));
+        app.jobs.busy = true;
+        app.jobs.geocode_cancel = Some(Arc::new(AtomicBool::new(false)));
+        app.jobs.geocode_progress = Some((0, 2));
         let (tx, rx) = channel();
-        app.rx = Some(rx);
+        app.jobs.rx = Some(rx);
         drop(tx);
 
         assert!(app.poll());
         assert!(!app.is_busy());
         assert_eq!(app.geocode_progress(), None);
-        assert!(app.geocode_cancel.is_none());
+        assert!(app.jobs.geocode_cancel.is_none());
         assert!(
             app.take_geocode_report()
                 .is_some_and(|report| report.error.is_some()),
@@ -830,7 +810,7 @@ mod tests {
     #[test]
     fn tree_ready_event_activates_the_new_database() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::TreeReady {
             report: ImportReport {
                 people: 4,
@@ -900,7 +880,7 @@ mod tests {
         assert_eq!(app.status(), &UiStatus::Idle);
         assert!(!app.is_busy());
 
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Imported(ImportReport {
             people: 3,
             families: 1,
@@ -916,12 +896,12 @@ mod tests {
             UiStatus::Job(JobOutcome::Imported { people: 3, .. })
         ));
 
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Cancelled);
         assert!(!app.is_busy());
         assert_eq!(app.status(), &UiStatus::Cancelled);
 
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Failed("disk full".to_string()));
         assert_eq!(app.status(), &UiStatus::Error("disk full".to_string()));
     }
@@ -929,9 +909,9 @@ mod tests {
     #[test]
     fn geocode_progress_keeps_the_job_running_until_the_report_arrives() {
         let mut app = StemmaApp::new();
-        app.busy = true;
-        app.geocode_cancel = Some(Arc::new(AtomicBool::new(false)));
-        app.geocode_progress = Some((0, 2));
+        app.jobs.busy = true;
+        app.jobs.geocode_cancel = Some(Arc::new(AtomicBool::new(false)));
+        app.jobs.geocode_progress = Some((0, 2));
 
         app.apply_event(JobEvent::GeocodeProgress { done: 1, total: 2 });
         assert!(app.is_busy(), "progress events do not finish the job");
@@ -1043,8 +1023,8 @@ mod tests {
     #[test]
     fn maintenance_events_store_results_and_clear_the_block() {
         let mut app = StemmaApp::new();
-        app.maintenance = true;
-        app.busy = true;
+        app.jobs.maintenance = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Maintenance {
             report: MaintenanceReport {
                 kind: MaintenanceKind::Compress,
@@ -1080,8 +1060,8 @@ mod tests {
         );
         assert_eq!(app.take_maintenance_result(), None);
 
-        app.maintenance = true;
-        app.busy = true;
+        app.jobs.maintenance = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Maintenance {
             report: MaintenanceReport {
                 kind: MaintenanceKind::Integrity,
@@ -1108,8 +1088,8 @@ mod tests {
             })
         ));
 
-        app.maintenance = true;
-        app.busy = true;
+        app.jobs.maintenance = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Failed("database is locked".to_string()));
         assert_eq!(
             app.take_maintenance_error().as_deref(),
@@ -1123,7 +1103,7 @@ mod tests {
     #[test]
     fn research_log_export_event_reports_success() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::ResearchLogExported {
             path: PathBuf::from("/tmp/research-log.html"),
             bytes: 2048,
@@ -1144,7 +1124,7 @@ mod tests {
     #[test]
     fn group_roster_export_event_reports_success() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::GroupRosterExported {
             path: PathBuf::from("/tmp/group-roster.html"),
             bytes: 2048,
@@ -1165,7 +1145,7 @@ mod tests {
     #[test]
     fn backup_and_restore_events_update_status_and_active_tree() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::BackedUp {
             path: PathBuf::from("/tmp/tree-backup.zip"),
             report: BackupReport {
@@ -1183,7 +1163,7 @@ mod tests {
             })
         ));
 
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Restored {
             path: PathBuf::from("/tmp/restored.db"),
             report: RestoreReport {
@@ -1214,7 +1194,7 @@ mod tests {
     #[test]
     fn share_bundle_event_reports_total_and_database_bytes() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::ShareBundleExported {
             path: PathBuf::from("/tmp/Family-share-20260101"),
             media: 3,
@@ -1236,7 +1216,7 @@ mod tests {
     #[test]
     fn import_events_count_warnings_and_expose_the_report_once() {
         let mut app = StemmaApp::new();
-        app.busy = true;
+        app.jobs.busy = true;
         app.apply_event(JobEvent::Imported(ImportReport {
             people: 5,
             families: 2,

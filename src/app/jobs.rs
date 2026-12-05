@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, TryRecvError, channel};
+use std::sync::mpsc::{Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,7 @@ use crate::report::group_roster::{self};
 use crate::report::research_log::{self};
 
 use super::{
-    Job, JobEvent, JobOutcome, MaintenanceResult, RunningJob, StemmaApp, UiStatus, perform_export,
+    Job, JobEvent, JobOutcome, MaintenanceResult, StemmaApp, UiStatus, perform_export,
     perform_import,
 };
 
@@ -32,22 +32,23 @@ impl StemmaApp {
         if self.active_db.is_none() {
             return;
         }
-        self.begin(Job::Import { source }, self.active_db.clone());
+        self.jobs
+            .begin(Job::Import { source }, self.active_db.clone());
     }
 
     /// Imports `source` into a brand-new `target` database on a worker thread;
     /// the resulting tree becomes active.
     pub fn begin_import_new(&mut self, source: PathBuf, target: PathBuf) {
-        self.begin(Job::ImportNew { source, target }, None);
+        self.jobs.begin(Job::ImportNew { source, target }, None);
     }
 
     /// Runs a database maintenance operation on a worker thread.
     pub fn begin_maintenance(&mut self, kind: MaintenanceKind, backup_first: bool) {
-        if self.active_db.is_none() || self.busy {
+        if self.active_db.is_none() || self.jobs.busy {
             return;
         }
-        self.maintenance = true;
-        self.begin(
+        self.jobs.maintenance = true;
+        self.jobs.begin(
             Job::Maintenance { kind, backup_first },
             self.active_db.clone(),
         );
@@ -55,50 +56,51 @@ impl StemmaApp {
 
     /// Whether a maintenance operation is blocking normal editing.
     pub fn is_maintenance(&self) -> bool {
-        self.maintenance
+        self.jobs.maintenance
     }
 
     /// Returns the last maintenance result exactly once.
     pub fn take_maintenance_result(&mut self) -> Option<MaintenanceResult> {
-        self.maintenance_result.take()
+        self.jobs.maintenance_result.take()
     }
 
     /// Returns a maintenance failure exactly once for the tools dialog.
     pub fn take_maintenance_error(&mut self) -> Option<String> {
-        self.maintenance_error.take()
+        self.jobs.maintenance_error.take()
     }
 
     /// Starts a cache-first place geocoding batch.
     pub fn begin_geocode(&mut self, requests: Vec<GeocodeRequest>) -> Result<(), String> {
-        if self.busy {
+        if self.jobs.busy {
             return Err("Another operation is running".to_string());
         }
         if self.active_db.is_none() {
             return Err("No tree is open".to_string());
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        self.geocode_cancel = Some(cancel.clone());
-        self.geocode_progress = Some((0, requests.len()));
-        self.geocode_report = None;
-        self.begin(Job::Geocode { requests, cancel }, self.active_db.clone());
+        self.jobs.geocode_cancel = Some(cancel.clone());
+        self.jobs.geocode_progress = Some((0, requests.len()));
+        self.jobs.geocode_report = None;
+        self.jobs
+            .begin(Job::Geocode { requests, cancel }, self.active_db.clone());
         Ok(())
     }
 
     /// Requests cancellation of the running geocoding batch.
     pub fn cancel_geocode(&mut self) {
-        if let Some(cancel) = &self.geocode_cancel {
+        if let Some(cancel) = &self.jobs.geocode_cancel {
             cancel.store(true, Ordering::Relaxed);
         }
     }
 
     /// Reports the latest geocoding progress as `(done, total)`.
     pub fn geocode_progress(&self) -> Option<(usize, usize)> {
-        self.geocode_progress
+        self.jobs.geocode_progress
     }
 
     /// Returns a completed geocoding report exactly once.
     pub fn take_geocode_report(&mut self) -> Option<GeocodeReport> {
-        self.geocode_report.take()
+        self.jobs.geocode_report.take()
     }
 
     /// Removes every cached geocoding result from the active tree.
@@ -138,12 +140,12 @@ impl StemmaApp {
         if self.active_db.is_none() {
             return;
         }
-        self.begin(Job::Backup, self.active_db.clone());
+        self.jobs.begin(Job::Backup, self.active_db.clone());
     }
 
     /// Opens a backup archive in a new tree on a worker thread.
     pub fn begin_restore(&mut self) {
-        self.begin(Job::Restore, None);
+        self.jobs.begin(Job::Restore, None);
     }
 
     /// Writes the active database as GEDCOM to `dest` on a worker thread.
@@ -151,58 +153,15 @@ impl StemmaApp {
         if self.active_db.is_none() {
             return;
         }
-        self.begin(Job::Export { options, dest }, self.active_db.clone());
-    }
-
-    pub(super) fn begin(&mut self, job: Job, db_path: Option<PathBuf>) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.status = UiStatus::Running(match job {
-            Job::Import { .. } | Job::ImportNew { .. } => RunningJob::Importing,
-            Job::Export { .. } => RunningJob::Exporting,
-            Job::Backup => RunningJob::ChoosingBackupDestination,
-            Job::Restore => RunningJob::ChoosingRestoreSource,
-            Job::Maintenance { .. } => RunningJob::RunningMaintenance,
-            Job::ResearchLog(_)
-            | Job::AuditLog { .. }
-            | Job::GroupRoster(_)
-            | Job::PhotoTree(_)
-            | Job::Scrapbook(_)
-            | Job::Pedigree(_)
-            | Job::FamilySheet(_)
-            | Job::IndividualSummary(_)
-            | Job::IndividualList(_)
-            | Job::AhnentafelList(_)
-            | Job::DescendantList(_)
-            | Job::KinshipReport(_)
-            | Job::RelationshipReport(_)
-            | Job::CalendarReport(_)
-            | Job::Timeline(_)
-            | Job::AdministrativeList(_)
-            | Job::CleanupReport(_)
-            | Job::FanChart(_)
-            | Job::CombinedChart(_)
-            | Job::WallChart(_)
-            | Job::Book(_) => RunningJob::ChoosingReportDestination,
-            Job::Svg { .. } => RunningJob::ChoosingSvgDestination,
-            Job::Website(_) => RunningJob::ChoosingWebsiteDestination,
-            Job::ShareBundle { .. } => RunningJob::ChoosingShareBundleDestination,
-            Job::Geocode { .. } => RunningJob::Geocoding,
-        });
-        let (tx, rx) = channel();
-        self.rx = Some(rx);
-        let print_profiles = self.print_profiles.clone();
-        let report_format = self.report_format;
-        thread::spawn(move || job.run(db_path, &tx, &print_profiles, report_format));
+        self.jobs
+            .begin(Job::Export { options, dest }, self.active_db.clone());
     }
 
     /// Applies every job event that arrived since the last frame.
     ///
     /// Returns `true` when at least one event was applied.
     pub fn poll(&mut self) -> bool {
-        let Some(rx) = self.rx.take() else {
+        let Some(rx) = self.jobs.rx.take() else {
             return false;
         };
         let mut applied = false;
@@ -213,11 +172,11 @@ impl StemmaApp {
                     applied = true;
                 }
                 Err(TryRecvError::Empty) => {
-                    self.rx = Some(rx);
+                    self.jobs.rx = Some(rx);
                     return applied;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    if self.busy {
+                    if self.jobs.busy {
                         self.apply_event(JobEvent::Failed(
                             "Background job ended unexpectedly".to_string(),
                         ));
@@ -232,14 +191,14 @@ impl StemmaApp {
     /// Applies a single job event to the presentation state.
     pub fn apply_event(&mut self, event: JobEvent) {
         if let JobEvent::GeocodeProgress { done, total } = event {
-            self.geocode_progress = Some((done, total));
+            self.jobs.geocode_progress = Some((done, total));
             return;
         }
-        let was_maintenance = self.maintenance;
-        let was_geocoding = self.geocode_cancel.is_some();
-        self.busy = false;
-        self.maintenance = false;
-        self.status = match event {
+        let was_maintenance = self.jobs.maintenance;
+        let was_geocoding = self.jobs.geocode_cancel.is_some();
+        self.jobs.busy = false;
+        self.jobs.maintenance = false;
+        self.jobs.status = match event {
             JobEvent::Imported(report) => self.apply_imported(report),
             JobEvent::TreeReady { report, path } => self.apply_tree_ready(report, path),
             JobEvent::Exported { bytes, path } => {
@@ -376,9 +335,9 @@ impl StemmaApp {
             JobEvent::GeocodeProgress { .. } => return,
             JobEvent::Cancelled => {
                 if was_geocoding {
-                    self.geocode_progress = None;
-                    self.geocode_cancel = None;
-                    self.geocode_report = Some(GeocodeReport {
+                    self.jobs.geocode_progress = None;
+                    self.jobs.geocode_cancel = None;
+                    self.jobs.geocode_report = Some(GeocodeReport {
                         results: Vec::new(),
                         cancelled: true,
                         error: None,
@@ -388,12 +347,12 @@ impl StemmaApp {
             }
             JobEvent::Failed(message) => {
                 if was_maintenance {
-                    self.maintenance_error = Some(message.clone());
+                    self.jobs.maintenance_error = Some(message.clone());
                 }
                 if was_geocoding {
-                    self.geocode_progress = None;
-                    self.geocode_cancel = None;
-                    self.geocode_report = Some(GeocodeReport {
+                    self.jobs.geocode_progress = None;
+                    self.jobs.geocode_cancel = None;
+                    self.jobs.geocode_report = Some(GeocodeReport {
                         results: Vec::new(),
                         cancelled: false,
                         error: Some(message.clone()),
@@ -451,11 +410,11 @@ impl StemmaApp {
             size_before: report.size_before,
             size_after: report.size_after,
         };
-        self.maintenance_result = Some(MaintenanceResult {
+        self.jobs.maintenance_result = Some(MaintenanceResult {
             report,
             backup_path,
         });
-        self.maintenance_error = None;
+        self.jobs.maintenance_error = None;
         UiStatus::Job(outcome)
     }
 
@@ -463,9 +422,9 @@ impl StemmaApp {
         let found = report.found_count();
         let error = report.error.clone();
         let cancelled = report.cancelled;
-        self.geocode_progress = None;
-        self.geocode_cancel = None;
-        self.geocode_report = Some(report);
+        self.jobs.geocode_progress = None;
+        self.jobs.geocode_cancel = None;
+        self.jobs.geocode_report = Some(report);
         if let Some(error) = error {
             UiStatus::Error(error)
         } else if cancelled {
@@ -509,7 +468,7 @@ fn report_status(kind: ReportKind, path: PathBuf, bytes: usize, count: usize) ->
 }
 
 impl Job {
-    fn run(
+    pub(super) fn run(
         self,
         db_path: Option<PathBuf>,
         tx: &Sender<JobEvent>,
