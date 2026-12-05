@@ -5,6 +5,7 @@ mod actions;
 mod lifecycle;
 mod loading;
 mod panels;
+mod reports;
 
 use loading::{empty_scene, loadable};
 
