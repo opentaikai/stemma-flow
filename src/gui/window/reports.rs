@@ -30,13 +30,18 @@ use std::path::{Path, PathBuf};
 use super::TreeWindow;
 
 impl TreeWindow {
-    pub(super) fn open_photo_tree(&mut self) {
-        let root = self
-            .app
+    /// Picks the person a report should start from: the current selection,
+    /// then the pinned root, then the first person in the tree.
+    fn default_report_root(&self) -> Option<String> {
+        self.app
             .selected_person_id()
             .map(str::to_string)
             .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+            .or_else(|| self.tree.people.first().map(|person| person.id.clone()))
+    }
+
+    pub(super) fn open_photo_tree(&mut self) {
+        let root = self.default_report_root();
         self.photo_tree.open_with(root);
     }
 
@@ -211,12 +216,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_pedigree_chart(&mut self) {
-        let root = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let root = self.default_report_root();
         self.pedigree_chart.open_with(root);
     }
 
@@ -532,12 +532,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_individual_summary(&mut self) {
-        let person = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let person = self.default_report_root();
         self.individual_summary.open_with(person);
     }
 
@@ -755,12 +750,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_ahnentafel_list(&mut self) {
-        let root = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let root = self.default_report_root();
         self.ahnentafel_list.open_with(root);
     }
 
@@ -835,12 +825,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_descendant_list(&mut self) {
-        let root = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let root = self.default_report_root();
         self.descendant_list.open_with(root);
     }
 
@@ -1009,12 +994,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_kinship_report(&mut self) {
-        let subject = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let subject = self.default_report_root();
         self.kinship_report.open_with(subject);
     }
 
@@ -1322,12 +1302,7 @@ impl TreeWindow {
             self.app.set_status(UiStatus::Error(message));
             Vec::new()
         });
-        let person = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let person = self.default_report_root();
         self.timeline.open_with(person, groups);
     }
 
@@ -1954,12 +1929,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_fan_chart(&mut self) {
-        let root = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let root = self.default_report_root();
         self.fan_chart.open_with(root);
     }
 
@@ -2055,12 +2025,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_hourglass_chart(&mut self) {
-        let root = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let root = self.default_report_root();
         self.hourglass_chart.open_with(root);
     }
 
@@ -2184,12 +2149,7 @@ impl TreeWindow {
                 Vec::new()
             }
         };
-        let root = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let root = self.default_report_root();
         self.wall_chart.open_with(root, media);
     }
 
@@ -2541,12 +2501,7 @@ impl TreeWindow {
     }
 
     pub(super) fn open_website_export(&mut self) {
-        let root = self
-            .app
-            .selected_person_id()
-            .map(str::to_string)
-            .or_else(|| self.tree_settings.root_person_id.clone())
-            .or_else(|| self.tree.people.first().map(|person| person.id.clone()));
+        let root = self.default_report_root();
         self.website_export.open_with(self.tree_name(), root);
     }
 
