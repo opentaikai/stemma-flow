@@ -23,13 +23,16 @@ use crate::report::timeline::TimelineReport;
 use crate::report::wall_chart::WallChartReport;
 use crate::report::website::WebsiteReport;
 
+use super::report_jobs::ReportPayload;
 use super::{Job, StemmaApp};
 
 impl StemmaApp {
     /// Writes a print-ready HTML research log on a worker thread.
     pub(crate) fn begin_research_log_export(&mut self, report: ResearchLogReport) {
         self.jobs.begin(
-            Job::ResearchLog(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::ResearchLog(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -54,7 +57,9 @@ impl StemmaApp {
     /// Writes a print-ready HTML group roster on a worker thread.
     pub(crate) fn begin_group_roster_export(&mut self, report: GroupRosterReport) {
         self.jobs.begin(
-            Job::GroupRoster(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::GroupRoster(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -62,7 +67,9 @@ impl StemmaApp {
     /// Writes a print-ready photo tree on a worker thread.
     pub(crate) fn begin_photo_tree_export(&mut self, report: PhotoTreeReport) {
         self.jobs.begin(
-            Job::PhotoTree(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::PhotoTree(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -70,21 +77,29 @@ impl StemmaApp {
     /// Writes a print-ready scrapbook on a worker thread.
     pub(crate) fn begin_scrapbook_export(&mut self, report: ScrapbookReport) {
         self.jobs.begin(
-            Job::Scrapbook(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::Scrapbook(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
 
     /// Writes a print-ready pedigree chart on a worker thread.
     pub(crate) fn begin_pedigree_export(&mut self, report: PedigreeReport) {
-        self.jobs
-            .begin(Job::Pedigree(Box::new(report)), self.tree.active_db.clone());
+        self.jobs.begin(
+            Job::Report {
+                payload: ReportPayload::Pedigree(Box::new(report)),
+            },
+            self.tree.active_db.clone(),
+        );
     }
 
     /// Writes a print-ready family group sheet on a worker thread.
     pub(crate) fn begin_family_sheet_export(&mut self, report: FamilyGroupSheetReport) {
         self.jobs.begin(
-            Job::FamilySheet(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::FamilySheet(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -92,7 +107,9 @@ impl StemmaApp {
     /// Writes a print-ready individual summary on a worker thread.
     pub(crate) fn begin_individual_summary_export(&mut self, report: IndividualSummaryReport) {
         self.jobs.begin(
-            Job::IndividualSummary(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::IndividualSummary(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -100,7 +117,9 @@ impl StemmaApp {
     /// Writes a print-ready individual list on a worker thread.
     pub(crate) fn begin_individual_list_export(&mut self, report: IndividualListReport) {
         self.jobs.begin(
-            Job::IndividualList(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::IndividualList(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -108,7 +127,9 @@ impl StemmaApp {
     /// Writes a print-ready Ahnentafel list on a worker thread.
     pub(crate) fn begin_ahnentafel_list_export(&mut self, report: AhnentafelListReport) {
         self.jobs.begin(
-            Job::AhnentafelList(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::AhnentafelList(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -116,7 +137,9 @@ impl StemmaApp {
     /// Writes a print-ready descendant list on a worker thread.
     pub(crate) fn begin_descendant_list_export(&mut self, report: DescendantListReport) {
         self.jobs.begin(
-            Job::DescendantList(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::DescendantList(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -124,7 +147,9 @@ impl StemmaApp {
     /// Writes a print-ready kinship report on a worker thread.
     pub(crate) fn begin_kinship_report_export(&mut self, report: KinshipReport) {
         self.jobs.begin(
-            Job::KinshipReport(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::KinshipReport(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -132,7 +157,9 @@ impl StemmaApp {
     /// Writes a print-ready relationship report on a worker thread.
     pub(crate) fn begin_relationship_report_export(&mut self, report: RelationshipReport) {
         self.jobs.begin(
-            Job::RelationshipReport(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::RelationshipReport(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -140,21 +167,29 @@ impl StemmaApp {
     /// Writes a print-ready calendar report on a worker thread.
     pub(crate) fn begin_calendar_report_export(&mut self, report: CalendarReport) {
         self.jobs.begin(
-            Job::CalendarReport(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::CalendarReport(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
 
     /// Writes a print-ready timeline on a worker thread.
     pub(crate) fn begin_timeline_export(&mut self, report: TimelineReport) {
-        self.jobs
-            .begin(Job::Timeline(Box::new(report)), self.tree.active_db.clone());
+        self.jobs.begin(
+            Job::Report {
+                payload: ReportPayload::Timeline(Box::new(report)),
+            },
+            self.tree.active_db.clone(),
+        );
     }
 
     /// Writes a print-ready administrative list on a worker thread.
     pub(crate) fn begin_administrative_list_export(&mut self, report: AdministrativeReport) {
         self.jobs.begin(
-            Job::AdministrativeList(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::AdministrativeList(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -162,21 +197,29 @@ impl StemmaApp {
     /// Writes a print-ready duplicate or missing-information report.
     pub(crate) fn begin_cleanup_report_export(&mut self, report: CleanupReport) {
         self.jobs.begin(
-            Job::CleanupReport(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::CleanupReport(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
 
     /// Writes a print-ready fan chart on a worker thread.
     pub(crate) fn begin_fan_chart_export(&mut self, report: FanChartReport) {
-        self.jobs
-            .begin(Job::FanChart(Box::new(report)), self.tree.active_db.clone());
+        self.jobs.begin(
+            Job::Report {
+                payload: ReportPayload::FanChart(Box::new(report)),
+            },
+            self.tree.active_db.clone(),
+        );
     }
 
     /// Writes a print-ready hourglass or bow-tie chart on a worker thread.
     pub(crate) fn begin_combined_chart_export(&mut self, report: CombinedChartReport) {
         self.jobs.begin(
-            Job::CombinedChart(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::CombinedChart(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -184,7 +227,9 @@ impl StemmaApp {
     /// Writes a print-ready ancestor or descendant wall chart.
     pub(crate) fn begin_wall_chart_export(&mut self, report: WallChartReport) {
         self.jobs.begin(
-            Job::WallChart(Box::new(report)),
+            Job::Report {
+                payload: ReportPayload::WallChart(Box::new(report)),
+            },
             self.tree.active_db.clone(),
         );
     }
@@ -197,8 +242,12 @@ impl StemmaApp {
 
     /// Writes a print-ready family history book on a worker thread.
     pub(crate) fn begin_book_export(&mut self, report: BookReport) {
-        self.jobs
-            .begin(Job::Book(Box::new(report)), self.tree.active_db.clone());
+        self.jobs.begin(
+            Job::Report {
+                payload: ReportPayload::Book(Box::new(report)),
+            },
+            self.tree.active_db.clone(),
+        );
     }
 
     /// Writes a static family website on a worker thread.

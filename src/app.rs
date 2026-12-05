@@ -14,6 +14,7 @@ mod jobs;
 mod media;
 mod persons;
 mod records;
+mod report_jobs;
 mod reports;
 mod settings;
 mod tree_context;
@@ -35,27 +36,9 @@ use crate::model::audit::{AuditExportFormat, AuditFilter};
 use crate::model::geocode::{GeocodeReport, GeocodeRequest};
 use crate::model::print_profile::{PrintProfiles, ReportKind};
 use crate::model::report_format::ReportFormat;
-use crate::report::administrative::AdministrativeReport;
-use crate::report::ahnentafel_list::AhnentafelListReport;
-use crate::report::book::BookReport;
-use crate::report::calendar::CalendarReport;
-use crate::report::cleanup::CleanupReport;
-use crate::report::descendant_list::DescendantListReport;
-use crate::report::family_group::FamilyGroupSheetReport;
-use crate::report::fan_chart::FanChartReport;
-use crate::report::group_roster::GroupRosterReport;
-use crate::report::hourglass::CombinedChartReport;
-use crate::report::individual_list::IndividualListReport;
-use crate::report::individual_summary::IndividualSummaryReport;
-use crate::report::kinship::KinshipReport;
-use crate::report::pedigree::PedigreeReport;
-use crate::report::photo_tree::PhotoTreeReport;
-use crate::report::relationship::RelationshipReport;
-use crate::report::research_log::ResearchLogReport;
-use crate::report::scrapbook::ScrapbookReport;
-use crate::report::timeline::TimelineReport;
-use crate::report::wall_chart::WallChartReport;
 use crate::report::website::WebsiteReport;
+
+use report_jobs::ReportPayload;
 
 /// Outcome of a background import/export job.
 #[derive(Debug)]
@@ -372,31 +355,14 @@ enum Job {
         kind: MaintenanceKind,
         backup_first: bool,
     },
-    ResearchLog(Box<ResearchLogReport>),
+    Report {
+        payload: ReportPayload,
+    },
     AuditLog {
         filter: AuditFilter,
         tree_name: String,
         format: AuditExportFormat,
     },
-    GroupRoster(Box<GroupRosterReport>),
-    PhotoTree(Box<PhotoTreeReport>),
-    Scrapbook(Box<ScrapbookReport>),
-    Pedigree(Box<PedigreeReport>),
-    FamilySheet(Box<FamilyGroupSheetReport>),
-    IndividualSummary(Box<IndividualSummaryReport>),
-    IndividualList(Box<IndividualListReport>),
-    AhnentafelList(Box<AhnentafelListReport>),
-    DescendantList(Box<DescendantListReport>),
-    KinshipReport(Box<KinshipReport>),
-    RelationshipReport(Box<RelationshipReport>),
-    CalendarReport(Box<CalendarReport>),
-    Timeline(Box<TimelineReport>),
-    AdministrativeList(Box<AdministrativeReport>),
-    CleanupReport(Box<CleanupReport>),
-    FanChart(Box<FanChartReport>),
-    CombinedChart(Box<CombinedChartReport>),
-    WallChart(Box<WallChartReport>),
-    Book(Box<BookReport>),
     Website(Box<WebsiteReport>),
     ShareBundle {
         name: String,

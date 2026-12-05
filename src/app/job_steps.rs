@@ -19,6 +19,7 @@ use crate::model::report_format::ReportFormat;
 use crate::report::audit::{self as audit_report, AuditReport};
 use crate::report::website::WebsiteReport;
 
+use super::report_jobs::ReportPayload;
 use super::{JobEvent, perform_export, perform_import};
 
 pub(super) fn run_import(db_path: Option<PathBuf>, source: PathBuf) -> JobEvent {
@@ -283,5 +284,25 @@ pub(super) fn run_maintenance(
             backup_path,
         },
         Err(message) => JobEvent::Failed(message),
+    }
+}
+
+pub(super) fn run_report(
+    payload: ReportPayload,
+    db_path: Option<PathBuf>,
+    report_format: ReportFormat,
+) -> JobEvent {
+    let timestamp = match backup::timestamp_suffix() {
+        Ok(timestamp) => timestamp,
+        Err(message) => return JobEvent::Failed(message),
+    };
+    let default_name = payload.file_name(&timestamp);
+    let directory = db_path.as_deref().and_then(Path::parent);
+    match dialogs::prompt_report_path(&default_name, directory, report_format) {
+        None => JobEvent::Cancelled,
+        Some(dest) => match payload.write(&dest) {
+            Ok(bytes) => payload.event(dest, bytes),
+            Err(message) => JobEvent::Failed(message),
+        },
     }
 }
