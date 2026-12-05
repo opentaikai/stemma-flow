@@ -36,6 +36,7 @@ impl TreeWindow {
 
     pub(super) fn refresh_editor_bookmark(&mut self, person_id: &str) {
         let bookmarked = self
+            .session
             .bookmarks
             .iter()
             .any(|bookmark| bookmark.person_id == person_id);
@@ -88,11 +89,13 @@ impl TreeWindow {
 
     pub(super) fn build_person_editor(&self, person_id: &str) -> Option<PersonEditor> {
         let person = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == person_id)?;
-        let saved_form = crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
+        let saved_form =
+            crate::gui::inspector::InspectorForm::from_person(person, &self.session.dates);
         let mut form = saved_form.clone();
         let mut audit = crate::gui::audit::AuditDraft::default();
         let mut draft_base = None;
@@ -118,7 +121,7 @@ impl TreeWindow {
         self.fill_editor_citations(&mut citations, person_id);
         let associations = self
             .app
-            .list_associations(person_id, self.tree_settings.surname_first)
+            .list_associations(person_id, self.session.tree_settings.surname_first)
             .unwrap_or_default();
         let privacy = self.app.person_privacy(person_id).ok().flatten();
         let groups = self.person_group_summaries(person_id);
@@ -140,6 +143,7 @@ impl TreeWindow {
             groups,
             labels,
             bookmarked: self
+                .session
                 .bookmarks
                 .iter()
                 .any(|bookmark| bookmark.person_id == person_id),
@@ -203,7 +207,7 @@ impl TreeWindow {
     fn refresh_editor_associations(&mut self, editor: &mut PersonEditor) {
         match self
             .app
-            .list_associations(&editor.person_id, self.tree_settings.surname_first)
+            .list_associations(&editor.person_id, self.session.tree_settings.surname_first)
         {
             Ok(associations) => editor.associations = associations,
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -403,6 +407,7 @@ impl TreeWindow {
             return;
         };
         let Some(person) = self
+            .session
             .tree
             .people
             .iter()
@@ -413,10 +418,10 @@ impl TreeWindow {
         };
         let person_id = editor.person_id.clone();
         let mut connections = inspector::connections(
-            &self.tree,
+            &self.session.tree,
             &person_id,
-            &self.marriages,
-            self.tree_settings.surname_first,
+            &self.session.marriages,
+            self.session.tree_settings.surname_first,
         );
         if self.config.reverse_place_names {
             inspector::reverse_marriage_places(&mut connections);
@@ -429,13 +434,14 @@ impl TreeWindow {
             .unwrap_or_default();
         let associations = editor.associations.clone();
         let groups = editor.groups.clone();
-        let dates = self.dates.get(&person_id).cloned();
+        let dates = self.session.dates.get(&person_id).cloned();
         let root_relationship = self
             .root_relationship(&person_id)
             .map(|kinship| kinship.label());
-        let is_root = self.tree_settings.root_person_id.as_deref() == Some(person_id.as_str());
-        let surname_first = self.tree_settings.surname_first;
-        let audit_mode = self.tree_settings.audit_mode;
+        let is_root =
+            self.session.tree_settings.root_person_id.as_deref() == Some(person_id.as_str());
+        let surname_first = self.session.tree_settings.surname_first;
+        let audit_mode = self.session.tree_settings.audit_mode;
         let mut action = None;
         let mut open = true;
         egui::Window::new(format!(
@@ -555,22 +561,23 @@ impl TreeWindow {
             .root_relationship(person_id)
             .map(|kinship| kinship.label());
         let person = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == person_id);
         let mut connections = inspector::connections(
-            &self.tree,
+            &self.session.tree,
             person_id,
-            &self.marriages,
-            self.tree_settings.surname_first,
+            &self.session.marriages,
+            self.session.tree_settings.surname_first,
         );
         if self.config.reverse_place_names {
             inspector::reverse_marriage_places(&mut connections);
         }
         let associations = &self.inspector.associations;
-        let is_root = self.tree_settings.root_person_id.as_deref() == Some(person_id);
-        let audit_mode = self.tree_settings.audit_mode;
+        let is_root = self.session.tree_settings.root_person_id.as_deref() == Some(person_id);
+        let audit_mode = self.session.tree_settings.audit_mode;
         let facts = self
             .inspector
             .person_facts
@@ -582,7 +589,7 @@ impl TreeWindow {
             ui,
             person,
             &mut self.inspector.form,
-            self.dates.get(person_id),
+            self.session.dates.get(person_id),
             connections,
             associations,
             &[],
@@ -594,7 +601,7 @@ impl TreeWindow {
             &mut self.inspector.names,
             root_relationship.as_deref(),
             is_root,
-            self.tree_settings.surname_first,
+            self.session.tree_settings.surname_first,
             false,
             audit_mode,
             &mut self.inspector.audit,
@@ -800,7 +807,7 @@ impl TreeWindow {
         };
         match self
             .app
-            .list_associations(&person_id, self.tree_settings.surname_first)
+            .list_associations(&person_id, self.session.tree_settings.surname_first)
         {
             Ok(associations) => self.inspector.associations = associations,
             Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
@@ -814,8 +821,8 @@ impl TreeWindow {
         match associations_dialog::show(
             ctx,
             &mut form,
-            &self.tree,
-            self.tree_settings.surname_first,
+            &self.session.tree,
+            self.session.tree_settings.surname_first,
         ) {
             None => self.inspector.pending_association = Some(form),
             Some(AssociationOutcome::Cancel) => {}
@@ -868,7 +875,7 @@ impl TreeWindow {
     pub(super) fn open_participants(&mut self, event_id: &str) {
         match self
             .app
-            .load_event_context(event_id, self.tree_settings.surname_first)
+            .load_event_context(event_id, self.session.tree_settings.surname_first)
         {
             Ok(Some(context)) => {
                 self.inspector.pending_participants =
@@ -888,8 +895,8 @@ impl TreeWindow {
         match inspector::participant_window(
             ctx,
             &mut form,
-            &self.tree,
-            self.tree_settings.surname_first,
+            &self.session.tree,
+            self.session.tree_settings.surname_first,
         ) {
             None => self.inspector.pending_participants = Some(form),
             Some(inspector::ParticipantOutcome::Cancel) => {}
@@ -995,13 +1002,14 @@ impl TreeWindow {
         }
         self.inspector.inspected = selected;
         let person = self.inspector.inspected.as_ref().and_then(|person_id| {
-            self.tree
+            self.session
+                .tree
                 .people
                 .iter()
                 .find(|person| person.id == *person_id)
         });
         self.inspector.form = person
-            .map(|person| InspectorForm::from_person(person, &self.dates))
+            .map(|person| InspectorForm::from_person(person, &self.session.dates))
             .unwrap_or_default();
         self.inspector.audit = crate::gui::audit::AuditDraft::default();
         self.inspector.draft_base = None;
@@ -1026,7 +1034,7 @@ impl TreeWindow {
         let Some(person_id) = self.app.selected_person_id().map(str::to_string) else {
             return;
         };
-        if self.tree_settings.audit_mode {
+        if self.session.tree_settings.audit_mode {
             let input = self
                 .inspector
                 .audit
@@ -1070,7 +1078,7 @@ impl TreeWindow {
 
     fn commit_editor_profile(&mut self, editor: &mut PersonEditor, details: &PersonDetails) {
         let person_id = editor.person_id.clone();
-        let result = if self.tree_settings.audit_mode {
+        let result = if self.session.tree_settings.audit_mode {
             let input = editor.audit.input(self.config.researcher_name.clone());
             if !input.can_commit() {
                 editor.audit.error =
@@ -1123,13 +1131,16 @@ impl TreeWindow {
         match self.app.delete_person_draft(&person_id) {
             Ok(()) => {
                 if let Some(person) = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == person_id)
                 {
-                    editor.form =
-                        crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
+                    editor.form = crate::gui::inspector::InspectorForm::from_person(
+                        person,
+                        &self.session.dates,
+                    );
                     editor.saved_form = editor.form.clone();
                 }
                 editor.audit.clear();
@@ -1179,13 +1190,16 @@ impl TreeWindow {
         match self.app.delete_person_draft(&person_id) {
             Ok(()) => {
                 if let Some(person) = self
+                    .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == person_id)
                 {
-                    self.inspector.form =
-                        crate::gui::inspector::InspectorForm::from_person(person, &self.dates);
+                    self.inspector.form = crate::gui::inspector::InspectorForm::from_person(
+                        person,
+                        &self.session.dates,
+                    );
                 }
                 self.inspector.audit.clear();
                 self.inspector.draft_base = None;
@@ -1202,11 +1216,12 @@ impl TreeWindow {
 
     pub(super) fn open_relation(&mut self, target: &str, kind: RelationKind) {
         let target_label = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == target)
-            .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
+            .map(|person| inspector::person_label(person, self.session.tree_settings.surname_first))
             .unwrap_or_else(|| "(unnamed)".to_string());
         self.inspector.pending_relation = Some(RelationForm::new(target, kind, &target_label));
     }
@@ -1218,11 +1233,12 @@ impl TreeWindow {
         role: crate::db::people::ParentRole,
     ) {
         let target_label = self
+            .session
             .tree
             .people
             .iter()
             .find(|person| person.id == target)
-            .map(|person| inspector::person_label(person, self.tree_settings.surname_first))
+            .map(|person| inspector::person_label(person, self.session.tree_settings.surname_first))
             .unwrap_or_else(|| "(unnamed)".to_string());
         self.inspector.pending_relation = Some(inspector::RelationForm::new_with_role(
             target,
@@ -1239,9 +1255,9 @@ impl TreeWindow {
         match inspector::relation_window(
             ctx,
             &mut form,
-            &self.tree,
-            &self.dates,
-            self.tree_settings.surname_first,
+            &self.session.tree,
+            &self.session.dates,
+            self.session.tree_settings.surname_first,
         ) {
             None => self.inspector.pending_relation = Some(form),
             Some(RelationOutcome::Cancel) => {}

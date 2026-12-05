@@ -9,6 +9,7 @@ mod lifecycle;
 mod loading;
 mod panels;
 mod reports;
+mod tree_session;
 
 use loading::loadable;
 
@@ -44,25 +45,15 @@ use super::sources;
 use super::tabs;
 use super::tasks;
 use super::watchlist;
-use super::watchlist::PersonRow;
 use crate::app::StemmaApp;
 use crate::app::UiStatus;
 use crate::config::AppConfig;
-use crate::db::FamilyTree;
-use crate::db::MarriageInfo;
-use crate::db::bookmarks::BookmarkPerson;
-use crate::db::people::{PersonExtras, VitalDates};
-use crate::db::settings::TreeSettings;
 use crate::gedcom::ImportReport;
 use crate::i18n;
-use crate::model::navigation::NavigationHistory;
-use crate::model::person_badge::PersonBadge;
 use crate::model::relationship::Kinship;
 use eframe::{App, Frame};
 use egui::Color32;
 use egui::Ui;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 const HINT_TEXT: &str = "Import a GEDCOM file to begin";
@@ -82,8 +73,6 @@ pub(super) struct RelationshipCache {
 pub struct TreeWindow {
     pub(super) app: StemmaApp,
     pub(super) canvas: canvas_state::CanvasState,
-    pub(super) seen_db: Option<PathBuf>,
-    pub(super) tree_revision: u64,
     pub(super) recent: Vec<PathBuf>,
     pub(super) tab: tabs::AppTab,
     pub(super) watch: watchlist::WatchState,
@@ -117,17 +106,7 @@ pub struct TreeWindow {
     pub(super) sources: sources::SourcesState,
     pub(super) soundex: soundex::SoundexState,
     pub(super) repositories: repositories::RepositoriesState,
-    pub(super) tree: FamilyTree,
-    pub(super) relationship_cache: RefCell<Option<RelationshipCache>>,
-    pub(super) dates: HashMap<String, VitalDates>,
-    pub(super) extras: HashMap<String, PersonExtras>,
-    pub(super) marriages: HashMap<String, MarriageInfo>,
-    pub(super) tree_settings: TreeSettings,
-    pub(super) rows: Vec<PersonRow>,
-    pub(super) person_badges: HashMap<String, Vec<PersonBadge>>,
-    pub(super) bookmarks: Vec<BookmarkPerson>,
-    pub(super) history: NavigationHistory,
-    pub(super) pending_history_nav: Option<String>,
+    pub(super) session: tree_session::TreeSession,
     pub(super) inspector: inspector_state::InspectorState,
     pub(super) config: AppConfig,
     pub(super) show_settings: bool,
@@ -151,8 +130,6 @@ impl TreeWindow {
         let mut window = Self {
             app,
             canvas: canvas_state::CanvasState::default(),
-            seen_db: None,
-            tree_revision: 0,
             recent,
             tab: tabs::AppTab::default(),
             watch: watchlist::WatchState::default(),
@@ -187,17 +164,7 @@ impl TreeWindow {
             sources: sources::SourcesState::default(),
             soundex: soundex::SoundexState::default(),
             repositories: repositories::RepositoriesState::default(),
-            tree: FamilyTree::default(),
-            relationship_cache: RefCell::new(None),
-            dates: HashMap::new(),
-            extras: HashMap::new(),
-            marriages: HashMap::new(),
-            tree_settings: TreeSettings::default(),
-            rows: Vec::new(),
-            person_badges: HashMap::new(),
-            bookmarks: Vec::new(),
-            history: NavigationHistory::default(),
-            pending_history_nav: None,
+            session: tree_session::TreeSession::default(),
             inspector: inspector_state::InspectorState::default(),
             config: AppConfig::load(),
             show_settings: false,
@@ -378,24 +345,27 @@ impl App for TreeWindow {
         }
         self.show_date_calculator(ui.ctx());
         self.show_soundex(ui.ctx());
-        let audit_mode_before = self.tree_settings.audit_mode;
+        let audit_mode_before = self.session.tree_settings.audit_mode;
         if self.show_settings
             && let Some(error) = settings::show(
                 ui.ctx(),
                 &mut self.config,
-                &mut self.tree_settings,
+                &mut self.session.tree_settings,
                 &mut self.show_settings,
             )
         {
             self.app.set_status(UiStatus::Error(error));
         }
-        if self.tree_settings.audit_mode != audit_mode_before {
-            match self.app.set_audit_mode(self.tree_settings.audit_mode) {
+        if self.session.tree_settings.audit_mode != audit_mode_before {
+            match self
+                .app
+                .set_audit_mode(self.session.tree_settings.audit_mode)
+            {
                 Ok(()) => self
                     .app
                     .set_status(UiStatus::success("status.audit_mode_saved")),
                 Err(error) => {
-                    self.tree_settings.audit_mode = audit_mode_before;
+                    self.session.tree_settings.audit_mode = audit_mode_before;
                     self.app.set_status(UiStatus::Error(error.to_string()));
                 }
             }
@@ -615,7 +585,7 @@ mod tests {
             2,
             "switching databases reloads without a generation bump"
         );
-        assert_eq!(window.seen_db, Some(db_two.clone()));
+        assert_eq!(window.session.seen_db, Some(db_two.clone()));
 
         let _ = std::fs::remove_file(&db_one);
         let _ = std::fs::remove_file(&db_two);
@@ -841,7 +811,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let first = window.rows[0].id.clone();
+        let first = window.session.rows[0].id.clone();
         window.open_merge_dialog(Some(first.clone()));
         assert!(window.merge.open);
         assert_eq!(window.merge.keep.as_deref(), Some(first.as_str()));
@@ -858,8 +828,8 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let keep_id = window.rows[0].id.clone();
-        let merge_id = window.rows[1].id.clone();
+        let keep_id = window.session.rows[0].id.clone();
+        let merge_id = window.session.rows[1].id.clone();
         window.app.set_selected_person(Some(merge_id.clone()));
         let draft = MergeDraft {
             keep_id: keep_id.clone(),
@@ -876,9 +846,17 @@ mod tests {
             window.app.selected_person_id().map(str::to_string),
             Some(keep_id.clone())
         );
-        assert!(window.tree.people.iter().any(|person| person.id == keep_id));
         assert!(
             window
+                .session
+                .tree
+                .people
+                .iter()
+                .any(|person| person.id == keep_id)
+        );
+        assert!(
+            window
+                .session
                 .tree
                 .people
                 .iter()
@@ -899,8 +877,8 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let keep_id = window.rows[0].id.clone();
-        let merge_id = window.rows[1].id.clone();
+        let keep_id = window.session.rows[0].id.clone();
+        let merge_id = window.session.rows[1].id.clone();
         window.open_person_editor(&keep_id);
         window
             .inspector
@@ -927,6 +905,7 @@ mod tests {
         );
         assert!(
             window
+                .session
                 .tree
                 .people
                 .iter()
@@ -976,7 +955,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let before = window.rows.len();
+        let before = window.session.rows.len();
 
         window.add_person();
 
@@ -984,19 +963,23 @@ mod tests {
             window.inspector.pending_new_person.is_some(),
             "the dialog is open"
         );
-        assert_eq!(window.rows.len(), before, "nothing is inserted yet");
+        assert_eq!(window.session.rows.len(), before, "nothing is inserted yet");
 
         let details = PersonDetails::new("New", "", "Person", "", "U", None, None);
         window.inspector.pending_new_person = None;
         window.submit_new_person(&details);
 
-        assert_eq!(window.rows.len(), before + 1, "the grid sees the new row");
+        assert_eq!(
+            window.session.rows.len(),
+            before + 1,
+            "the grid sees the new row"
+        );
         let selected = window
             .app
             .selected_person_id()
             .expect("the new person is selected");
         assert!(
-            window.rows.iter().any(|row| row.id == selected),
+            window.session.rows.iter().any(|row| row.id == selected),
             "the selection points at a row"
         );
         assert!(
@@ -1046,6 +1029,7 @@ mod tests {
         window.edit_person(&named);
         assert!(matches!(window.app.status(), UiStatus::Success(_)));
         let person = window
+            .session
             .tree
             .people
             .iter()
@@ -1104,7 +1088,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
 
         let source_id = window
@@ -1270,7 +1254,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
         window.sync_alternate_names();
@@ -1314,7 +1298,12 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         assert_eq!(
-            window.rows.first().expect("one person").display_name(),
+            window
+                .session
+                .rows
+                .first()
+                .expect("one person")
+                .display_name(),
             "Ada Lynn King"
         );
 
@@ -1328,7 +1317,12 @@ mod tests {
                 .surname_first
         );
         assert_eq!(
-            window.rows.first().expect("one person").display_name(),
+            window
+                .session
+                .rows
+                .first()
+                .expect("one person")
+                .display_name(),
             "King, Ada Lynn"
         );
         assert_eq!(
@@ -1344,7 +1338,12 @@ mod tests {
 
         window.set_surname_first(false);
         assert_eq!(
-            window.rows.first().expect("one person").display_name(),
+            window
+                .session
+                .rows
+                .first()
+                .expect("one person")
+                .display_name(),
             "Ada Lynn King"
         );
 
@@ -1373,6 +1372,7 @@ mod tests {
         let mut window = TreeWindow::new(app, None);
         let id_for = |window: &TreeWindow, given: &str| {
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.given_name == given)
@@ -1449,6 +1449,7 @@ mod tests {
         let mut window = TreeWindow::new(app, None);
         let id_for = |window: &TreeWindow, given: &str| {
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.given_name == given)
@@ -1514,6 +1515,7 @@ mod tests {
         let mut window = TreeWindow::new(app, None);
         let id_for = |window: &TreeWindow, given: &str| {
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.given_name == given)
@@ -1573,8 +1575,13 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let ids: Vec<String> = window.rows.iter().map(|row| row.id.clone()).collect();
-        window.tree_settings.root_person_id = Some(ids[0].clone());
+        let ids: Vec<String> = window
+            .session
+            .rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        window.session.tree_settings.root_person_id = Some(ids[0].clone());
         window.app.set_selected_person(Some(ids[1].clone()));
 
         window.open_relationship_calculator();
@@ -1608,6 +1615,7 @@ mod tests {
         let mut window = TreeWindow::new(app, None);
         let id_for = |window: &TreeWindow, given: &str| {
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.given_name == given)
@@ -1621,11 +1629,12 @@ mod tests {
 
         window.set_root_person(Some(&ada));
         assert_eq!(
-            window.tree_settings.root_person_id.as_deref(),
+            window.session.tree_settings.root_person_id.as_deref(),
             Some(ada.as_str())
         );
         let relation = |window: &TreeWindow, id: &str| {
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.id == id)
@@ -1638,7 +1647,7 @@ mod tests {
         assert_eq!(relation(&window, &mother), "Mother");
 
         window.set_root_person(None);
-        assert!(window.tree_settings.root_person_id.is_none());
+        assert!(window.session.tree_settings.root_person_id.is_none());
         assert_eq!(relation(&window, &ada), "");
 
         let _ = std::fs::remove_file(&db_file);
@@ -1660,6 +1669,7 @@ mod tests {
         let mut window = TreeWindow::new(app, None);
         let id_for = |window: &TreeWindow, given: &str| {
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.given_name == given)
@@ -1677,17 +1687,18 @@ mod tests {
         assert_eq!(label.as_deref(), Some("Father"));
 
         let cached_revision = {
-            let cache = window.relationship_cache.borrow();
+            let cache = window.session.relationship_cache.borrow();
             let cached = cache.as_ref().expect("relationship cache");
             assert_eq!(cached.root_id, ada);
             assert_eq!(cached.person_id, father);
             cached.tree_revision
         };
-        assert_eq!(cached_revision, window.tree_revision);
+        assert_eq!(cached_revision, window.session.tree_revision);
 
         window.root_relationship(&father);
         assert_eq!(
             window
+                .session
                 .relationship_cache
                 .borrow()
                 .as_ref()
@@ -1698,19 +1709,23 @@ mod tests {
         );
 
         window.reload_rows();
-        assert_eq!(window.tree_revision, cached_revision.wrapping_add(1));
+        assert_eq!(
+            window.session.tree_revision,
+            cached_revision.wrapping_add(1)
+        );
         let label = window
             .root_relationship(&father)
             .map(|kinship| kinship.label());
         assert_eq!(label.as_deref(), Some("Father"));
         assert_eq!(
             window
+                .session
                 .relationship_cache
                 .borrow()
                 .as_ref()
                 .expect("cache")
                 .tree_revision,
-            window.tree_revision,
+            window.session.tree_revision,
             "a reload repopulates the cache at the new revision"
         );
 
@@ -1724,8 +1739,8 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("row").id.clone();
-        let revision = window.tree_revision;
+        let person_id = window.session.rows.first().expect("row").id.clone();
+        let revision = window.session.tree_revision;
 
         std::fs::write(&db_file, b"not a sqlite database").expect("corrupt database");
         window.reload_rows();
@@ -1737,15 +1752,19 @@ mod tests {
             ),
             "load failures reach the status bar"
         );
-        assert_eq!(window.tree.people.len(), 1, "the current scene is kept");
-        assert_eq!(window.rows.len(), 1);
-        assert_eq!(window.rows[0].id, person_id);
         assert_eq!(
-            window.tree_revision, revision,
+            window.session.tree.people.len(),
+            1,
+            "the current scene is kept"
+        );
+        assert_eq!(window.session.rows.len(), 1);
+        assert_eq!(window.session.rows[0].id, person_id);
+        assert_eq!(
+            window.session.tree_revision, revision,
             "failed loads do not advance the relationship cache revision"
         );
         assert_eq!(
-            window.seen_db.as_deref(),
+            window.session.seen_db.as_deref(),
             Some(db_file.as_path()),
             "the failed path is marked seen to avoid retrying every frame"
         );
@@ -1798,7 +1817,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
 
         window.apply_watch_event(crate::gui::watchlist::WatchEvent::Edit(person_id.clone()));
 
@@ -1823,7 +1842,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
 
         window.apply_inspector_action(
             crate::gui::inspector::InspectorAction::AddParentAs(
@@ -1856,6 +1875,7 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         let ada = window
+            .session
             .rows
             .iter()
             .find(|row| row.surname == "King")
@@ -1863,6 +1883,7 @@ mod tests {
             .id
             .clone();
         let charles = window
+            .session
             .rows
             .iter()
             .find(|row| row.surname == "Babbage")
@@ -1911,12 +1932,14 @@ mod tests {
         );
         window.inspector.person_editor = Some(editor);
         let ada_row = window
+            .session
             .rows
             .iter()
             .find(|row| row.id == ada)
             .expect("Ada row");
         assert_eq!(ada_row.given_name, "Augusta");
         let charles_row = window
+            .session
             .rows
             .iter()
             .find(|row| row.id == charles)
@@ -1947,6 +1970,7 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         let ada = window
+            .session
             .rows
             .iter()
             .find(|row| row.surname == "King")
@@ -1954,6 +1978,7 @@ mod tests {
             .id
             .clone();
         let charles = window
+            .session
             .rows
             .iter()
             .find(|row| row.surname == "Babbage")
@@ -2016,7 +2041,12 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let ids: Vec<String> = window.rows.iter().map(|row| row.id.clone()).collect();
+        let ids: Vec<String> = window
+            .session
+            .rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
         window.open_person_editor(&ids[0]);
         window
             .inspector
@@ -2047,7 +2077,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
 
         let task_id = window
             .app
@@ -2108,27 +2138,30 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let first = window.rows[0].id.clone();
-        let second = window.rows[1].id.clone();
+        let first = window.session.rows[0].id.clone();
+        let second = window.session.rows[1].id.clone();
 
         window.app.set_selected_person(Some(first.clone()));
         window.track_history();
         window.app.set_selected_person(Some(second.clone()));
         window.track_history();
-        assert_eq!(window.history.entries(), [first.as_str(), second.as_str()]);
+        assert_eq!(
+            window.session.history.entries(),
+            [first.as_str(), second.as_str()]
+        );
 
         window.navigate_back();
         assert_eq!(window.app.selected_person_id(), Some(first.as_str()));
         window.track_history();
-        assert_eq!(window.history.current(), Some(first.as_str()));
+        assert_eq!(window.session.history.current(), Some(first.as_str()));
         window.navigate_forward();
         assert_eq!(window.app.selected_person_id(), Some(second.as_str()));
 
         window.toggle_selected_bookmark();
-        assert_eq!(window.bookmarks.len(), 1);
-        assert_eq!(window.bookmarks[0].person_id, second);
+        assert_eq!(window.session.bookmarks.len(), 1);
+        assert_eq!(window.session.bookmarks[0].person_id, second);
         window.remove_bookmark(&second);
-        assert!(window.bookmarks.is_empty());
+        assert!(window.session.bookmarks.is_empty());
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -2141,7 +2174,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
 
         let group_id = window
             .app
@@ -2169,7 +2202,11 @@ mod tests {
             .expect("label member");
         window.refresh_person_badges();
 
-        let badges = window.person_badges.get(&person_id).expect("person badges");
+        let badges = window
+            .session
+            .person_badges
+            .get(&person_id)
+            .expect("person badges");
         assert_eq!(badges.len(), 2);
         assert_eq!(badges[0].name, "Maternal");
         assert_eq!(badges[0].color, Some(0xff3366));
@@ -2177,6 +2214,7 @@ mod tests {
         assert_eq!(badges[1].color, Some(0x33aa66));
         assert_eq!(
             window
+                .session
                 .rows
                 .first()
                 .expect("row")
@@ -2198,7 +2236,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         let media_id = window
             .app
             .save_media(&crate::db::media::MediaDraft {
@@ -2294,7 +2332,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("person").id.clone();
+        let person_id = window.session.rows.first().expect("person").id.clone();
 
         let photo_tree = window
             .build_photo_tree_report(&person_id, 3)
@@ -2367,6 +2405,7 @@ mod tests {
 
     fn person_id_by_given(window: &TreeWindow, given: &str) -> String {
         window
+            .session
             .tree
             .people
             .iter()
@@ -3084,11 +3123,16 @@ mod tests {
             _ => panic!("wrong report mode"),
         }
 
-        let alerts = crate::model::problems::detect(&window.tree, &window.dates, &window.marriages);
+        let alerts = crate::model::problems::detect(
+            &window.session.tree,
+            &window.session.dates,
+            &window.session.marriages,
+        );
         let key = alerts
             .iter()
             .find(|alert| {
                 window
+                    .session
                     .tree
                     .people
                     .iter()
@@ -3436,7 +3480,14 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         let john = person_id_by_given(&window, "John");
-        let family = window.tree.families.first().expect("family").id.clone();
+        let family = window
+            .session
+            .tree
+            .families
+            .first()
+            .expect("family")
+            .id
+            .clone();
         let media = window
             .app
             .save_media(&MediaDraft {
@@ -3588,6 +3639,7 @@ mod tests {
         let window = TreeWindow::new(app, None);
 
         let husband_id = window
+            .session
             .tree
             .people
             .iter()
@@ -3616,7 +3668,14 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let window = TreeWindow::new(app, None);
-        let family_id = window.tree.families.first().expect("family").id.clone();
+        let family_id = window
+            .session
+            .tree
+            .families
+            .first()
+            .expect("family")
+            .id
+            .clone();
 
         let choices = window.family_choices();
         assert_eq!(choices.len(), 1);
@@ -3653,6 +3712,7 @@ mod tests {
         app.activate_tree(&db_file);
         let window = TreeWindow::new(app, None);
         let husband = window
+            .session
             .tree
             .people
             .iter()
@@ -3816,6 +3876,7 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         let person_id = window
+            .session
             .rows
             .iter()
             .find(|row| row.surname == "King")
@@ -3823,6 +3884,7 @@ mod tests {
             .id
             .clone();
         let associate_id = window
+            .session
             .rows
             .iter()
             .find(|row| row.surname == "Babbage")
@@ -3870,7 +3932,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         let owner = crate::db::notes::NoteOwner::Person(person_id.clone());
 
         window.open_notes(owner.clone(), "Notes — Ada King".to_string());
@@ -3906,7 +3968,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
         let privacy = window
@@ -3966,6 +4028,7 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         let ada = window
+            .session
             .rows
             .iter()
             .find(|row| row.given_name == "Ada")
@@ -3973,6 +4036,7 @@ mod tests {
             .id
             .clone();
         let bo = window
+            .session
             .rows
             .iter()
             .find(|row| row.given_name == "Bo")
@@ -4017,7 +4081,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         let facts = window
             .inspector
             .person_facts
@@ -4046,7 +4110,7 @@ mod tests {
         window.reload_places();
         assert!(window.places.loaded);
 
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
         window.inspector.form.birth_place = "Uppsala".to_string();
@@ -4107,7 +4171,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
         window.inspector.form.birth_place = "Uppsala".to_string();
@@ -4215,6 +4279,7 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         let ada = window
+            .session
             .rows
             .iter()
             .find(|row| row.given_name == "Ada")
@@ -4222,6 +4287,7 @@ mod tests {
             .id
             .clone();
         let bo = window
+            .session
             .rows
             .iter()
             .find(|row| row.given_name == "Bo")
@@ -4483,7 +4549,7 @@ mod tests {
                 ..SourceDraft::default()
             })
             .expect("source saves");
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
         window
             .app
             .add_citation(&source_id, &person_id, "BIRTH", Some("12"))
@@ -4530,12 +4596,18 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one imported person").id.clone();
+        let person_id = window
+            .session
+            .rows
+            .first()
+            .expect("one imported person")
+            .id
+            .clone();
         window.app.set_selected_person(Some(person_id.clone()));
 
         window.delete_person(&person_id);
 
-        assert!(window.rows.is_empty(), "the row is gone");
+        assert!(window.session.rows.is_empty(), "the row is gone");
         assert_eq!(
             window.app.selected_person_id(),
             None,
@@ -4557,7 +4629,13 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one imported person").id.clone();
+        let person_id = window
+            .session
+            .rows
+            .first()
+            .expect("one imported person")
+            .id
+            .clone();
         window.app.set_selected_person(Some(person_id.clone()));
         assert!(window.app.selected_person_id().is_some());
 
@@ -4583,7 +4661,13 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one imported person").id.clone();
+        let person_id = window
+            .session
+            .rows
+            .first()
+            .expect("one imported person")
+            .id
+            .clone();
         window.app.set_selected_person(Some(person_id.clone()));
         window.sync_inspector_form();
         assert_eq!(window.inspector.form.given_name, "Johan", "buffer synced");
@@ -4594,10 +4678,14 @@ mod tests {
         let details = window.inspector.form.to_details();
         window.edit_person(&details);
 
-        let row = window.rows.first().expect("the row survived");
+        let row = window.session.rows.first().expect("the row survived");
         assert_eq!(row.given_name, "Hans");
         assert_eq!(row.birth.as_deref(), Some("1870"), "vitals reloaded");
-        let vitals = window.dates.get(&person_id).expect("vitals reloaded");
+        let vitals = window
+            .session
+            .dates
+            .get(&person_id)
+            .expect("vitals reloaded");
         assert_eq!(
             vitals.birth_place.as_deref(),
             Some("Cuckfield"),
@@ -4619,7 +4707,13 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let person_id = window.rows.first().expect("one imported person").id.clone();
+        let person_id = window
+            .session
+            .rows
+            .first()
+            .expect("one imported person")
+            .id
+            .clone();
         window.app.set_selected_person(Some(person_id.clone()));
 
         let mut form = RelationForm::new(&person_id, RelationKind::Parent, "Johan Senior");
@@ -4627,11 +4721,20 @@ mod tests {
         form.details.surname = "Ahlberg".to_string();
         window.submit_relation(form);
 
-        assert_eq!(window.tree.people.len(), 2, "the parent joined the tree");
         assert_eq!(
-            inspector::connections(&window.tree, &person_id, &window.marriages, false)
-                .parents
-                .len(),
+            window.session.tree.people.len(),
+            2,
+            "the parent joined the tree"
+        );
+        assert_eq!(
+            inspector::connections(
+                &window.session.tree,
+                &person_id,
+                &window.session.marriages,
+                false
+            )
+            .parents
+            .len(),
             1,
             "the child gained one parent"
         );
@@ -4657,12 +4760,24 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let first = window.rows.first().expect("first person").id.clone();
-        let second = window.rows.get(1).expect("second person").id.clone();
+        let first = window
+            .session
+            .rows
+            .first()
+            .expect("first person")
+            .id
+            .clone();
+        let second = window
+            .session
+            .rows
+            .get(1)
+            .expect("second person")
+            .id
+            .clone();
 
         window.link_existing_relation(&first, RelationKind::Spouse, &second, ParentRole::Father);
 
-        let linked = window.tree.families.iter().any(|family| {
+        let linked = window.session.tree.families.iter().any(|family| {
             let couple = [family.husband_id.as_deref(), family.wife_id.as_deref()];
             couple.contains(&Some(first.as_str())) && couple.contains(&Some(second.as_str()))
         });
@@ -4684,7 +4799,7 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         window.tab = tabs::AppTab::WatchList;
-        let person_id = window.rows.first().expect("one person").id.clone();
+        let person_id = window.session.rows.first().expect("one person").id.clone();
 
         window.focus_person(&person_id);
 
@@ -4720,9 +4835,9 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        let id = window.rows.first().expect("row").id.clone();
+        let id = window.session.rows.first().expect("row").id.clone();
         window.app.set_selected_person(Some(id.clone()));
-        let other = window.rows.iter().find(|row| row.id != id).cloned();
+        let other = window.session.rows.iter().find(|row| row.id != id).cloned();
         let before: Vec<(String, egui::Rect)> = window
             .canvas
             .scene
@@ -4747,11 +4862,16 @@ mod tests {
             .map(|node| (node.person_id.clone(), node.bounds))
             .collect();
         assert_eq!(before, after, "editing a profile must not move the canvas");
-        let row = window.rows.iter().find(|row| row.id == id).expect("row");
+        let row = window
+            .session
+            .rows
+            .iter()
+            .find(|row| row.id == id)
+            .expect("row");
         assert_eq!(row.given_name, "Renamed");
         assert_eq!(
             other.as_ref(),
-            window.rows.iter().find(|row| row.id != id),
+            window.session.rows.iter().find(|row| row.id != id),
             "other rows are left untouched"
         );
         assert!(!window.app.has_pending_changes());
@@ -4766,8 +4886,8 @@ mod tests {
         app.activate_tree(&db_file);
         app.set_audit_mode(true).expect("audit mode persists");
         let mut window = TreeWindow::new(app, None);
-        window.tree_settings.audit_mode = true;
-        let id = window.rows.first().expect("row").id.clone();
+        window.session.tree_settings.audit_mode = true;
+        let id = window.session.rows.first().expect("row").id.clone();
         window.app.set_selected_person(Some(id.clone()));
         window.sync_inspector_form();
 
@@ -4794,6 +4914,7 @@ mod tests {
         assert_eq!(rows[0].action, "updated");
         assert_eq!(
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.id == id)
@@ -4812,8 +4933,8 @@ mod tests {
         app.activate_tree(&db_file);
         app.set_audit_mode(true).expect("audit mode persists");
         let mut window = TreeWindow::new(app, None);
-        window.tree_settings.audit_mode = true;
-        let id = window.rows.first().expect("row").id.clone();
+        window.session.tree_settings.audit_mode = true;
+        let id = window.session.rows.first().expect("row").id.clone();
         window.app.set_selected_person(Some(id.clone()));
         window.sync_inspector_form();
 
@@ -4838,6 +4959,7 @@ mod tests {
         ));
         assert_eq!(
             window
+                .session
                 .rows
                 .iter()
                 .find(|row| row.id == id)

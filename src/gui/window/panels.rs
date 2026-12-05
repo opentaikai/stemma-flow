@@ -86,7 +86,7 @@ impl TreeWindow {
                 }
             });
             if self.app.active_db().is_some() {
-                let mut surname_first = self.tree_settings.surname_first;
+                let mut surname_first = self.session.tree_settings.surname_first;
                 let mut changed = None;
                 ui.menu_button(tr("menu.view"), |ui| {
                     if ui
@@ -272,7 +272,7 @@ impl TreeWindow {
                 }
             });
             if self.app.active_db().is_some() {
-                let items = &self.bookmarks;
+                let items = &self.session.bookmarks;
                 let mut chosen = None;
                 let mut removed = None;
                 ui.menu_button(tr("bookmarks.menu"), |ui| {
@@ -333,7 +333,7 @@ impl TreeWindow {
         ui.horizontal(|ui| {
             let back = ui
                 .add_enabled(
-                    self.history.can_back(),
+                    self.session.history.can_back(),
                     egui::Button::new(ICON_CHEVRON_LEFT.rich_text().size(18.0)),
                 )
                 .on_hover_text(tr("nav.back"));
@@ -342,7 +342,7 @@ impl TreeWindow {
             }
             let forward = ui
                 .add_enabled(
-                    self.history.can_forward(),
+                    self.session.history.can_forward(),
                     egui::Button::new(ICON_CHEVRON_RIGHT.rich_text().size(18.0)),
                 )
                 .on_hover_text(tr("nav.forward"));
