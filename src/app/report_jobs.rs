@@ -175,3 +175,6 @@ impl ReportPayload {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
