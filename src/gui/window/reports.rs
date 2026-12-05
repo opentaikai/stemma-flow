@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 
 use super::TreeWindow;
 
-/// Report dialog state owned by the window.
+/// Per-tree report dialogs. All of them are closed when the active tree changes.
 #[derive(Default)]
 pub(in crate::gui) struct ReportCenter {
     pub(super) photo_tree: PhotoTreeState,
@@ -75,27 +75,9 @@ pub(in crate::gui) struct ReportCenter {
 }
 
 impl ReportCenter {
-    /// Closes the report dialogs that are reset when the active tree changes.
+    /// Closes every per-tree report dialog when the active tree changes.
     pub(super) fn reset(&mut self) {
-        self.photo_tree = Default::default();
-        self.scrapbook = Default::default();
-        self.pedigree_chart = Default::default();
-        self.family_sheet = Default::default();
-        self.family_book = Default::default();
-        self.website_export = Default::default();
-        self.share_bundle = Default::default();
-        self.individual_summary = Default::default();
-        self.individual_list = Default::default();
-        self.ahnentafel_list = Default::default();
-        self.descendant_list = Default::default();
-        self.kinship_report = Default::default();
-        self.calendar_report = Default::default();
-        self.timeline = Default::default();
-        self.administrative_lists = Default::default();
-        self.cleanup_report = Default::default();
-        self.audit_report = Default::default();
-        self.fan_chart = Default::default();
-        self.hourglass_chart = Default::default();
+        *self = Self::default();
     }
 }
 

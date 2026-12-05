@@ -663,6 +663,35 @@ mod tests {
     }
 
     #[test]
+    fn switching_trees_closes_report_dialogs() {
+        let db_one = temp_path("db");
+        let db_two = temp_path("db");
+        import_people(
+            &db_one,
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Johan /Ahlberg/\n0 TRLR\n",
+        );
+        import_people(&db_two, "0 HEAD\n0 @I1@ INDI\n1 NAME Anna /Berg/\n0 TRLR\n");
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_one);
+        let mut window = TreeWindow::new(app, None);
+
+        window.reports.photo_tree.open = true;
+        window.reports.fan_chart.open = true;
+        window.reports.wall_chart.open = true;
+
+        window.app.activate_tree(&db_two);
+        window.sync_scene();
+
+        assert!(!window.reports.photo_tree.open, "photo tree must close");
+        assert!(!window.reports.fan_chart.open, "fan chart must close");
+        assert!(!window.reports.wall_chart.open, "wall chart must close");
+
+        let _ = std::fs::remove_file(&db_one);
+        let _ = std::fs::remove_file(&db_two);
+    }
+
+    #[test]
     fn loadable_rejects_files_that_are_not_databases() {
         let junk = temp_path("db");
         std::fs::write(&junk, b"this is not sqlite").expect("junk file must be writable");
