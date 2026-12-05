@@ -57,27 +57,7 @@ impl JobRunner {
             Job::Backup => RunningJob::ChoosingBackupDestination,
             Job::Restore => RunningJob::ChoosingRestoreSource,
             Job::Maintenance { .. } => RunningJob::RunningMaintenance,
-            Job::ResearchLog(_)
-            | Job::AuditLog { .. }
-            | Job::GroupRoster(_)
-            | Job::PhotoTree(_)
-            | Job::Scrapbook(_)
-            | Job::Pedigree(_)
-            | Job::FamilySheet(_)
-            | Job::IndividualSummary(_)
-            | Job::IndividualList(_)
-            | Job::AhnentafelList(_)
-            | Job::DescendantList(_)
-            | Job::KinshipReport(_)
-            | Job::RelationshipReport(_)
-            | Job::CalendarReport(_)
-            | Job::Timeline(_)
-            | Job::AdministrativeList(_)
-            | Job::CleanupReport(_)
-            | Job::FanChart(_)
-            | Job::CombinedChart(_)
-            | Job::WallChart(_)
-            | Job::Book(_) => RunningJob::ChoosingReportDestination,
+            Job::Report { .. } | Job::AuditLog { .. } => RunningJob::ChoosingReportDestination,
             Job::Svg { .. } => RunningJob::ChoosingSvgDestination,
             Job::Website(_) => RunningJob::ChoosingWebsiteDestination,
             Job::ShareBundle { .. } => RunningJob::ChoosingShareBundleDestination,
