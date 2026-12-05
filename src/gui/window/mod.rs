@@ -2,20 +2,19 @@
 //! interactive canvas.
 
 mod actions;
+mod canvas_state;
 mod lifecycle;
 mod loading;
 mod panels;
 mod reports;
 
-use loading::{empty_scene, loadable};
+use loading::loadable;
 
 use super::about;
 use super::advanced_search;
 use super::associations as associations_dialog;
 use super::associations_view;
-use super::canvas::ViewportState;
 use super::citations;
-use super::connectors::ConnectorCache;
 use super::couples;
 use super::database_tools;
 use super::dataclean as dataclean_ui;
@@ -30,7 +29,6 @@ use super::import_report;
 use super::inspector::InspectorForm;
 use super::inspector::ParticipantForm;
 use super::inspector::RelationForm;
-use super::layout::TreeScene;
 use super::map;
 use super::media;
 use super::media_repair;
@@ -92,14 +90,10 @@ pub(super) struct RelationshipCache {
 /// scene rebuilt from SQLite whenever the active tree changes.
 pub struct TreeWindow {
     pub(super) app: StemmaApp,
-    pub(super) viewport: ViewportState,
-    pub(super) scene: TreeScene,
-    pub(super) connectors: ConnectorCache,
+    pub(super) canvas: canvas_state::CanvasState,
     pub(super) seen_db: Option<PathBuf>,
     pub(super) tree_revision: u64,
     pub(super) recent: Vec<PathBuf>,
-    pub(super) pending_framing: bool,
-    pub(super) drag_started_on_node: bool,
     pub(super) tab: tabs::AppTab,
     pub(super) watch: watchlist::WatchState,
     pub(super) advanced_search: advanced_search::AdvancedSearchState,
@@ -180,14 +174,10 @@ impl TreeWindow {
             .unwrap_or_default();
         let mut window = Self {
             app,
-            viewport: ViewportState::default(),
-            scene: empty_scene(),
-            connectors: ConnectorCache::default(),
+            canvas: canvas_state::CanvasState::default(),
             seen_db: None,
             tree_revision: 0,
             recent,
-            pending_framing: false,
-            drag_started_on_node: false,
             tab: tabs::AppTab::default(),
             watch: watchlist::WatchState::default(),
             advanced_search: advanced_search::AdvancedSearchState::default(),
@@ -476,6 +466,7 @@ mod tests {
     use crate::db::places::PlaceDraft;
     use crate::db::sources::SourceDraft;
     use crate::geocode::GazetteerHit;
+    use crate::gui::canvas::ViewportState;
     use crate::gui::event_editor::EventEditorOutcome;
     use crate::gui::fact_types::FactTypesEvent;
     use crate::gui::inspector;
@@ -544,8 +535,11 @@ mod tests {
     #[test]
     fn window_starts_with_an_empty_scene_when_no_tree_is_active() {
         let window = TreeWindow::new(StemmaApp::new(), None);
-        assert!(window.scene.nodes.is_empty());
-        assert!(window.pending_framing, "first frame must centre the view");
+        assert!(window.canvas.scene.nodes.is_empty());
+        assert!(
+            window.canvas.pending_framing,
+            "first frame must centre the view"
+        );
     }
 
     #[test]
@@ -559,14 +553,17 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        assert!(window.pending_framing, "a fresh scene wants framing");
-        assert_eq!(window.scene.nodes.len(), 3);
+        assert!(window.canvas.pending_framing, "a fresh scene wants framing");
+        assert_eq!(window.canvas.scene.nodes.len(), 3);
 
         let viewport_rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
-        window.fit_scene(viewport_rect);
+        window.canvas.fit_scene(viewport_rect);
 
-        for node in &window.scene.nodes {
-            let screen = window.viewport.screen_rect(node.bounds, viewport_rect);
+        for node in &window.canvas.scene.nodes {
+            let screen = window
+                .canvas
+                .viewport
+                .screen_rect(node.bounds, viewport_rect);
             assert!(
                 screen.min.x >= viewport_rect.min.x - 0.5
                     && screen.max.x <= viewport_rect.max.x + 0.5
@@ -586,7 +583,7 @@ mod tests {
         app.activate_tree(&path);
         let window = TreeWindow::new(app, None);
         assert!(
-            window.scene.nodes.is_empty(),
+            window.canvas.scene.nodes.is_empty(),
             "an unreadable tree degrades to an empty scene"
         );
         let _ = std::fs::remove_file(&path);
@@ -604,7 +601,7 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         assert_eq!(
-            window.scene.nodes.len(),
+            window.canvas.scene.nodes.len(),
             1,
             "the imported person must be laid out"
         );
@@ -626,7 +623,7 @@ mod tests {
         );
         window.sync_scene();
         assert!(!window.app.has_pending_changes());
-        assert_eq!(window.scene.nodes.len(), 1, "scene stays consistent");
+        assert_eq!(window.canvas.scene.nodes.len(), 1, "scene stays consistent");
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -647,12 +644,12 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_one);
         let mut window = TreeWindow::new(app, None);
-        assert_eq!(window.scene.nodes.len(), 1);
+        assert_eq!(window.canvas.scene.nodes.len(), 1);
 
         window.app.activate_tree(&db_two);
         window.sync_scene();
         assert_eq!(
-            window.scene.nodes.len(),
+            window.canvas.scene.nodes.len(),
             2,
             "switching databases reloads without a generation bump"
         );
@@ -805,7 +802,7 @@ mod tests {
         let window = TreeWindow::new(StemmaApp::new(), Some(&storage));
         assert_eq!(window.app.active_db(), Some(db_file.as_path()));
         assert_eq!(
-            window.scene.nodes.len(),
+            window.canvas.scene.nodes.len(),
             1,
             "the scene loads during construction"
         );
@@ -1363,7 +1360,13 @@ mod tests {
             "King, Ada Lynn"
         );
         assert_eq!(
-            window.scene.nodes.first().expect("one node").display_name,
+            window
+                .canvas
+                .scene
+                .nodes
+                .first()
+                .expect("one node")
+                .display_name,
             "King, Ada Lynn"
         );
 
@@ -1418,6 +1421,7 @@ mod tests {
         window.pedigree.descendant_generations = crate::gui::pedigree::DescendantGenerations::Two;
         window.rebuild_scene_layout();
         let ids: Vec<&str> = window
+            .canvas
             .scene
             .nodes
             .iter()
@@ -1434,6 +1438,7 @@ mod tests {
         window.rebuild_scene_layout();
         assert!(
             window
+                .canvas
                 .scene
                 .nodes
                 .iter()
@@ -1449,7 +1454,7 @@ mod tests {
 
         window.pedigree.mode = crate::gui::pedigree::GraphMode::All;
         window.rebuild_scene_layout();
-        assert_eq!(window.scene.nodes.len(), 7);
+        assert_eq!(window.canvas.scene.nodes.len(), 7);
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -1488,6 +1493,7 @@ mod tests {
         window.pedigree.family_root_id = Some(root.clone());
         window.rebuild_scene_layout();
         let ids: Vec<&str> = window
+            .canvas
             .scene
             .nodes
             .iter()
@@ -1512,7 +1518,7 @@ mod tests {
 
         window.pedigree.mode = crate::gui::pedigree::GraphMode::All;
         window.rebuild_scene_layout();
-        assert_eq!(window.scene.nodes.len(), 4);
+        assert_eq!(window.canvas.scene.nodes.len(), 4);
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -1553,6 +1559,7 @@ mod tests {
         window.pedigree.root_id = Some(root.clone());
         window.rebuild_scene_layout();
         let ids: Vec<&str> = window
+            .canvas
             .scene
             .nodes
             .iter()
@@ -1566,11 +1573,19 @@ mod tests {
 
         window.pedigree.generations = crate::gui::pedigree::PedigreeGenerations::Six;
         window.rebuild_scene_layout();
-        assert_eq!(window.scene.nodes.len(), 3, "missing ancestors stay absent");
+        assert_eq!(
+            window.canvas.scene.nodes.len(),
+            3,
+            "missing ancestors stay absent"
+        );
 
         window.pedigree.mode = crate::gui::pedigree::GraphMode::All;
         window.rebuild_scene_layout();
-        assert_eq!(window.scene.nodes.len(), 5, "All restores the full tree");
+        assert_eq!(
+            window.canvas.scene.nodes.len(),
+            5,
+            "All restores the full tree"
+        );
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -1799,7 +1814,7 @@ mod tests {
             window.pedigree.family_root_id.as_deref(),
             Some(root.as_str())
         );
-        assert_eq!(window.scene.nodes.len(), 3);
+        assert_eq!(window.canvas.scene.nodes.len(), 3);
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -4656,14 +4671,15 @@ mod tests {
         );
         assert_eq!(window.tab, tabs::AppTab::Graph, "the graph opens");
         let node = window
+            .canvas
             .scene
             .nodes
             .iter()
             .find(|node| node.person_id == person_id)
             .expect("the node is laid out");
         assert_eq!(
-            window.viewport.pan,
-            pan_centering(node.bounds.center(), window.viewport.zoom),
+            window.canvas.viewport.pan,
+            pan_centering(node.bounds.center(), window.canvas.viewport.zoom),
             "the viewport centres on the node"
         );
 
@@ -4684,6 +4700,7 @@ mod tests {
         window.app.set_selected_person(Some(id.clone()));
         let other = window.rows.iter().find(|row| row.id != id).cloned();
         let before: Vec<(String, egui::Rect)> = window
+            .canvas
             .scene
             .nodes
             .iter()
@@ -4699,6 +4716,7 @@ mod tests {
             "a person edit must not invalidate the media tab"
         );
         let after: Vec<(String, egui::Rect)> = window
+            .canvas
             .scene
             .nodes
             .iter()
