@@ -541,20 +541,7 @@ impl<'a> SiteWriter<'a> {
         Ok(())
     }
 
-    fn run(mut self) -> Result<WebsiteStats, String> {
-        self.prepare_directories()?;
-        self.build_page_maps();
-        self.copy_media();
-
-        self.write_index()?;
-        self.write_surnames()?;
-        self.write_people()?;
-        self.write_families()?;
-
-        let page =
-            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
-
-        // Places.
+    fn write_places(&mut self) -> Result<(), String> {
         let mut place_index = String::new();
         let _ = write!(place_index, "<h1>{}</h1><ul>", tr("report.website.places"));
         for place in &self.report.places {
@@ -630,16 +617,32 @@ impl<'a> SiteWriter<'a> {
             }
             write_page(
                 &self.directory.join("places").join(file),
-                &page(&place.name, "../", body),
+                &site_page(&place.name, "../", self.report, body),
                 &mut self.stats,
             )?;
         }
         place_index.push_str("</ul>");
         write_page(
             &self.directory.join("places").join("index.html"),
-            &page(tr("report.website.places"), "../", place_index),
+            &site_page(tr("report.website.places"), "../", self.report, place_index),
             &mut self.stats,
         )?;
+        Ok(())
+    }
+
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        self.prepare_directories()?;
+        self.build_page_maps();
+        self.copy_media();
+
+        self.write_index()?;
+        self.write_surnames()?;
+        self.write_people()?;
+        self.write_families()?;
+        self.write_places()?;
+
+        let page =
+            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
 
         // Sources.
         let mut source_index = String::new();
