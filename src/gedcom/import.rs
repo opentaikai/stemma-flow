@@ -1991,7 +1991,13 @@ impl<'conn> ImportSession<'conn> {
 
         self.write_sources(base_dir, tree_base)?;
 
-        for association in self.pending_associations {
+        self.write_pending()?;
+
+        self.tx.commit()?;
+        Ok(self.report)
+    }
+    fn write_pending(&mut self) -> Result<(), GedcomError> {
+        for association in &self.pending_associations {
             match self.id_map.get(&association.xref) {
                 Some(associate_id) if associate_id == &association.person_id => self
                     .report
@@ -2023,7 +2029,7 @@ impl<'conn> ImportSession<'conn> {
             }
         }
 
-        for association in self.pending_event_associations {
+        for association in &self.pending_event_associations {
             match self.id_map.get(&association.xref) {
                 Some(associate_id) => {
                     let relationship = association.relationship.trim();
@@ -2051,7 +2057,7 @@ impl<'conn> ImportSession<'conn> {
             }
         }
 
-        for link in self.pending_task_links {
+        for link in &self.pending_task_links {
             match self.task_ids.get(&link.xref) {
                 Some(task_id) => {
                     let sql = format!(
@@ -2067,7 +2073,7 @@ impl<'conn> ImportSession<'conn> {
             }
         }
 
-        for member in self.pending_group_members {
+        for member in &self.pending_group_members {
             match self.id_map.get(&member.xref) {
                 Some(person_id) => {
                     self.tx.execute(
@@ -2082,8 +2088,8 @@ impl<'conn> ImportSession<'conn> {
             }
         }
 
-        for (note_id, xref) in self.pending_shared_notes {
-            match self.shared_notes.get(&xref) {
+        for (note_id, xref) in &self.pending_shared_notes {
+            match self.shared_notes.get(xref) {
                 Some(body) => {
                     self.tx.execute(
                         "UPDATE notes SET body = ?1 WHERE id = ?2",
@@ -2100,7 +2106,7 @@ impl<'conn> ImportSession<'conn> {
             }
         }
 
-        for link in self.pending_media {
+        for link in &self.pending_media {
             match self.media_ids.get(&link.xref) {
                 Some(media_ids) => {
                     for media_id in media_ids {
@@ -2113,10 +2119,9 @@ impl<'conn> ImportSession<'conn> {
                     .push(format!("dangling OBJE pointer {}", link.xref)),
             }
         }
-
-        self.tx.commit()?;
-        Ok(self.report)
+        Ok(())
     }
+
     fn write_sources(
         &mut self,
         base_dir: Option<&Path>,
