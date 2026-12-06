@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::gui::layout::TreeScene;
+use crate::report::chart_text::{name_baselines, wrap_name, years_baseline};
 use crate::report::html::{escape_html, image_data_uri};
 
 /// Which wall chart is being rendered.
@@ -209,19 +210,42 @@ pub fn render_html(report: &WallChartReport) -> String {
             .iter()
             .find(|person| person.person_id == node.person_id)
         {
-            html.push_str("<text class=\"name\" x=\"");
-            let _ = write!(html, "{:.1}", node.bounds.min.x + 10.0);
-            html.push_str("\" y=\"");
-            let _ = write!(html, "{:.1}", node.bounds.min.y + 22.0);
-            html.push_str("\">");
-            html.push_str(&escape_html(&truncate(&person.name, 24)));
-            html.push_str("</text>");
-            let years = year_range(person.birth_year, person.death_year);
-            if !years.is_empty() {
-                html.push_str("<text class=\"years\" x=\"");
+            let name_width = (node.bounds.width() - 20.0).max(1.0);
+            let wrapped = wrap_name(&person.name, name_width);
+            let baselines = name_baselines(wrapped.lines.len(), wrapped.compact);
+            let name_class = if wrapped.compact {
+                "name compact"
+            } else {
+                "name"
+            };
+            for (line, baseline) in wrapped.lines.iter().zip(baselines) {
+                html.push_str("<text class=\"");
+                html.push_str(name_class);
+                html.push_str("\" x=\"");
                 let _ = write!(html, "{:.1}", node.bounds.min.x + 10.0);
                 html.push_str("\" y=\"");
-                let _ = write!(html, "{:.1}", node.bounds.min.y + 40.0);
+                let _ = write!(html, "{:.1}", node.bounds.min.y + baseline);
+                html.push_str("\">");
+                html.push_str(&escape_html(line));
+                html.push_str("</text>");
+            }
+            let years = year_range(person.birth_year, person.death_year);
+            if !years.is_empty() {
+                let years_class = if wrapped.compact {
+                    "years compact"
+                } else {
+                    "years"
+                };
+                html.push_str("<text class=\"");
+                html.push_str(years_class);
+                html.push_str("\" x=\"");
+                let _ = write!(html, "{:.1}", node.bounds.min.x + 10.0);
+                html.push_str("\" y=\"");
+                let _ = write!(
+                    html,
+                    "{:.1}",
+                    node.bounds.min.y + years_baseline(wrapped.lines.len(), wrapped.compact)
+                );
                 html.push_str("\">");
                 html.push_str(&escape_html(&years));
                 html.push_str("</text>");
@@ -261,15 +285,6 @@ fn year_range(birth: Option<i32>, death: Option<i32>) -> String {
     }
 }
 
-fn truncate(value: &str, max: usize) -> String {
-    if value.chars().count() <= max {
-        return value.to_string();
-    }
-    let mut shortened: String = value.chars().take(max.saturating_sub(1)).collect();
-    shortened.push('\u{2026}');
-    shortened
-}
-
 fn sanitize_file_stem(value: &str) -> String {
     let out: String = value
         .chars()
@@ -305,7 +320,9 @@ p { margin: 2px 0; }
 .card rect { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
 .card.root rect { fill: #eff6ff; stroke: #2563eb; stroke-width: 2; }
 .card .name { font-size: 12px; font-weight: 600; fill: #0f172a; }
+.card .name.compact { font-size: 10px; }
 .card .years { font-size: 10px; fill: #475569; }
+.card .years.compact { font-size: 9px; }
 .edges line { stroke: #64748b; stroke-width: 1.4; }
 .empty { color: #64748b; }
 @media print { .toolbar { display: none; } body { background: white; margin: 0; } .chart { border: none; padding: 0; border-radius: 0; } .chart svg { width: 100%; } }
@@ -401,6 +418,15 @@ mod tests {
             html.contains("<line x1=\"170.0\" y1=\"180.0\" x2=\"270.0\" y2=\"180.0\" />"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn long_names_wrap_inside_the_card() {
+        let mut report = report(WallChartMode::Ancestors, None);
+        report.people[0].name = "Феоктиста Соловьева".to_string();
+        let html = render_html(&report);
+        assert!(html.contains(">Феоктиста</text>"), "{html}");
+        assert!(html.contains(">Соловьева</text>"), "{html}");
     }
 
     #[test]
