@@ -30,6 +30,10 @@ use crate::report::{
 };
 
 /// One generated report ready to be written on a worker thread.
+///
+/// This is the single report-specific dispatch point: the job, completion
+/// event, status outcome and worker step all carry this payload or its
+/// `ReportKind`. GUI code uses the typed `begin_*_export` constructors.
 pub(super) enum ReportPayload {
     ResearchLog(Box<ResearchLogReport>),
     GroupRoster(Box<GroupRosterReport>),
