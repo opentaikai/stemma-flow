@@ -129,422 +129,308 @@ pub struct WebsiteStats {
 
 /// Writes the complete static site into `directory`.
 pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteStats, String> {
-    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
-    for folder in [
-        "assets",
-        "people",
-        "families",
-        "places",
-        "sources",
-        "repositories",
-        "surnames",
-        "media",
-    ] {
-        fs::create_dir_all(directory.join(folder)).map_err(|error| error.to_string())?;
-    }
-    if report.chart_svg.is_some() {
-        fs::create_dir_all(directory.join("charts")).map_err(|error| error.to_string())?;
-    }
-    let mut stats = WebsiteStats::default();
+    SiteWriter::new(directory, report).run()
+}
 
-    let person_pages: HashMap<&str, String> = report
-        .people
-        .iter()
-        .enumerate()
-        .map(|(index, person)| (person.id.as_str(), format!("p{:04}.html", index + 1)))
-        .collect();
-    let family_pages: HashMap<&str, String> = report
-        .families
-        .iter()
-        .enumerate()
-        .map(|(index, family)| (family.id.as_str(), format!("f{:04}.html", index + 1)))
-        .collect();
-    let place_pages: HashMap<&str, String> = report
-        .places
-        .iter()
-        .enumerate()
-        .map(|(index, place)| (place.id.as_str(), format!("pl{:04}.html", index + 1)))
-        .collect();
-    let source_pages: HashMap<&str, String> = report
-        .sources
-        .iter()
-        .enumerate()
-        .map(|(index, source)| (source.id.as_str(), format!("s{:04}.html", index + 1)))
-        .collect();
-    let repository_pages: HashMap<&str, String> = report
-        .repositories
-        .iter()
-        .enumerate()
-        .map(|(index, repository)| (repository.id.as_str(), format!("r{:04}.html", index + 1)))
-        .collect();
+/// Writes a static family website, carrying page maps and statistics between phases.
+struct SiteWriter<'a> {
+    directory: &'a Path,
+    report: &'a WebsiteReport,
+    stats: WebsiteStats,
+    person_pages: HashMap<&'a str, String>,
+    family_pages: HashMap<&'a str, String>,
+    place_pages: HashMap<&'a str, String>,
+    source_pages: HashMap<&'a str, String>,
+    repository_pages: HashMap<&'a str, String>,
+    surnames: BTreeMap<String, Vec<&'a SitePerson>>,
+    surname_pages: HashMap<String, String>,
+    media_paths: Vec<Option<String>>,
+}
 
-    // Surname index pages.
-    let mut surnames: BTreeMap<String, Vec<&SitePerson>> = BTreeMap::new();
-    for person in &report.people {
-        let surname = person.surname.trim();
-        let key = if surname.is_empty() {
-            "(unknown)".to_string()
-        } else {
-            surname.to_uppercase()
-        };
-        surnames.entry(key).or_default().push(person);
-    }
-    let surname_pages: HashMap<String, String> = surnames
-        .keys()
-        .enumerate()
-        .map(|(index, surname)| (surname.clone(), format!("s{:04}.html", index + 1)))
-        .collect();
-
-    // Copy media.
-    let mut media_paths: Vec<Option<String>> = Vec::with_capacity(report.media.len());
-    for (index, media) in report.media.iter().enumerate() {
-        if !media.source.is_file() {
-            media_paths.push(None);
-            continue;
-        }
-        let file_name = media
-            .source
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(sanitize_file_stem)
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "media".to_string());
-        let extension = media
-            .source
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| format!(".{extension}"))
-            .unwrap_or_default();
-        let relative = format!("m{:04}-{file_name}{extension}", index + 1);
-        if fs::copy(&media.source, directory.join("media").join(&relative)).is_ok() {
-            media_paths.push(Some(relative));
-            stats.media += 1;
-        } else {
-            media_paths.push(None);
+impl<'a> SiteWriter<'a> {
+    fn new(directory: &'a Path, report: &'a WebsiteReport) -> Self {
+        Self {
+            directory,
+            report,
+            stats: WebsiteStats::default(),
+            person_pages: HashMap::new(),
+            family_pages: HashMap::new(),
+            place_pages: HashMap::new(),
+            source_pages: HashMap::new(),
+            repository_pages: HashMap::new(),
+            surnames: BTreeMap::new(),
+            surname_pages: HashMap::new(),
+            media_paths: Vec::new(),
         }
     }
 
-    let page = |title: &str, prefix: &str, body: String| site_page(title, prefix, report, body);
-
-    // Index.
-    let mut index = String::new();
-    index.push_str("<section class=\"hero\"><h1>");
-    index.push_str(&escape_html(&report.title));
-    index.push_str("</h1><p class=\"muted\">");
-    index.push_str(&escape_html(&report.tree_name));
-    index.push_str(" \u{00b7} ");
-    index.push_str(&escape_html(&report.generated_at));
-    index.push_str("</p><p>");
-    index.push_str(&tr_args(
-        "report.website.index_counts",
-        &[
-            ("people", report.people.len().to_string()),
-            ("families", report.families.len().to_string()),
-            ("places", report.places.len().to_string()),
-            ("sources", report.sources.len().to_string()),
-            ("media", report.media.len().to_string()),
-        ],
-    ));
-    index.push_str("</p></section>");
-    let _ = write!(
-        index,
-        "<section class=\"search\"><h2>{}</h2>",
-        tr("report.website.search")
-    );
-    let _ = write!(
-        index,
-        "<input id=\"site-search\" type=\"search\" placeholder=\"{}\">",
-        tr("report.website.search_people")
-    );
-    index.push_str("<ul id=\"search-results\"></ul></section>");
-    let _ = write!(
-        index,
-        "<section><h2>{}</h2><ul class=\"columns\">",
-        tr("report.website.surnames")
-    );
-    for (surname, url) in &surname_pages {
-        index.push_str("<li><a href=\"surnames/");
-        index.push_str(url);
-        index.push_str("\">");
-        index.push_str(&escape_html(surname));
-        index.push_str("</a> <span class=\"muted\">(");
-        index.push_str(&surnames[surname].len().to_string());
-        index.push_str(")</span></li>");
-    }
-    index.push_str("</ul></section>");
-    index.push_str(
-        "<script src=\"search-data.js\"></script><script src=\"assets/search.js\"></script>",
-    );
-    write_page(
-        &directory.join("index.html"),
-        &page(&report.title, "", index),
-        &mut stats,
-    )?;
-
-    // Surname pages.
-    for (surname, url) in &surname_pages {
-        let mut body = String::new();
-        body.push_str("<h1>");
-        body.push_str(&escape_html(surname));
-        body.push_str("</h1><ul>");
-        for person in &surnames[surname] {
-            body.push_str("<li>");
-            person_link(
-                &mut body,
-                &person.id,
-                &person.name,
-                &person_pages,
-                "people/",
-            );
-            body.push_str("</li>");
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        fs::create_dir_all(self.directory).map_err(|error| error.to_string())?;
+        for folder in [
+            "assets",
+            "people",
+            "families",
+            "places",
+            "sources",
+            "repositories",
+            "surnames",
+            "media",
+        ] {
+            fs::create_dir_all(self.directory.join(folder)).map_err(|error| error.to_string())?;
         }
-        body.push_str("</ul>");
+        if self.report.chart_svg.is_some() {
+            fs::create_dir_all(self.directory.join("charts")).map_err(|error| error.to_string())?;
+        }
+
+        self.person_pages = self
+            .report
+            .people
+            .iter()
+            .enumerate()
+            .map(|(index, person)| (person.id.as_str(), format!("p{:04}.html", index + 1)))
+            .collect();
+        self.family_pages = self
+            .report
+            .families
+            .iter()
+            .enumerate()
+            .map(|(index, family)| (family.id.as_str(), format!("f{:04}.html", index + 1)))
+            .collect();
+        self.place_pages = self
+            .report
+            .places
+            .iter()
+            .enumerate()
+            .map(|(index, place)| (place.id.as_str(), format!("pl{:04}.html", index + 1)))
+            .collect();
+        self.source_pages = self
+            .report
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| (source.id.as_str(), format!("s{:04}.html", index + 1)))
+            .collect();
+        self.repository_pages = self
+            .report
+            .repositories
+            .iter()
+            .enumerate()
+            .map(|(index, repository)| (repository.id.as_str(), format!("r{:04}.html", index + 1)))
+            .collect();
+
+        // Surname index pages.
+        for person in &self.report.people {
+            let surname = person.surname.trim();
+            let key = if surname.is_empty() {
+                "(unknown)".to_string()
+            } else {
+                surname.to_uppercase()
+            };
+            self.surnames.entry(key).or_default().push(person);
+        }
+        self.surname_pages = self
+            .surnames
+            .keys()
+            .enumerate()
+            .map(|(index, surname)| (surname.clone(), format!("s{:04}.html", index + 1)))
+            .collect();
+
+        // Copy media.
+        self.media_paths = Vec::with_capacity(self.report.media.len());
+        for (index, media) in self.report.media.iter().enumerate() {
+            if !media.source.is_file() {
+                self.media_paths.push(None);
+                continue;
+            }
+            let file_name = media
+                .source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(sanitize_file_stem)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "media".to_string());
+            let extension = media
+                .source
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| format!(".{extension}"))
+                .unwrap_or_default();
+            let relative = format!("m{:04}-{file_name}{extension}", index + 1);
+            if fs::copy(&media.source, self.directory.join("media").join(&relative)).is_ok() {
+                self.media_paths.push(Some(relative));
+                self.stats.media += 1;
+            } else {
+                self.media_paths.push(None);
+            }
+        }
+
+        let page =
+            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
+
+        // Index.
+        let mut index = String::new();
+        index.push_str("<section class=\"hero\"><h1>");
+        index.push_str(&escape_html(&self.report.title));
+        index.push_str("</h1><p class=\"muted\">");
+        index.push_str(&escape_html(&self.report.tree_name));
+        index.push_str(" \u{00b7} ");
+        index.push_str(&escape_html(&self.report.generated_at));
+        index.push_str("</p><p>");
+        index.push_str(&tr_args(
+            "report.website.index_counts",
+            &[
+                ("people", self.report.people.len().to_string()),
+                ("families", self.report.families.len().to_string()),
+                ("places", self.report.places.len().to_string()),
+                ("sources", self.report.sources.len().to_string()),
+                ("media", self.report.media.len().to_string()),
+            ],
+        ));
+        index.push_str("</p></section>");
+        let _ = write!(
+            index,
+            "<section class=\"search\"><h2>{}</h2>",
+            tr("report.website.search")
+        );
+        let _ = write!(
+            index,
+            "<input id=\"site-search\" type=\"search\" placeholder=\"{}\">",
+            tr("report.website.search_people")
+        );
+        index.push_str("<ul id=\"search-results\"></ul></section>");
+        let _ = write!(
+            index,
+            "<section><h2>{}</h2><ul class=\"columns\">",
+            tr("report.website.surnames")
+        );
+        for (surname, url) in &self.surname_pages {
+            index.push_str("<li><a href=\"surnames/");
+            index.push_str(url);
+            index.push_str("\">");
+            index.push_str(&escape_html(surname));
+            index.push_str("</a> <span class=\"muted\">(");
+            index.push_str(&self.surnames[surname].len().to_string());
+            index.push_str(")</span></li>");
+        }
+        index.push_str("</ul></section>");
+        index.push_str(
+            "<script src=\"search-data.js\"></script><script src=\"assets/search.js\"></script>",
+        );
         write_page(
-            &directory.join("surnames").join(url),
-            &page(surname, "../", body),
-            &mut stats,
+            &self.directory.join("index.html"),
+            &page(&self.report.title, "", index),
+            &mut self.stats,
         )?;
-    }
 
-    // Person pages.
-    for person in &report.people {
-        let Some(file) = person_pages.get(person.id.as_str()) else {
-            continue;
-        };
-        let mut body = String::new();
-        body.push_str("<article class=\"person\"><h1>");
-        body.push_str(&escape_html(&person.name));
-        body.push_str("</h1>");
-        if person.living {
-            let _ = write!(
-                body,
-                "<p class=\"living\">{}</p>",
-                tr("report.common.living")
-            );
-        } else {
-            body.push_str("<dl class=\"vitals\">");
-            push_vital(
-                &mut body,
-                tr("report.common.birth"),
-                &person.birth,
-                &person.birth_place,
-            );
-            push_vital(
-                &mut body,
-                tr("report.common.death"),
-                &person.death,
-                &person.death_place,
-            );
-            body.push_str("</dl>");
-            if !person.facts.is_empty() {
-                let _ = write!(
-                    body,
-                    "<section><h2>{}</h2><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
-                    tr("report.common.facts"),
-                    tr("report.common.fact"),
-                    tr("report.common.date"),
-                    tr("report.common.place"),
-                    tr("report.common.details")
-                );
-                for fact in &person.facts {
-                    body.push_str("<tr><td>");
-                    body.push_str(&escape_html(&fact.label));
-                    body.push_str("</td><td>");
-                    body.push_str(&escape_html(&fact.date));
-                    body.push_str("</td><td>");
-                    body.push_str(&escape_html(&fact.place));
-                    body.push_str("</td><td>");
-                    body.push_str(&escape_html(&fact.value));
-                    body.push_str("</td></tr>");
-                }
-                body.push_str("</tbody></table></section>");
-            }
-        }
-        relative_section(
-            &mut body,
-            tr("report.common.parents"),
-            &person.parents,
-            &person_pages,
-            "people/",
-        );
-        relative_section(
-            &mut body,
-            tr("report.common.spouses"),
-            &person.spouses,
-            &person_pages,
-            "people/",
-        );
-        relative_section(
-            &mut body,
-            tr("report.common.children"),
-            &person.children,
-            &person_pages,
-            "people/",
-        );
-        if !person.families.is_empty() {
-            let _ = write!(
-                body,
-                "<section><h2>{}</h2><ul>",
-                tr("report.common.families")
-            );
-            for family in &person.families {
-                body.push_str("<li>");
-                if let Some(file) = family_pages.get(family.id.as_str()) {
-                    body.push_str("<a href=\"../families/");
-                    body.push_str(file);
-                    body.push_str("\">");
-                    body.push_str(&escape_html(&family.name));
-                    body.push_str("</a>");
-                } else {
-                    body.push_str(&escape_html(&family.name));
-                }
-                body.push_str("</li>");
-            }
-            body.push_str("</ul></section>");
-        }
-        if !person.living
-            && let Some(notes) = &person.notes
-            && !notes.trim().is_empty()
-        {
-            let _ = write!(
-                body,
-                "<section class=\"notes\"><h2>{}</h2>",
-                tr("report.common.notes")
-            );
-            for paragraph in notes.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
-                body.push_str("<p>");
-                body.push_str(&escape_html(paragraph).replace('\n', "<br>"));
-                body.push_str("</p>");
-            }
-            body.push_str("</section>");
-        }
-        body.push_str("</article>");
-        write_page(
-            &directory.join("people").join(file),
-            &page(&person.name, "../", body),
-            &mut stats,
-        )?;
-    }
-
-    // Family pages.
-    for family in &report.families {
-        let Some(file) = family_pages.get(family.id.as_str()) else {
-            continue;
-        };
-        let mut body = String::new();
-        body.push_str("<h1>");
-        body.push_str(&escape_html(&family.label));
-        body.push_str("</h1><dl class=\"vitals\">");
-        if let Some(husband) = &family.husband {
-            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.husband"));
-            person_link(
-                &mut body,
-                &husband.id,
-                &husband.name,
-                &person_pages,
-                "../people/",
-            );
-            body.push_str("</dd></div>");
-        }
-        if let Some(wife) = &family.wife {
-            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.wife"));
-            person_link(&mut body, &wife.id, &wife.name, &person_pages, "../people/");
-            body.push_str("</dd></div>");
-        }
-        let marriage = event_cell(&family.marriage_date, &family.marriage_place);
-        if !marriage.is_empty() {
-            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.marriage"));
-            body.push_str(&escape_html(&marriage));
-            body.push_str("</dd></div>");
-        }
-        body.push_str("</dl>");
-        if !family.children.is_empty() {
-            let _ = write!(
-                body,
-                "<section><h2>{}</h2><ul>",
-                tr("report.common.children")
-            );
-            for child in &family.children {
+        // Surname pages.
+        for (surname, url) in &self.surname_pages {
+            let mut body = String::new();
+            body.push_str("<h1>");
+            body.push_str(&escape_html(surname));
+            body.push_str("</h1><ul>");
+            for person in &self.surnames[surname] {
                 body.push_str("<li>");
                 person_link(
                     &mut body,
-                    &child.id,
-                    &child.name,
-                    &person_pages,
-                    "../people/",
+                    &person.id,
+                    &person.name,
+                    &self.person_pages,
+                    "people/",
                 );
                 body.push_str("</li>");
             }
-            body.push_str("</ul></section>");
+            body.push_str("</ul>");
+            write_page(
+                &self.directory.join("surnames").join(url),
+                &page(surname, "../", body),
+                &mut self.stats,
+            )?;
         }
-        write_page(
-            &directory.join("families").join(file),
-            &page(&family.label, "../", body),
-            &mut stats,
-        )?;
-    }
 
-    // Places.
-    let mut place_index = String::new();
-    let _ = write!(place_index, "<h1>{}</h1><ul>", tr("report.website.places"));
-    for place in &report.places {
-        let Some(file) = place_pages.get(place.id.as_str()) else {
-            continue;
-        };
-        place_index.push_str("<li><a href=\"");
-        place_index.push_str(file);
-        place_index.push_str("\">");
-        place_index.push_str(&escape_html(&place.name));
-        place_index.push_str("</a> <span class=\"muted\">(");
-        place_index.push_str(&place.usages.len().to_string());
-        place_index.push_str(" events)</span></li>");
-
-        let mut body = String::new();
-        body.push_str("<h1>");
-        body.push_str(&escape_html(&place.name));
-        body.push_str("</h1>");
-        if !place.coordinates.is_empty() {
-            body.push_str("<p class=\"muted\">");
-            body.push_str(&escape_html(&place.coordinates));
-            body.push_str("</p>");
-        }
-        if let Some(notes) = &place.notes
-            && !notes.trim().is_empty()
-        {
-            body.push_str("<p>");
-            body.push_str(&escape_html(notes));
-            body.push_str("</p>");
-        }
-        if place.usages.is_empty() {
-            let _ = write!(
-                body,
-                "<p class=\"empty\">{}</p>",
-                tr("report.website.no_events")
-            );
-        } else {
-            let _ = write!(
-                body,
-                "<table><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
-                tr("report.common.event"),
-                tr("report.common.date"),
-                tr("report.common.person"),
-            );
-            for usage in &place.usages {
-                body.push_str("<tr><td>");
-                body.push_str(&escape_html(&usage.label));
-                body.push_str("</td><td>");
-                body.push_str(&escape_html(&usage.date));
-                body.push_str("</td><td>");
-                if let Some(person) = &usage.person {
-                    person_link(
-                        &mut body,
-                        &person.id,
-                        &person.name,
-                        &person_pages,
-                        "../people/",
+        // Person pages.
+        for person in &self.report.people {
+            let Some(file) = self.person_pages.get(person.id.as_str()) else {
+                continue;
+            };
+            let mut body = String::new();
+            body.push_str("<article class=\"person\"><h1>");
+            body.push_str(&escape_html(&person.name));
+            body.push_str("</h1>");
+            if person.living {
+                let _ = write!(
+                    body,
+                    "<p class=\"living\">{}</p>",
+                    tr("report.common.living")
+                );
+            } else {
+                body.push_str("<dl class=\"vitals\">");
+                push_vital(
+                    &mut body,
+                    tr("report.common.birth"),
+                    &person.birth,
+                    &person.birth_place,
+                );
+                push_vital(
+                    &mut body,
+                    tr("report.common.death"),
+                    &person.death,
+                    &person.death_place,
+                );
+                body.push_str("</dl>");
+                if !person.facts.is_empty() {
+                    let _ = write!(
+                        body,
+                        "<section><h2>{}</h2><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
+                        tr("report.common.facts"),
+                        tr("report.common.fact"),
+                        tr("report.common.date"),
+                        tr("report.common.place"),
+                        tr("report.common.details")
                     );
-                } else if let Some(family) = &usage.family {
-                    if let Some(file) = family_pages.get(family.id.as_str()) {
+                    for fact in &person.facts {
+                        body.push_str("<tr><td>");
+                        body.push_str(&escape_html(&fact.label));
+                        body.push_str("</td><td>");
+                        body.push_str(&escape_html(&fact.date));
+                        body.push_str("</td><td>");
+                        body.push_str(&escape_html(&fact.place));
+                        body.push_str("</td><td>");
+                        body.push_str(&escape_html(&fact.value));
+                        body.push_str("</td></tr>");
+                    }
+                    body.push_str("</tbody></table></section>");
+                }
+            }
+            relative_section(
+                &mut body,
+                tr("report.common.parents"),
+                &person.parents,
+                &self.person_pages,
+                "people/",
+            );
+            relative_section(
+                &mut body,
+                tr("report.common.spouses"),
+                &person.spouses,
+                &self.person_pages,
+                "people/",
+            );
+            relative_section(
+                &mut body,
+                tr("report.common.children"),
+                &person.children,
+                &self.person_pages,
+                "people/",
+            );
+            if !person.families.is_empty() {
+                let _ = write!(
+                    body,
+                    "<section><h2>{}</h2><ul>",
+                    tr("report.common.families")
+                );
+                for family in &person.families {
+                    body.push_str("<li>");
+                    if let Some(file) = self.family_pages.get(family.id.as_str()) {
                         body.push_str("<a href=\"../families/");
                         body.push_str(file);
                         body.push_str("\">");
@@ -553,246 +439,413 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
                     } else {
                         body.push_str(&escape_html(&family.name));
                     }
+                    body.push_str("</li>");
                 }
-                body.push_str("</td></tr>");
+                body.push_str("</ul></section>");
             }
-            body.push_str("</tbody></table>");
+            if !person.living
+                && let Some(notes) = &person.notes
+                && !notes.trim().is_empty()
+            {
+                let _ = write!(
+                    body,
+                    "<section class=\"notes\"><h2>{}</h2>",
+                    tr("report.common.notes")
+                );
+                for paragraph in notes.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+                    body.push_str("<p>");
+                    body.push_str(&escape_html(paragraph).replace('\n', "<br>"));
+                    body.push_str("</p>");
+                }
+                body.push_str("</section>");
+            }
+            body.push_str("</article>");
+            write_page(
+                &self.directory.join("people").join(file),
+                &page(&person.name, "../", body),
+                &mut self.stats,
+            )?;
         }
+
+        // Family pages.
+        for family in &self.report.families {
+            let Some(file) = self.family_pages.get(family.id.as_str()) else {
+                continue;
+            };
+            let mut body = String::new();
+            body.push_str("<h1>");
+            body.push_str(&escape_html(&family.label));
+            body.push_str("</h1><dl class=\"vitals\">");
+            if let Some(husband) = &family.husband {
+                let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.husband"));
+                person_link(
+                    &mut body,
+                    &husband.id,
+                    &husband.name,
+                    &self.person_pages,
+                    "../people/",
+                );
+                body.push_str("</dd></div>");
+            }
+            if let Some(wife) = &family.wife {
+                let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.wife"));
+                person_link(
+                    &mut body,
+                    &wife.id,
+                    &wife.name,
+                    &self.person_pages,
+                    "../people/",
+                );
+                body.push_str("</dd></div>");
+            }
+            let marriage = event_cell(&family.marriage_date, &family.marriage_place);
+            if !marriage.is_empty() {
+                let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.marriage"));
+                body.push_str(&escape_html(&marriage));
+                body.push_str("</dd></div>");
+            }
+            body.push_str("</dl>");
+            if !family.children.is_empty() {
+                let _ = write!(
+                    body,
+                    "<section><h2>{}</h2><ul>",
+                    tr("report.common.children")
+                );
+                for child in &family.children {
+                    body.push_str("<li>");
+                    person_link(
+                        &mut body,
+                        &child.id,
+                        &child.name,
+                        &self.person_pages,
+                        "../people/",
+                    );
+                    body.push_str("</li>");
+                }
+                body.push_str("</ul></section>");
+            }
+            write_page(
+                &self.directory.join("families").join(file),
+                &page(&family.label, "../", body),
+                &mut self.stats,
+            )?;
+        }
+
+        // Places.
+        let mut place_index = String::new();
+        let _ = write!(place_index, "<h1>{}</h1><ul>", tr("report.website.places"));
+        for place in &self.report.places {
+            let Some(file) = self.place_pages.get(place.id.as_str()) else {
+                continue;
+            };
+            place_index.push_str("<li><a href=\"");
+            place_index.push_str(file);
+            place_index.push_str("\">");
+            place_index.push_str(&escape_html(&place.name));
+            place_index.push_str("</a> <span class=\"muted\">(");
+            place_index.push_str(&place.usages.len().to_string());
+            place_index.push_str(" events)</span></li>");
+
+            let mut body = String::new();
+            body.push_str("<h1>");
+            body.push_str(&escape_html(&place.name));
+            body.push_str("</h1>");
+            if !place.coordinates.is_empty() {
+                body.push_str("<p class=\"muted\">");
+                body.push_str(&escape_html(&place.coordinates));
+                body.push_str("</p>");
+            }
+            if let Some(notes) = &place.notes
+                && !notes.trim().is_empty()
+            {
+                body.push_str("<p>");
+                body.push_str(&escape_html(notes));
+                body.push_str("</p>");
+            }
+            if place.usages.is_empty() {
+                let _ = write!(
+                    body,
+                    "<p class=\"empty\">{}</p>",
+                    tr("report.website.no_events")
+                );
+            } else {
+                let _ = write!(
+                    body,
+                    "<table><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
+                    tr("report.common.event"),
+                    tr("report.common.date"),
+                    tr("report.common.person"),
+                );
+                for usage in &place.usages {
+                    body.push_str("<tr><td>");
+                    body.push_str(&escape_html(&usage.label));
+                    body.push_str("</td><td>");
+                    body.push_str(&escape_html(&usage.date));
+                    body.push_str("</td><td>");
+                    if let Some(person) = &usage.person {
+                        person_link(
+                            &mut body,
+                            &person.id,
+                            &person.name,
+                            &self.person_pages,
+                            "../people/",
+                        );
+                    } else if let Some(family) = &usage.family {
+                        if let Some(file) = self.family_pages.get(family.id.as_str()) {
+                            body.push_str("<a href=\"../families/");
+                            body.push_str(file);
+                            body.push_str("\">");
+                            body.push_str(&escape_html(&family.name));
+                            body.push_str("</a>");
+                        } else {
+                            body.push_str(&escape_html(&family.name));
+                        }
+                    }
+                    body.push_str("</td></tr>");
+                }
+                body.push_str("</tbody></table>");
+            }
+            write_page(
+                &self.directory.join("places").join(file),
+                &page(&place.name, "../", body),
+                &mut self.stats,
+            )?;
+        }
+        place_index.push_str("</ul>");
         write_page(
-            &directory.join("places").join(file),
-            &page(&place.name, "../", body),
-            &mut stats,
+            &self.directory.join("places").join("index.html"),
+            &page(tr("report.website.places"), "../", place_index),
+            &mut self.stats,
         )?;
-    }
-    place_index.push_str("</ul>");
-    write_page(
-        &directory.join("places").join("index.html"),
-        &page(tr("report.website.places"), "../", place_index),
-        &mut stats,
-    )?;
 
-    // Sources.
-    let mut source_index = String::new();
-    let _ = write!(
-        source_index,
-        "<h1>{}</h1><ul>",
-        tr("report.website.sources")
-    );
-    for source in &report.sources {
-        let Some(file) = source_pages.get(source.id.as_str()) else {
-            continue;
-        };
-        source_index.push_str("<li><a href=\"");
-        source_index.push_str(file);
-        source_index.push_str("\">");
-        source_index.push_str(&escape_html(&source.title));
-        source_index.push_str("</a> <span class=\"muted\">(");
-        source_index.push_str(&source.citations.to_string());
-        source_index.push_str(" citations)</span></li>");
+        // Sources.
+        let mut source_index = String::new();
+        let _ = write!(
+            source_index,
+            "<h1>{}</h1><ul>",
+            tr("report.website.sources")
+        );
+        for source in &self.report.sources {
+            let Some(file) = self.source_pages.get(source.id.as_str()) else {
+                continue;
+            };
+            source_index.push_str("<li><a href=\"");
+            source_index.push_str(file);
+            source_index.push_str("\">");
+            source_index.push_str(&escape_html(&source.title));
+            source_index.push_str("</a> <span class=\"muted\">(");
+            source_index.push_str(&source.citations.to_string());
+            source_index.push_str(" citations)</span></li>");
 
-        let mut body = String::new();
-        body.push_str("<h1>");
-        body.push_str(&escape_html(&source.title));
-        body.push_str("</h1><dl class=\"vitals\">");
-        if !source.author.is_empty() {
-            let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.author"));
-            body.push_str(&escape_html(&source.author));
-            body.push_str("</dd></div>");
+            let mut body = String::new();
+            body.push_str("<h1>");
+            body.push_str(&escape_html(&source.title));
+            body.push_str("</h1><dl class=\"vitals\">");
+            if !source.author.is_empty() {
+                let _ = write!(body, "<div><dt>{}</dt><dd>", tr("report.common.author"));
+                body.push_str(&escape_html(&source.author));
+                body.push_str("</dd></div>");
+            }
+            if !source.publication.is_empty() {
+                let _ = write!(
+                    body,
+                    "<div><dt>{}</dt><dd>",
+                    tr("report.common.publication")
+                );
+                body.push_str(&escape_html(&source.publication));
+                body.push_str("</dd></div>");
+            }
+            if !source.repositories.is_empty() {
+                let _ = write!(
+                    body,
+                    "<div><dt>{}</dt><dd>",
+                    tr("report.common.repositories")
+                );
+                body.push_str(&escape_html(&source.repositories));
+                body.push_str("</dd></div>");
+            }
+            body.push_str("</dl>");
+            write_page(
+                &self.directory.join("sources").join(file),
+                &page(&source.title, "../", body),
+                &mut self.stats,
+            )?;
         }
-        if !source.publication.is_empty() {
-            let _ = write!(
-                body,
-                "<div><dt>{}</dt><dd>",
-                tr("report.common.publication")
-            );
-            body.push_str(&escape_html(&source.publication));
-            body.push_str("</dd></div>");
-        }
-        if !source.repositories.is_empty() {
-            let _ = write!(
-                body,
-                "<div><dt>{}</dt><dd>",
-                tr("report.common.repositories")
-            );
-            body.push_str(&escape_html(&source.repositories));
-            body.push_str("</dd></div>");
-        }
-        body.push_str("</dl>");
+        source_index.push_str("</ul>");
         write_page(
-            &directory.join("sources").join(file),
-            &page(&source.title, "../", body),
-            &mut stats,
+            &self.directory.join("sources").join("index.html"),
+            &page(tr("report.website.sources"), "../", source_index),
+            &mut self.stats,
         )?;
-    }
-    source_index.push_str("</ul>");
-    write_page(
-        &directory.join("sources").join("index.html"),
-        &page(tr("report.website.sources"), "../", source_index),
-        &mut stats,
-    )?;
 
-    // Repositories.
-    let mut repository_index = String::new();
-    let _ = write!(
-        repository_index,
-        "<h1>{}</h1><ul>",
-        tr("report.website.repositories")
-    );
-    for repository in &report.repositories {
-        let Some(file) = repository_pages.get(repository.id.as_str()) else {
-            continue;
-        };
-        repository_index.push_str("<li><a href=\"");
-        repository_index.push_str(file);
-        repository_index.push_str("\">");
-        repository_index.push_str(&escape_html(&repository.name));
-        repository_index.push_str("</a></li>");
+        // Repositories.
+        let mut repository_index = String::new();
+        let _ = write!(
+            repository_index,
+            "<h1>{}</h1><ul>",
+            tr("report.website.repositories")
+        );
+        for repository in &self.report.repositories {
+            let Some(file) = self.repository_pages.get(repository.id.as_str()) else {
+                continue;
+            };
+            repository_index.push_str("<li><a href=\"");
+            repository_index.push_str(file);
+            repository_index.push_str("\">");
+            repository_index.push_str(&escape_html(&repository.name));
+            repository_index.push_str("</a></li>");
 
-        let mut body = String::new();
-        body.push_str("<h1>");
-        body.push_str(&escape_html(&repository.name));
-        body.push_str("</h1>");
-        if !repository.address.is_empty() {
-            body.push_str("<p>");
-            body.push_str(&escape_html(&repository.address));
-            body.push_str("</p>");
+            let mut body = String::new();
+            body.push_str("<h1>");
+            body.push_str(&escape_html(&repository.name));
+            body.push_str("</h1>");
+            if !repository.address.is_empty() {
+                body.push_str("<p>");
+                body.push_str(&escape_html(&repository.address));
+                body.push_str("</p>");
+            }
+            if repository.source_titles.is_empty() {
+                let _ = write!(
+                    body,
+                    "<p class=\"empty\">{}</p>",
+                    tr("report.website.no_linked_sources")
+                );
+            } else {
+                let _ = write!(
+                    body,
+                    "<section><h2>{}</h2><ul>",
+                    tr("report.common.sources")
+                );
+                for title in &repository.source_titles {
+                    body.push_str("<li>");
+                    body.push_str(&escape_html(title));
+                    body.push_str("</li>");
+                }
+                body.push_str("</ul></section>");
+            }
+            write_page(
+                &self.directory.join("repositories").join(file),
+                &page(&repository.name, "../", body),
+                &mut self.stats,
+            )?;
         }
-        if repository.source_titles.is_empty() {
+        repository_index.push_str("</ul>");
+        write_page(
+            &self.directory.join("repositories").join("index.html"),
+            &page(tr("report.website.repositories"), "../", repository_index),
+            &mut self.stats,
+        )?;
+
+        // Media gallery.
+        let mut gallery = String::new();
+        let _ = write!(gallery, "<h1>{}</h1>", tr("report.website.media"));
+        let copied: Vec<(&SiteMedia, &String)> = self
+            .report
+            .media
+            .iter()
+            .zip(self.media_paths.iter())
+            .filter_map(|(media, path)| path.as_ref().map(|path| (media, path)))
+            .collect();
+        if copied.is_empty() {
             let _ = write!(
-                body,
+                gallery,
                 "<p class=\"empty\">{}</p>",
-                tr("report.website.no_linked_sources")
+                tr("report.common.no_media")
             );
         } else {
-            let _ = write!(
-                body,
-                "<section><h2>{}</h2><ul>",
-                tr("report.common.sources")
+            gallery.push_str("<div class=\"gallery\">");
+            for (media, path) in &copied {
+                gallery.push_str("<figure>");
+                if media.image {
+                    gallery.push_str("<img src=\"");
+                    gallery.push_str(&escape_html(path));
+                    gallery.push_str("\" alt=\"");
+                    gallery.push_str(&escape_html(&media.caption));
+                    gallery.push_str("\" loading=\"lazy\">");
+                } else {
+                    gallery.push_str("<a class=\"file\" href=\"");
+                    gallery.push_str(&escape_html(path));
+                    gallery.push_str("\">");
+                    gallery.push_str(&escape_html(&media.format));
+                    gallery.push_str("</a>");
+                }
+                gallery.push_str("<figcaption>");
+                gallery.push_str(&escape_html(if media.caption.is_empty() {
+                    path
+                } else {
+                    &media.caption
+                }));
+                gallery.push_str("</figcaption></figure>");
+            }
+            gallery.push_str("</div>");
+        }
+        write_page(
+            &self.directory.join("media").join("index.html"),
+            &page(tr("report.website.media"), "../", gallery),
+            &mut self.stats,
+        )?;
+
+        // Optional chart.
+        if let Some(chart) = &self.report.chart_svg {
+            let chart_page = format!(
+                "<h1>{}</h1><p><img class=\"chart\" src=\"pedigree.svg\" alt=\"{}\"></p>",
+                tr("report.website.pedigree_chart"),
+                tr("report.website.pedigree_chart"),
             );
-            for title in &repository.source_titles {
-                body.push_str("<li>");
-                body.push_str(&escape_html(title));
-                body.push_str("</li>");
-            }
-            body.push_str("</ul></section>");
+            write_page(
+                &self.directory.join("charts").join("index.html"),
+                &page(tr("report.website.pedigree_chart"), "../", chart_page),
+                &mut self.stats,
+            )?;
+            fs::write(
+                self.directory.join("charts").join("pedigree.svg"),
+                chart.as_bytes(),
+            )
+            .map_err(|error| error.to_string())?;
+            self.stats.bytes += chart.len();
         }
-        write_page(
-            &directory.join("repositories").join(file),
-            &page(&repository.name, "../", body),
-            &mut stats,
-        )?;
-    }
-    repository_index.push_str("</ul>");
-    write_page(
-        &directory.join("repositories").join("index.html"),
-        &page(tr("report.website.repositories"), "../", repository_index),
-        &mut stats,
-    )?;
 
-    // Media gallery.
-    let mut gallery = String::new();
-    let _ = write!(gallery, "<h1>{}</h1>", tr("report.website.media"));
-    let copied: Vec<(&SiteMedia, &String)> = report
-        .media
-        .iter()
-        .zip(media_paths.iter())
-        .filter_map(|(media, path)| path.as_ref().map(|path| (media, path)))
-        .collect();
-    if copied.is_empty() {
-        let _ = write!(
-            gallery,
-            "<p class=\"empty\">{}</p>",
-            tr("report.common.no_media")
-        );
-    } else {
-        gallery.push_str("<div class=\"gallery\">");
-        for (media, path) in &copied {
-            gallery.push_str("<figure>");
-            if media.image {
-                gallery.push_str("<img src=\"");
-                gallery.push_str(&escape_html(path));
-                gallery.push_str("\" alt=\"");
-                gallery.push_str(&escape_html(&media.caption));
-                gallery.push_str("\" loading=\"lazy\">");
-            } else {
-                gallery.push_str("<a class=\"file\" href=\"");
-                gallery.push_str(&escape_html(path));
-                gallery.push_str("\">");
-                gallery.push_str(&escape_html(&media.format));
-                gallery.push_str("</a>");
-            }
-            gallery.push_str("<figcaption>");
-            gallery.push_str(&escape_html(if media.caption.is_empty() {
-                path
-            } else {
-                &media.caption
-            }));
-            gallery.push_str("</figcaption></figure>");
-        }
-        gallery.push_str("</div>");
-    }
-    write_page(
-        &directory.join("media").join("index.html"),
-        &page(tr("report.website.media"), "../", gallery),
-        &mut stats,
-    )?;
-
-    // Optional chart.
-    if let Some(chart) = &report.chart_svg {
-        let chart_page = format!(
-            "<h1>{}</h1><p><img class=\"chart\" src=\"pedigree.svg\" alt=\"{}\"></p>",
-            tr("report.website.pedigree_chart"),
-            tr("report.website.pedigree_chart"),
-        );
-        write_page(
-            &directory.join("charts").join("index.html"),
-            &page(tr("report.website.pedigree_chart"), "../", chart_page),
-            &mut stats,
-        )?;
+        // Assets and search.
         fs::write(
-            directory.join("charts").join("pedigree.svg"),
-            chart.as_bytes(),
+            self.directory.join("assets").join("site.css"),
+            CSS.as_bytes(),
         )
         .map_err(|error| error.to_string())?;
-        stats.bytes += chart.len();
+        self.stats.bytes += CSS.len();
+        fs::write(
+            self.directory.join("assets").join("search.js"),
+            SEARCH_JS.as_bytes(),
+        )
+        .map_err(|error| error.to_string())?;
+        self.stats.bytes += SEARCH_JS.len();
+        let entries: Vec<serde_json::Value> = self
+            .report
+            .people
+            .iter()
+            .filter_map(|person| {
+                let url = self.person_pages.get(person.id.as_str())?;
+                let dates = if person.living {
+                    "Living".to_string()
+                } else {
+                    event_cell(&person.birth, &person.death)
+                };
+                Some(serde_json::json!({
+                    "name": person.name,
+                    "dates": dates,
+                    "url": format!("people/{url}"),
+                }))
+            })
+            .collect();
+        let data = format!(
+            "window.STEMMA_SEARCH = {};",
+            serde_json::to_string(&entries).map_err(|error| error.to_string())?
+        );
+        fs::write(self.directory.join("search-data.js"), data.as_bytes())
+            .map_err(|error| error.to_string())?;
+        self.stats.bytes += data.len();
+
+        Ok(self.stats)
     }
-
-    // Assets and search.
-    fs::write(directory.join("assets").join("site.css"), CSS.as_bytes())
-        .map_err(|error| error.to_string())?;
-    stats.bytes += CSS.len();
-    fs::write(
-        directory.join("assets").join("search.js"),
-        SEARCH_JS.as_bytes(),
-    )
-    .map_err(|error| error.to_string())?;
-    stats.bytes += SEARCH_JS.len();
-    let entries: Vec<serde_json::Value> = report
-        .people
-        .iter()
-        .filter_map(|person| {
-            let url = person_pages.get(person.id.as_str())?;
-            let dates = if person.living {
-                "Living".to_string()
-            } else {
-                event_cell(&person.birth, &person.death)
-            };
-            Some(serde_json::json!({
-                "name": person.name,
-                "dates": dates,
-                "url": format!("people/{url}"),
-            }))
-        })
-        .collect();
-    let data = format!(
-        "window.STEMMA_SEARCH = {};",
-        serde_json::to_string(&entries).map_err(|error| error.to_string())?
-    );
-    fs::write(directory.join("search-data.js"), data.as_bytes())
-        .map_err(|error| error.to_string())?;
-    stats.bytes += data.len();
-
-    Ok(stats)
 }
 
 fn write_page(path: &Path, html: &str, stats: &mut WebsiteStats) -> Result<(), String> {
