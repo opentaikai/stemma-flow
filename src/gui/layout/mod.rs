@@ -638,6 +638,15 @@ mod tests {
     }
 
     #[test]
+    fn unions_expose_parent_ids() {
+        let scene = build_scene(&fixture(), false);
+        assert_eq!(
+            union(&scene, "f1").parents,
+            vec!["i1".to_string(), "i2".to_string()]
+        );
+    }
+
+    #[test]
     fn polygamy_skips_the_crossing_spouse_bar() {
         // i1 has three spouses; the third marriage is not adjacent on the
         // chain, so its bar would cut across the nodes in between.

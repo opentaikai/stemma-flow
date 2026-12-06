@@ -357,6 +357,10 @@ fn build_unions(
         }
         unions.push(UnionGeom {
             family_id: family.id.clone(),
+            parents: [family.husband_id.clone(), family.wife_id.clone()]
+                .into_iter()
+                .flatten()
+                .collect(),
             spouse_line,
             union,
             trunk_y: parent_rank_y + NODE_H + TRUNK_TOP_MARGIN,

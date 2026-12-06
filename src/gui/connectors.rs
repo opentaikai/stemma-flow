@@ -66,7 +66,22 @@ impl ConnectorCache {
 /// child. Multi-rank child edges detour around intermediate node rows.
 /// Degenerate (zero-length) segments are skipped. Pure geometry,
 /// unit-tested without a UI.
+///
+/// Unrelated crossings get a small visual gap. Use
+/// [`build_continuous_segments`] for static reports that need continuous lines.
 pub fn build_segments(scene: &TreeScene) -> Vec<Segment> {
+    build_segments_with(scene, true)
+}
+
+/// Builds connector routes for static reports.
+///
+/// The routing matches [`build_segments`], but horizontal trunks stay
+/// continuous at unrelated crossings.
+pub fn build_continuous_segments(scene: &TreeScene) -> Vec<Segment> {
+    build_segments_with(scene, false)
+}
+
+fn build_segments_with(scene: &TreeScene, separate_crossings: bool) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut long_edges: Vec<(Pos2, f32, f32, &str)> = Vec::new();
     for union in &scene.unions {
@@ -133,7 +148,11 @@ pub fn build_segments(scene: &TreeScene) -> Vec<Segment> {
         let route = choose_long_route(scene, &segments, child_id, union, branch_y, anchor);
         segments.extend(route);
     }
-    separate_unrelated_crossings(segments)
+    if separate_crossings {
+        separate_unrelated_crossings(segments)
+    } else {
+        segments
+    }
 }
 
 /// Breaks horizontal trunks at interior crossings with vertical connectors.
@@ -456,6 +475,7 @@ mod tests {
     ) -> UnionGeom {
         UnionGeom {
             family_id: "f1".to_string(),
+            parents: Vec::new(),
             spouse_line,
             union,
             trunk_y,
@@ -471,6 +491,14 @@ mod tests {
 
     fn segments_of(unions: Vec<UnionGeom>) -> Vec<Segment> {
         build_segments(&TreeScene {
+            nodes: Vec::new(),
+            unions,
+            bounds: Rect::from_min_size(Pos2::ZERO, vec2(0.0, 0.0)),
+        })
+    }
+
+    fn continuous_segments_of(unions: Vec<UnionGeom>) -> Vec<Segment> {
+        build_continuous_segments(&TreeScene {
             nodes: Vec::new(),
             unions,
             bounds: Rect::from_min_size(Pos2::ZERO, vec2(0.0, 0.0)),
@@ -691,6 +719,35 @@ mod tests {
             segments.len()
         );
         assert!(!segments.is_empty());
+    }
+
+    #[test]
+    fn continuous_routing_keeps_crossing_trunks_whole() {
+        let unions = vec![
+            union(
+                None,
+                Pos2::new(50.0, 100.0),
+                200.0,
+                vec![Pos2::new(0.0, 300.0), Pos2::new(100.0, 300.0)],
+            ),
+            union(
+                None,
+                Pos2::new(50.0, 150.0),
+                250.0,
+                vec![Pos2::new(50.0, 350.0)],
+            ),
+        ];
+        let separated = segments_of(unions.clone());
+        let continuous = continuous_segments_of(unions);
+        let trunk = [Pos2::new(0.0, 200.0), Pos2::new(100.0, 200.0)];
+        assert!(
+            !separated.contains(&trunk),
+            "canvas routing splits the crossed trunk"
+        );
+        assert!(
+            continuous.contains(&trunk),
+            "report routing keeps the crossed trunk continuous"
+        );
     }
 
     #[test]

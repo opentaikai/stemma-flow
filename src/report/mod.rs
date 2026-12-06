@@ -5,6 +5,7 @@ pub mod ahnentafel_list;
 pub mod audit;
 pub mod book;
 pub mod calendar;
+mod chart_text;
 pub mod cleanup;
 pub mod descendant_list;
 pub mod family_group;

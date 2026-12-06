@@ -465,6 +465,7 @@ mod tests {
                 }],
                 unions: vec![crate::gui::layout::UnionGeom {
                     family_id: "f1".to_string(),
+                    parents: Vec::new(),
                     spouse_line: Some([Pos2::new(70.0, 56.0), Pos2::new(90.0, 56.0)]),
                     union: Pos2::new(80.0, 56.0),
                     trunk_y: 100.0,

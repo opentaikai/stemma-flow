@@ -177,6 +177,10 @@ impl<'a> LayoutBuilder<'a> {
                 .unwrap_or(0.0);
             unions.push(UnionGeom {
                 family_id: family.id.clone(),
+                parents: [family.husband_id.clone(), family.wife_id.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
                 spouse_line,
                 union,
                 trunk_y: self.trunk_y(family),
