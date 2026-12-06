@@ -1985,90 +1985,7 @@ impl<'conn> ImportSession<'conn> {
     ) -> Result<ImportReport, GedcomError> {
         self.parse_records(reader, base_dir, tree_base)?;
 
-        // Pass 2: resolve pointers into spouse slots and the child junction.
-        for family in &self.family_links {
-            if let Some(husband) = &family.husband {
-                match self.id_map.get(husband) {
-                    Some(uuid) => {
-                        self.tx.execute(
-                            "UPDATE families SET husband_id = ?1 WHERE id = ?2",
-                            params![uuid, family.id],
-                        )?;
-                    }
-                    None => self.report.warnings.push(format!(
-                        "dangling HUSB pointer {husband} on family {}",
-                        family.xref
-                    )),
-                }
-            }
-            if let Some(wife) = &family.wife {
-                match self.id_map.get(wife) {
-                    Some(uuid) => {
-                        self.tx.execute(
-                            "UPDATE families SET wife_id = ?1 WHERE id = ?2",
-                            params![uuid, family.id],
-                        )?;
-                    }
-                    None => self.report.warnings.push(format!(
-                        "dangling WIFE pointer {wife} on family {}",
-                        family.xref
-                    )),
-                }
-            }
-            for child in &family.children {
-                match self.id_map.get(child) {
-                    Some(uuid) => {
-                        let changed = self.tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![family.id, uuid],
-                    )?;
-                        self.report.child_links += changed;
-                    }
-                    None => self.report.warnings.push(format!(
-                        "dangling CHIL pointer {child} on family {}",
-                        family.xref
-                    )),
-                }
-            }
-        }
-
-        for person in &self.person_links {
-            for family in &person.famc {
-                match self.id_map.get(family) {
-                    Some(uuid) => {
-                        let changed = self.tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![uuid, person.id],
-                    )?;
-                        self.report.child_links += changed;
-                    }
-                    None => self
-                        .report
-                        .warnings
-                        .push(format!("dangling FAMC pointer {family} on {}", person.xref)),
-                }
-            }
-            for family in &person.fams {
-                let Some(uuid) = self.id_map.get(family) else {
-                    self.report
-                        .warnings
-                        .push(format!("dangling FAMS pointer {family} on {}", person.xref));
-                    continue;
-                };
-                // Fill an empty spouse slot only when SEX makes it unambiguous.
-                if person.gender == "M" {
-                    self.tx.execute(
-                        "UPDATE families SET husband_id = ?1 WHERE id = ?2 AND husband_id IS NULL",
-                        params![person.id, uuid],
-                    )?;
-                } else if person.gender == "F" {
-                    self.tx.execute(
-                        "UPDATE families SET wife_id = ?1 WHERE id = ?2 AND wife_id IS NULL",
-                        params![person.id, uuid],
-                    )?;
-                }
-            }
-        }
+        self.resolve_links()?;
 
         for participant in &self.pending_participants {
             let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
@@ -2287,6 +2204,94 @@ impl<'conn> ImportSession<'conn> {
         self.tx.commit()?;
         Ok(self.report)
     }
+    fn resolve_links(&mut self) -> Result<(), GedcomError> {
+        // Pass 2: resolve pointers into spouse slots and the child junction.
+        for family in &self.family_links {
+            if let Some(husband) = &family.husband {
+                match self.id_map.get(husband) {
+                    Some(uuid) => {
+                        self.tx.execute(
+                            "UPDATE families SET husband_id = ?1 WHERE id = ?2",
+                            params![uuid, family.id],
+                        )?;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling HUSB pointer {husband} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+            if let Some(wife) = &family.wife {
+                match self.id_map.get(wife) {
+                    Some(uuid) => {
+                        self.tx.execute(
+                            "UPDATE families SET wife_id = ?1 WHERE id = ?2",
+                            params![uuid, family.id],
+                        )?;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling WIFE pointer {wife} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+            for child in &family.children {
+                match self.id_map.get(child) {
+                    Some(uuid) => {
+                        let changed = self.tx.execute(
+                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+                        params![family.id, uuid],
+                    )?;
+                        self.report.child_links += changed;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling CHIL pointer {child} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+        }
+
+        for person in &self.person_links {
+            for family in &person.famc {
+                match self.id_map.get(family) {
+                    Some(uuid) => {
+                        let changed = self.tx.execute(
+                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+                        params![uuid, person.id],
+                    )?;
+                        self.report.child_links += changed;
+                    }
+                    None => self
+                        .report
+                        .warnings
+                        .push(format!("dangling FAMC pointer {family} on {}", person.xref)),
+                }
+            }
+            for family in &person.fams {
+                let Some(uuid) = self.id_map.get(family) else {
+                    self.report
+                        .warnings
+                        .push(format!("dangling FAMS pointer {family} on {}", person.xref));
+                    continue;
+                };
+                // Fill an empty spouse slot only when SEX makes it unambiguous.
+                if person.gender == "M" {
+                    self.tx.execute(
+                        "UPDATE families SET husband_id = ?1 WHERE id = ?2 AND husband_id IS NULL",
+                        params![person.id, uuid],
+                    )?;
+                } else if person.gender == "F" {
+                    self.tx.execute(
+                        "UPDATE families SET wife_id = ?1 WHERE id = ?2 AND wife_id IS NULL",
+                        params![person.id, uuid],
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn parse_records<R: BufRead>(
         &mut self,
         mut reader: RecordReader<R>,
