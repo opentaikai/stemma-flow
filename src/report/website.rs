@@ -522,8 +522,12 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
                 tr("report.website.no_events")
             );
         } else {
-            body.push_str(
-                "&format!(\"<table><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>\", tr(\"report.common.event\"), tr(\"report.common.date\"), tr(\"report.common.person\"))",
+            let _ = write!(
+                body,
+                "<table><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
+                tr("report.common.event"),
+                tr("report.common.date"),
+                tr("report.common.person"),
             );
             for usage in &place.usages {
                 body.push_str("<tr><td>");
@@ -735,14 +739,14 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
 
     // Optional chart.
     if let Some(chart) = &report.chart_svg {
-        let chart_page = "&format!(\"<h1>{}</h1><p><img class=\\\"chart\\\" src=\\\"pedigree.svg\\\" alt=\\\"{}\\\"></p>\", tr(\"report.website.pedigree_chart\"), tr(\"report.website.pedigree_chart\"))";
+        let chart_page = format!(
+            "<h1>{}</h1><p><img class=\"chart\" src=\"pedigree.svg\" alt=\"{}\"></p>",
+            tr("report.website.pedigree_chart"),
+            tr("report.website.pedigree_chart"),
+        );
         write_page(
             &directory.join("charts").join("index.html"),
-            &page(
-                tr("report.website.pedigree_chart"),
-                "../",
-                chart_page.to_string(),
-            ),
+            &page(tr("report.website.pedigree_chart"), "../", chart_page),
             &mut stats,
         )?;
         fs::write(
@@ -1116,11 +1120,23 @@ mod tests {
         assert!(!living.contains("2000"));
         assert!(dir.join("families/f0001.html").is_file());
         assert!(dir.join("places/pl0001.html").is_file());
+        let place = fs::read_to_string(dir.join("places/pl0001.html")).expect("place");
+        assert!(place.contains("<table>"));
+        assert!(place.contains("<th>Event</th>"));
+        assert!(place.contains("<th>Date</th>"));
+        assert!(place.contains("<th>Person</th>"));
+        assert!(place.contains("Birth"));
+        assert!(!place.contains("&format!"));
         assert!(dir.join("sources/s0001.html").is_file());
         assert!(dir.join("repositories/r0001.html").is_file());
         assert!(dir.join("surnames/s0001.html").is_file());
         assert!(dir.join("media/index.html").is_file());
         assert!(dir.join("charts/pedigree.svg").is_file());
+        let chart = fs::read_to_string(dir.join("charts/index.html")).expect("chart");
+        assert!(chart.contains("<img"));
+        assert!(chart.contains("pedigree.svg"));
+        assert!(chart.contains("Pedigree Chart"));
+        assert!(!chart.contains("&format!"));
         assert!(dir.join("assets/site.css").is_file());
         let search = fs::read_to_string(dir.join("search-data.js")).expect("search");
         assert!(search.contains("Ada King"));
