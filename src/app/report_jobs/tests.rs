@@ -412,6 +412,17 @@ fn kinds_and_default_names_cover_every_payload() {
 }
 
 #[test]
+fn payloads_cover_every_report_kind() {
+    let mut kinds: Vec<ReportKind> = payloads().into_iter().map(|(_, kind)| kind).collect();
+    kinds.sort_unstable();
+
+    let mut expected = ReportKind::ALL.to_vec();
+    expected.sort_unstable();
+
+    assert_eq!(kinds, expected);
+}
+
+#[test]
 fn individual_list_uses_plain_name_and_row_count() {
     let payload = ReportPayload::IndividualList(Box::new(individual_list(2)));
     assert_eq!(payload.count(), 2);
