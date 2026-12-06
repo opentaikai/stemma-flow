@@ -1,3 +1,96 @@
+## [0.3.0] - 2026-12-06
+
+### Bug Fixes
+
+- *(linux)* Check for xkbcommon before starting winit
+- *(linux)* Choose and validate the winit backend
+- *(gui)* Add path fallback for creating and opening trees
+- *(report)* Repair pedigree connector spans and card text
+- *(report)* Wrap long pedigree names onto two lines
+- *(report)* Hide pedigree places that do not fit
+- *(report)* Wrap pedigree names across three lines
+- *(report)* Abbreviate fan chart labels when space is short
+- *(report)* Wrap fan chart labels across lines
+- *(report)* Stop auto-opening exported reports
+- *(share)* Open output folders without blocking
+- *(window)* Reset wall chart when switching trees
+- *(report)* Render website place table and chart page
+- *(connectors)* Add continuous routing for report charts
+- *(report)* Use continuous routing for chart connectors
+- *(report)* Wrap long chart card names
+- *(report)* Route bow-tie connectors from card edges
+- *(report)* Size photo tree cards from content
+- *(report)* Print one calendar month per page
+- *(report)* Limit calendar preview to two columns
+
+### Documentation
+
+- Rebuild the README around installation and features
+- Add a contributing guide
+- Document Linux runtime libraries and XKB troubleshooting
+- Document Linux backend selection and Wayland libraries
+- Document native file dialog requirements
+- Document GEDCOM path fallback
+- *(gedcom)* Document the import session phase pipeline
+- *(report)* Document the website writer phases
+- *(app)* Document the report payload boundary
+
+### Features
+
+- *(gui)* Add GEDCOM import and export path prompts
+- *(report)* Add calendar page orientation
+
+### Miscellaneous Tasks
+
+- Add CHANGELOG
+
+### Refactor
+
+- *(window)* Extract report actions into reports module
+- *(window)* Reuse default report root selection
+- *(window)* Group report dialog state into ReportCenter
+- *(window)* Extract canvas state
+- *(window)* Extract inspector actions into their own module
+- *(window)* Group inspector state into InspectorState
+- *(window)* Extract tree session
+- *(app)* Split app.rs into concern modules
+- *(app)* Extract job runner state
+- *(app)* Extract tree context
+- *(app)* Narrow internal API to pub(crate)
+- *(app)* Extract non-report job steps
+- *(app)* Introduce report payload for job exports
+- *(app)* Collapse report completion events
+- *(inspector)* Bundle read-only panel data in InspectorContext
+- *(inspector)* Extract small panel sections
+- *(inspector)* Extract remaining large panel sections
+- *(inspector)* Split panel into submodules
+- *(gedcom)* Introduce ImportSession for GEDCOM imports
+- *(gedcom)* Extract record parsing from ImportSession
+- *(gedcom)* Extract pointer resolution from ImportSession
+- *(gedcom)* Extract participant writing from ImportSession
+- *(gedcom)* Extract source writing from ImportSession
+- *(gedcom)* Extract pending link writing from ImportSession
+- *(gedcom)* Extract transaction finish from ImportSession
+- *(gedcom)* Split record writers from parse_records
+- *(report)* Introduce SiteWriter for website export
+- *(report)* Extract website writer setup phases
+- *(report)* Extract website index and surname pages
+- *(report)* Extract website person pages
+- *(report)* Extract website family pages
+- *(report)* Extract website place pages
+- *(report)* Extract website source and repository pages
+- *(report)* Extract website gallery and chart pages
+- *(report)* Extract website asset and search phases
+- *(app)* Centralize background job submission
+- *(app)* Route report exports through a payload helper
+
+### Testing
+
+- *(app)* Cover report payload metadata
+- *(inspector)* Cover save gating and gender labels
+- *(file_prompt)* Make default path test hermetic
+- *(report)* Assert empty website has no chart output
+- *(app)* Cover every report kind in the payload table
 ## [0.2.0] - 2026-11-29
 
 ### Bug Fixes
