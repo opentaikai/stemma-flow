@@ -353,18 +353,7 @@ impl<'a> SiteWriter<'a> {
         Ok(())
     }
 
-    fn run(mut self) -> Result<WebsiteStats, String> {
-        self.prepare_directories()?;
-        self.build_page_maps();
-        self.copy_media();
-
-        self.write_index()?;
-        self.write_surnames()?;
-
-        let page =
-            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
-
-        // Person pages.
+    fn write_people(&mut self) -> Result<(), String> {
         for person in &self.report.people {
             let Some(file) = self.person_pages.get(person.id.as_str()) else {
                 continue;
@@ -479,10 +468,24 @@ impl<'a> SiteWriter<'a> {
             body.push_str("</article>");
             write_page(
                 &self.directory.join("people").join(file),
-                &page(&person.name, "../", body),
+                &site_page(&person.name, "../", self.report, body),
                 &mut self.stats,
             )?;
         }
+        Ok(())
+    }
+
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        self.prepare_directories()?;
+        self.build_page_maps();
+        self.copy_media();
+
+        self.write_index()?;
+        self.write_surnames()?;
+        self.write_people()?;
+
+        let page =
+            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
 
         // Family pages.
         for family in &self.report.families {
