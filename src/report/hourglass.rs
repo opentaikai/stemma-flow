@@ -221,33 +221,14 @@ fn transpose_point(point: Pos2) -> Pos2 {
 }
 
 fn connector_segments(report: &CombinedChartReport) -> Vec<(Pos2, Pos2)> {
-    let mut segments = Vec::new();
-    for union in &report.scene.unions {
-        let map = |point: Pos2| match report.mode {
-            CombinedChartMode::Hourglass => point,
-            CombinedChartMode::BowTie => transpose_point(point),
-        };
-        if let Some([left, right]) = union.spouse_line {
-            segments.push((map(left), map(right)));
-        }
-        let union_point = map(union.union);
-        let trunk = map(Pos2::new(union.union.x, union.trunk_y));
-        segments.push((union_point, trunk));
-        if union.children.is_empty() {
-            continue;
-        }
-        let xs: Vec<f32> = union.children.iter().map(|(_, point)| point.x).collect();
-        let left = xs.iter().copied().fold(f32::INFINITY, f32::min);
-        let right = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        segments.push((
-            map(Pos2::new(left, union.trunk_y)),
-            map(Pos2::new(right, union.trunk_y)),
-        ));
-        for (_, point) in &union.children {
-            segments.push((map(Pos2::new(point.x, union.trunk_y)), map(*point)));
-        }
-    }
-    segments
+    let map = |point: Pos2| match report.mode {
+        CombinedChartMode::Hourglass => point,
+        CombinedChartMode::BowTie => transpose_point(point),
+    };
+    crate::gui::connectors::build_continuous_segments(&report.scene)
+        .into_iter()
+        .map(|[from, to]| (map(from), map(to)))
+        .collect()
 }
 
 struct ChartView {
@@ -422,6 +403,34 @@ mod tests {
         assert!(html.contains("Family &amp; Friends"));
         assert!(html.contains("3 ancestor generations"));
         assert!(html.contains("3 descendant generations"));
+    }
+
+    #[test]
+    fn connectors_span_from_union_to_child() {
+        let chart = report(CombinedChartMode::Hourglass);
+        let union = &chart.scene.unions[0];
+        let child = union.children[0].1;
+        let segments = connector_segments(&chart);
+        assert!(
+            segments.iter().any(|(from, to)| {
+                (from.y - union.trunk_y).abs() < 0.01
+                    && (to.y - union.trunk_y).abs() < 0.01
+                    && from.x.min(to.x) <= union.union.x + 0.01
+                    && from.x.max(to.x) >= child.x - 0.01
+            }),
+            "branch must connect the union drop to the child: {segments:?}"
+        );
+    }
+
+    #[test]
+    fn bow_tie_connectors_are_transposed() {
+        let hourglass = connector_segments(&report(CombinedChartMode::Hourglass));
+        let bow_tie = connector_segments(&report(CombinedChartMode::BowTie));
+        let expected: Vec<(Pos2, Pos2)> = hourglass
+            .iter()
+            .map(|(from, to)| (transpose_point(*from), transpose_point(*to)))
+            .collect();
+        assert_eq!(bow_tie, expected);
     }
 
     #[test]

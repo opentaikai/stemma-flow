@@ -185,27 +185,8 @@ pub fn render_html(report: &WallChartReport) -> String {
         );
     }
     html.push_str("<g class=\"edges\">");
-    for union in &report.scene.unions {
-        if let Some([left, right]) = union.spouse_line {
-            html.push_str(&line(left, right));
-        }
-        html.push_str(&line(
-            union.union,
-            egui::Pos2::new(union.union.x, union.trunk_y),
-        ));
-        if union.children.is_empty() {
-            continue;
-        }
-        let xs: Vec<f32> = union.children.iter().map(|(_, point)| point.x).collect();
-        let left = xs.iter().copied().fold(f32::INFINITY, f32::min);
-        let right = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        html.push_str(&line(
-            egui::Pos2::new(left, union.trunk_y),
-            egui::Pos2::new(right, union.trunk_y),
-        ));
-        for (_, point) in &union.children {
-            html.push_str(&line(egui::Pos2::new(point.x, union.trunk_y), *point));
-        }
+    for [from, to] in crate::gui::connectors::build_continuous_segments(&report.scene) {
+        html.push_str(&line(from, to));
     }
     html.push_str("</g><g class=\"cards\">");
     for node in &report.scene.nodes {
@@ -409,6 +390,17 @@ mod tests {
         assert!(html.contains("Family &amp; Friends"));
         assert!(html.contains("@page { size: 594mm 420mm; margin: 8mm; }"));
         assert!(!html.contains("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn connectors_span_from_union_to_off_centre_child() {
+        let mut report = report(WallChartMode::Ancestors, None);
+        report.scene.unions[0].children = vec![("root".to_string(), Pos2::new(270.0, 100.0))];
+        let html = render_html(&report);
+        assert!(
+            html.contains("<line x1=\"170.0\" y1=\"180.0\" x2=\"270.0\" y2=\"180.0\" />"),
+            "{html}"
+        );
     }
 
     #[test]
