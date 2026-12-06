@@ -630,21 +630,7 @@ impl<'a> SiteWriter<'a> {
         Ok(())
     }
 
-    fn run(mut self) -> Result<WebsiteStats, String> {
-        self.prepare_directories()?;
-        self.build_page_maps();
-        self.copy_media();
-
-        self.write_index()?;
-        self.write_surnames()?;
-        self.write_people()?;
-        self.write_families()?;
-        self.write_places()?;
-
-        let page =
-            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
-
-        // Sources.
+    fn write_sources(&mut self) -> Result<(), String> {
         let mut source_index = String::new();
         let _ = write!(
             source_index,
@@ -693,18 +679,25 @@ impl<'a> SiteWriter<'a> {
             body.push_str("</dl>");
             write_page(
                 &self.directory.join("sources").join(file),
-                &page(&source.title, "../", body),
+                &site_page(&source.title, "../", self.report, body),
                 &mut self.stats,
             )?;
         }
         source_index.push_str("</ul>");
         write_page(
             &self.directory.join("sources").join("index.html"),
-            &page(tr("report.website.sources"), "../", source_index),
+            &site_page(
+                tr("report.website.sources"),
+                "../",
+                self.report,
+                source_index,
+            ),
             &mut self.stats,
         )?;
+        Ok(())
+    }
 
-        // Repositories.
+    fn write_repositories(&mut self) -> Result<(), String> {
         let mut repository_index = String::new();
         let _ = write!(
             repository_index,
@@ -751,16 +744,39 @@ impl<'a> SiteWriter<'a> {
             }
             write_page(
                 &self.directory.join("repositories").join(file),
-                &page(&repository.name, "../", body),
+                &site_page(&repository.name, "../", self.report, body),
                 &mut self.stats,
             )?;
         }
         repository_index.push_str("</ul>");
         write_page(
             &self.directory.join("repositories").join("index.html"),
-            &page(tr("report.website.repositories"), "../", repository_index),
+            &site_page(
+                tr("report.website.repositories"),
+                "../",
+                self.report,
+                repository_index,
+            ),
             &mut self.stats,
         )?;
+        Ok(())
+    }
+
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        self.prepare_directories()?;
+        self.build_page_maps();
+        self.copy_media();
+
+        self.write_index()?;
+        self.write_surnames()?;
+        self.write_people()?;
+        self.write_families()?;
+        self.write_places()?;
+        self.write_sources()?;
+        self.write_repositories()?;
+
+        let page =
+            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
 
         // Media gallery.
         let mut gallery = String::new();
