@@ -1277,7 +1277,7 @@ impl TreeWindow {
             return;
         }
         if let Some(event) = calendar_report_ui::show(ctx, &mut self.reports.calendar_report) {
-            match self.build_calendar_report(event.mode, event.year) {
+            match self.build_calendar_report(event.mode, event.year, event.orientation) {
                 Ok(report) => self.app.begin_calendar_report_export(report),
                 Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
             }
@@ -1288,10 +1288,11 @@ impl TreeWindow {
         &self,
         mode: crate::report::calendar::CalendarMode,
         year: i32,
+        orientation: crate::report::calendar::CalendarOrientation,
     ) -> Result<crate::report::calendar::CalendarReport, String> {
         let today = crate::model::date_calc::to_naive(&crate::model::date_calc::today())
             .ok_or_else(|| "today is out of range".to_string())?;
-        self.build_calendar_report_at(mode, year, today)
+        self.build_calendar_report_at(mode, year, today, orientation)
     }
 
     pub(super) fn build_calendar_report_at(
@@ -1299,6 +1300,7 @@ impl TreeWindow {
         mode: crate::report::calendar::CalendarMode,
         year: i32,
         today: chrono::NaiveDate,
+        orientation: crate::report::calendar::CalendarOrientation,
     ) -> Result<crate::report::calendar::CalendarReport, String> {
         use crate::model::calendar::{CalendarEventKind, upcoming};
         use crate::report::calendar::{CalendarEntry, CalendarMode};
@@ -1362,6 +1364,7 @@ impl TreeWindow {
             generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
             range_label,
             year: (mode == CalendarMode::Year).then_some(year),
+            orientation,
             entries,
             events: year_events,
         })

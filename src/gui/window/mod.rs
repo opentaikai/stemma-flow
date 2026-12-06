@@ -2704,7 +2704,7 @@ mod tests {
 
     #[test]
     fn builds_upcoming_birthday_report() {
-        use crate::report::calendar::CalendarMode;
+        use crate::report::calendar::{CalendarMode, CalendarOrientation};
         let db_file = temp_path("db");
         import_calendar(&db_file);
         let mut app = StemmaApp::new();
@@ -2713,7 +2713,12 @@ mod tests {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).expect("date");
 
         let report = window
-            .build_calendar_report_at(CalendarMode::Birthdays, 2026, today)
+            .build_calendar_report_at(
+                CalendarMode::Birthdays,
+                2026,
+                today,
+                CalendarOrientation::Portrait,
+            )
             .expect("birthday report");
         assert_eq!(report.mode, CalendarMode::Birthdays);
         assert!(report.year.is_none());
@@ -2743,7 +2748,7 @@ mod tests {
 
     #[test]
     fn builds_upcoming_anniversary_report() {
-        use crate::report::calendar::CalendarMode;
+        use crate::report::calendar::{CalendarMode, CalendarOrientation};
         let db_file = temp_path("db");
         import_calendar(&db_file);
         let mut app = StemmaApp::new();
@@ -2752,7 +2757,12 @@ mod tests {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).expect("date");
 
         let report = window
-            .build_calendar_report_at(CalendarMode::Anniversaries, 2026, today)
+            .build_calendar_report_at(
+                CalendarMode::Anniversaries,
+                2026,
+                today,
+                CalendarOrientation::Portrait,
+            )
             .expect("anniversary report");
         assert_eq!(report.entries.len(), 1);
         assert_eq!(report.entries[0].date, "5 JUN 2026");
@@ -2766,7 +2776,7 @@ mod tests {
     #[test]
     fn builds_year_calendar_and_skips_undated_events() {
         use crate::model::calendar::CalendarEventKind;
-        use crate::report::calendar::CalendarMode;
+        use crate::report::calendar::{CalendarMode, CalendarOrientation};
         let db_file = temp_path("db");
         import_calendar(&db_file);
         let mut app = StemmaApp::new();
@@ -2775,7 +2785,12 @@ mod tests {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).expect("date");
 
         let report = window
-            .build_calendar_report_at(CalendarMode::Year, 2026, today)
+            .build_calendar_report_at(
+                CalendarMode::Year,
+                2026,
+                today,
+                CalendarOrientation::Portrait,
+            )
             .expect("calendar report");
         assert_eq!(report.year, Some(2026));
         assert_eq!(
@@ -2800,12 +2815,22 @@ mod tests {
         );
 
         let past = window
-            .build_calendar_report_at(CalendarMode::Year, 1800, today)
+            .build_calendar_report_at(
+                CalendarMode::Year,
+                1800,
+                today,
+                CalendarOrientation::Portrait,
+            )
             .expect("calendar report");
         assert!(past.events.is_empty(), "future events are omitted");
 
         let mid = window
-            .build_calendar_report_at(CalendarMode::Year, 1850, today)
+            .build_calendar_report_at(
+                CalendarMode::Year,
+                1850,
+                today,
+                CalendarOrientation::Portrait,
+            )
             .expect("calendar report");
         assert!(
             mid.events

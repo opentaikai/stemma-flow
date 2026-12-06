@@ -8,6 +8,14 @@ use chrono::{Datelike, Months, NaiveDate};
 use crate::model::calendar::CalendarEvent;
 use crate::report::html::escape_html;
 
+/// Page orientation for a printable calendar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CalendarOrientation {
+    #[default]
+    Portrait,
+    Landscape,
+}
+
 /// Which calendar report is being rendered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CalendarMode {
@@ -45,6 +53,7 @@ pub struct CalendarReport {
     /// For example `Upcoming 12 months from 16 NOV 2026` or `Year 2026`.
     pub range_label: String,
     pub year: Option<i32>,
+    pub orientation: CalendarOrientation,
     pub entries: Vec<CalendarEntry>,
     pub events: Vec<CalendarEvent>,
 }
@@ -71,6 +80,7 @@ pub fn render_html(report: &CalendarReport) -> String {
     html.push_str(&escape_html(&report.tree_name));
     html.push_str("</title><style>");
     html.push_str(CSS);
+    html.push_str(&print_css(report.orientation));
     html.push_str("</style></head><body>");
     html.push_str("<div class=\"toolbar\"><button type=\"button\" onclick=\"window.print()\">Print</button><span>Print or save as PDF from the browser.</span></div>");
     html.push_str("<header><h1>");
@@ -264,7 +274,8 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
 th { color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
 td.name { font-weight: 600; }
-.months { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; background: none; border: none; padding: 0; }
+.months { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; background: none; border: none; padding: 0; }
+@media screen and (max-width: 1100px) { .months { grid-template-columns: 1fr; } }
 .month { background: white; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; page-break-inside: avoid; }
 .month th { text-align: center; padding: 2px; border: none; font-size: 10px; }
 .month td { padding: 2px; border: 1px solid #e2e8f0; width: 14.28%; height: 52px; }
@@ -273,8 +284,17 @@ td.name { font-weight: 600; }
 .month .event { font-size: 9px; line-height: 1.2; color: #1e293b; }
 .legend { display: flex; gap: 18px; color: #64748b; font-size: 12px; margin: 4px 0 14px; }
 .empty { color: #64748b; }
-@media print { .toolbar { display: none; } body { background: white; margin: 0; } main { border: none; padding: 0; border-radius: 0; } .months { grid-template-columns: repeat(3, 1fr); } .month { border-color: #bbb; } @page { size: landscape; margin: 8mm; } }
 "#;
+
+fn print_css(orientation: CalendarOrientation) -> String {
+    let page_size = match orientation {
+        CalendarOrientation::Portrait => "portrait",
+        CalendarOrientation::Landscape => "landscape",
+    };
+    format!(
+        "@media print {{ .toolbar {{ display: none; }} body {{ background: white; margin: 0; }} main {{ border: none; padding: 0; border-radius: 0; }} .months {{ display: block; }} .month {{ border-color: #bbb; break-inside: avoid; }} .month:not(:last-child) {{ break-after: page; page-break-after: always; }} @page {{ size: {page_size}; margin: 8mm; }} }}"
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -288,6 +308,7 @@ mod tests {
             generated_at: "now".to_string(),
             range_label: "Upcoming 12 months from 16 NOV 2026".to_string(),
             year: None,
+            orientation: CalendarOrientation::Portrait,
             entries: vec![CalendarEntry {
                 date: "12 JAN 2027".to_string(),
                 names: "Ada & King".to_string(),
@@ -305,6 +326,7 @@ mod tests {
             generated_at: "now".to_string(),
             range_label: "Year 2024".to_string(),
             year: Some(2024),
+            orientation: CalendarOrientation::Portrait,
             entries: Vec::new(),
             events: vec![
                 CalendarEvent {
@@ -358,6 +380,44 @@ mod tests {
         assert!(html.contains("m. Ada &amp; Bo (1838)"));
         assert!(html.contains("Mon"));
         assert!(html.contains("b. Birth"));
+    }
+
+    #[test]
+    fn year_calendar_preview_uses_two_columns_and_narrow_fallback() {
+        let html = render_html(&year_report());
+        assert!(
+            html.contains("grid-template-columns: repeat(2, minmax(0, 1fr))"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "@media screen and (max-width: 1100px) { .months { grid-template-columns: 1fr; } }"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("auto-fit"), "{html}");
+    }
+
+    #[test]
+    fn year_calendar_prints_one_month_per_page() {
+        let html = render_html(&year_report());
+        assert!(html.contains("size: portrait"), "{html}");
+        assert!(html.contains(".months { display: block; }"), "{html}");
+        assert!(html.contains("break-after: page"), "{html}");
+        assert!(html.contains("page-break-after: always"), "{html}");
+        assert!(!html.contains("repeat(3"), "{html}");
+    }
+
+    #[test]
+    fn orientation_controls_page_size() {
+        let mut report = year_report();
+        report.orientation = CalendarOrientation::Landscape;
+        let html = render_html(&report);
+        assert!(html.contains("size: landscape"), "{html}");
+
+        report.orientation = CalendarOrientation::Portrait;
+        let html = render_html(&report);
+        assert!(html.contains("size: portrait"), "{html}");
     }
 
     #[test]

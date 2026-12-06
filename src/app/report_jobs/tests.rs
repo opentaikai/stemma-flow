@@ -5,7 +5,7 @@ use crate::model::print_profile::ReportKind;
 use crate::report::administrative::AdministrativeReport;
 use crate::report::ahnentafel_list::AhnentafelListReport;
 use crate::report::book::BookReport;
-use crate::report::calendar::{CalendarEntry, CalendarMode, CalendarReport};
+use crate::report::calendar::{CalendarEntry, CalendarMode, CalendarOrientation, CalendarReport};
 use crate::report::cleanup::CleanupReport;
 use crate::report::descendant_list::{DescendantListMode, DescendantListReport};
 use crate::report::family_group::FamilyGroupSheetReport;
@@ -186,6 +186,7 @@ fn calendar(
         generated_at: text("now"),
         range_label: String::new(),
         year,
+        orientation: CalendarOrientation::Portrait,
         entries: vec![
             CalendarEntry {
                 date: text("1 JAN"),
