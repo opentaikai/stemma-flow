@@ -762,23 +762,7 @@ impl<'a> SiteWriter<'a> {
         Ok(())
     }
 
-    fn run(mut self) -> Result<WebsiteStats, String> {
-        self.prepare_directories()?;
-        self.build_page_maps();
-        self.copy_media();
-
-        self.write_index()?;
-        self.write_surnames()?;
-        self.write_people()?;
-        self.write_families()?;
-        self.write_places()?;
-        self.write_sources()?;
-        self.write_repositories()?;
-
-        let page =
-            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
-
-        // Media gallery.
+    fn write_gallery(&mut self) -> Result<(), String> {
         let mut gallery = String::new();
         let _ = write!(gallery, "<h1>{}</h1>", tr("report.website.media"));
         let copied: Vec<(&SiteMedia, &String)> = self
@@ -823,11 +807,13 @@ impl<'a> SiteWriter<'a> {
         }
         write_page(
             &self.directory.join("media").join("index.html"),
-            &page(tr("report.website.media"), "../", gallery),
+            &site_page(tr("report.website.media"), "../", self.report, gallery),
             &mut self.stats,
         )?;
+        Ok(())
+    }
 
-        // Optional chart.
+    fn write_chart(&mut self) -> Result<(), String> {
         if let Some(chart) = &self.report.chart_svg {
             let chart_page = format!(
                 "<h1>{}</h1><p><img class=\"chart\" src=\"pedigree.svg\" alt=\"{}\"></p>",
@@ -836,7 +822,12 @@ impl<'a> SiteWriter<'a> {
             );
             write_page(
                 &self.directory.join("charts").join("index.html"),
-                &page(tr("report.website.pedigree_chart"), "../", chart_page),
+                &site_page(
+                    tr("report.website.pedigree_chart"),
+                    "../",
+                    self.report,
+                    chart_page,
+                ),
                 &mut self.stats,
             )?;
             fs::write(
@@ -846,6 +837,23 @@ impl<'a> SiteWriter<'a> {
             .map_err(|error| error.to_string())?;
             self.stats.bytes += chart.len();
         }
+        Ok(())
+    }
+
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        self.prepare_directories()?;
+        self.build_page_maps();
+        self.copy_media();
+
+        self.write_index()?;
+        self.write_surnames()?;
+        self.write_people()?;
+        self.write_families()?;
+        self.write_places()?;
+        self.write_sources()?;
+        self.write_repositories()?;
+        self.write_gallery()?;
+        self.write_chart()?;
 
         // Assets and search.
         fs::write(
