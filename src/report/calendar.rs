@@ -274,7 +274,8 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
 th { color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
 td.name { font-weight: 600; }
-.months { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; background: none; border: none; padding: 0; }
+.months { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; background: none; border: none; padding: 0; }
+@media screen and (max-width: 1100px) { .months { grid-template-columns: 1fr; } }
 .month { background: white; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; page-break-inside: avoid; }
 .month th { text-align: center; padding: 2px; border: none; font-size: 10px; }
 .month td { padding: 2px; border: 1px solid #e2e8f0; width: 14.28%; height: 52px; }
@@ -379,6 +380,22 @@ mod tests {
         assert!(html.contains("m. Ada &amp; Bo (1838)"));
         assert!(html.contains("Mon"));
         assert!(html.contains("b. Birth"));
+    }
+
+    #[test]
+    fn year_calendar_preview_uses_two_columns_and_narrow_fallback() {
+        let html = render_html(&year_report());
+        assert!(
+            html.contains("grid-template-columns: repeat(2, minmax(0, 1fr))"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "@media screen and (max-width: 1100px) { .months { grid-template-columns: 1fr; } }"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("auto-fit"), "{html}");
     }
 
     #[test]
