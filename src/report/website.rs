@@ -132,7 +132,12 @@ pub fn write_site(directory: &Path, report: &WebsiteReport) -> Result<WebsiteSta
     SiteWriter::new(directory, report).run()
 }
 
-/// Writes a static family website, carrying page maps and statistics between phases.
+/// Writes a static family website in a single synchronous pass.
+///
+/// Directories and page maps are prepared first, then the index and surname
+/// pages, entity pages, gallery and chart, and finally the shared assets and
+/// search data. Page maps and statistics are kept between phases so links can
+/// point at files before those files are written.
 struct SiteWriter<'a> {
     directory: &'a Path,
     report: &'a WebsiteReport,
@@ -1307,9 +1312,11 @@ mod tests {
             media: Vec::new(),
             chart_svg: None,
         };
-        write_site(&dir, &report).expect("site");
+        let stats = write_site(&dir, &report).expect("site");
         assert!(dir.join("index.html").is_file());
         assert!(dir.join("assets/site.css").is_file());
+        assert!(!dir.join("charts").exists());
+        assert_eq!(stats.media, 0);
         let index = fs::read_to_string(dir.join("index.html")).expect("index");
         assert!(index.contains("0 people"));
         let _ = fs::remove_dir_all(dir);
