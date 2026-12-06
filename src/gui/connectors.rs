@@ -475,6 +475,7 @@ mod tests {
     ) -> UnionGeom {
         UnionGeom {
             family_id: "f1".to_string(),
+            parents: Vec::new(),
             spouse_line,
             union,
             trunk_y,

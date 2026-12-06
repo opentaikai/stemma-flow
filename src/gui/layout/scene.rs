@@ -18,6 +18,8 @@ pub struct NodeGeom {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnionGeom {
     pub family_id: String,
+    /// Placed parent IDs for this union.
+    pub parents: Vec<String>,
     /// Horizontal bar between the spouses, when both are placed.
     pub spouse_line: Option<[Pos2; 2]>,
     /// Where the drop line to the children starts.

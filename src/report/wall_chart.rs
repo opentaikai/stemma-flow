@@ -357,6 +357,7 @@ mod tests {
                 ],
                 unions: vec![UnionGeom {
                     family_id: "f1".to_string(),
+                    parents: Vec::new(),
                     spouse_line: Some([Pos2::new(70.0, 56.0), Pos2::new(100.0, 56.0)]),
                     union: Pos2::new(170.0, 128.0),
                     trunk_y: 180.0,
