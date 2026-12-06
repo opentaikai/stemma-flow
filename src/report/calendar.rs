@@ -8,6 +8,14 @@ use chrono::{Datelike, Months, NaiveDate};
 use crate::model::calendar::CalendarEvent;
 use crate::report::html::escape_html;
 
+/// Page orientation for a printable calendar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CalendarOrientation {
+    #[default]
+    Portrait,
+    Landscape,
+}
+
 /// Which calendar report is being rendered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CalendarMode {
@@ -45,6 +53,7 @@ pub struct CalendarReport {
     /// For example `Upcoming 12 months from 16 NOV 2026` or `Year 2026`.
     pub range_label: String,
     pub year: Option<i32>,
+    pub orientation: CalendarOrientation,
     pub entries: Vec<CalendarEntry>,
     pub events: Vec<CalendarEvent>,
 }
@@ -288,6 +297,7 @@ mod tests {
             generated_at: "now".to_string(),
             range_label: "Upcoming 12 months from 16 NOV 2026".to_string(),
             year: None,
+            orientation: CalendarOrientation::Portrait,
             entries: vec![CalendarEntry {
                 date: "12 JAN 2027".to_string(),
                 names: "Ada & King".to_string(),
@@ -305,6 +315,7 @@ mod tests {
             generated_at: "now".to_string(),
             range_label: "Year 2024".to_string(),
             year: Some(2024),
+            orientation: CalendarOrientation::Portrait,
             entries: Vec::new(),
             events: vec![
                 CalendarEvent {

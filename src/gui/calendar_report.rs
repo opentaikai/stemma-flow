@@ -5,7 +5,7 @@ use crate::i18n::tr;
 use egui::{Context, RichText, Window};
 
 use crate::model::date_calc;
-use crate::report::calendar::CalendarMode;
+use crate::report::calendar::{CalendarMode, CalendarOrientation};
 
 /// State owned by the calendar report dialog.
 #[derive(Debug, Clone)]
@@ -13,6 +13,7 @@ pub struct CalendarReportState {
     pub open: bool,
     pub mode: CalendarMode,
     pub year: i32,
+    pub orientation: CalendarOrientation,
 }
 
 impl Default for CalendarReportState {
@@ -21,6 +22,7 @@ impl Default for CalendarReportState {
             open: false,
             mode: CalendarMode::Birthdays,
             year: date_calc::today().year,
+            orientation: CalendarOrientation::Portrait,
         }
     }
 }
@@ -36,6 +38,7 @@ impl CalendarReportState {
 pub struct CalendarReportEvent {
     pub mode: CalendarMode,
     pub year: i32,
+    pub orientation: CalendarOrientation,
 }
 
 /// Draws the calendar report options window.
@@ -106,6 +109,19 @@ pub fn show(ctx: &Context, state: &mut CalendarReportState) -> Option<CalendarRe
                 }
             }
             ui.horizontal(|ui| {
+                ui.label(tr("common.orientation"));
+                ui.selectable_value(
+                    &mut state.orientation,
+                    CalendarOrientation::Portrait,
+                    tr("report_dialog.portrait"),
+                );
+                ui.selectable_value(
+                    &mut state.orientation,
+                    CalendarOrientation::Landscape,
+                    tr("report_dialog.landscape"),
+                );
+            });
+            ui.horizontal(|ui| {
                 if ui
                     .add(egui::Button::new(
                         RichText::new(tr("common.export")).strong(),
@@ -116,6 +132,7 @@ pub fn show(ctx: &Context, state: &mut CalendarReportState) -> Option<CalendarRe
                     event = Some(CalendarReportEvent {
                         mode: state.mode,
                         year: state.year,
+                        orientation: state.orientation,
                     });
                 }
                 if ui.button(tr("common.cancel")).clicked() {
@@ -148,5 +165,6 @@ mod tests {
         assert!(state.open);
         assert_eq!(state.mode, CalendarMode::Birthdays);
         assert_eq!(state.year, expected_year);
+        assert_eq!(state.orientation, CalendarOrientation::Portrait);
     }
 }
