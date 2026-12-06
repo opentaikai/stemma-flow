@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use crate::db::facts::FactLookup;
@@ -1929,6 +1929,756 @@ pub fn import_gedcom_with_base<R: BufRead>(
 
 /// Imports GEDCOM, resolving media against `base_dir` and storing paths
 /// relative to `tree_base` when possible.
+/// Working state for one GEDCOM import transaction.
+struct ImportSession<'conn> {
+    tx: Transaction<'conn>,
+    report: ImportReport,
+    id_map: HashMap<String, String>,
+    person_links: Vec<PersonLinks>,
+    family_links: Vec<FamilyLinks>,
+    sour_meta: HashMap<String, SourRecord>,
+    sour_order: Vec<String>,
+    repo_ids: HashMap<String, String>,
+    pending_citations: Vec<PendingCitation>,
+    pending_participants: Vec<PendingParticipant>,
+    pending_associations: Vec<PendingAssociation>,
+    media_ids: HashMap<String, Vec<String>>,
+    shared_notes: HashMap<String, String>,
+    pending_shared_notes: Vec<(String, String)>,
+    pending_media: Vec<PendingMedia>,
+    pending_event_associations: Vec<PendingEventAssociation>,
+    task_ids: HashMap<String, String>,
+    pending_task_links: Vec<PendingTaskLink>,
+    pending_group_members: Vec<PendingGroupMember>,
+}
+
+impl<'conn> ImportSession<'conn> {
+    fn new(tx: Transaction<'conn>) -> Self {
+        Self {
+            tx,
+            report: ImportReport::default(),
+            id_map: HashMap::new(),
+            person_links: Vec::new(),
+            family_links: Vec::new(),
+            sour_meta: HashMap::new(),
+            sour_order: Vec::new(),
+            repo_ids: HashMap::new(),
+            pending_citations: Vec::new(),
+            pending_participants: Vec::new(),
+            pending_associations: Vec::new(),
+            media_ids: HashMap::new(),
+            shared_notes: HashMap::new(),
+            pending_shared_notes: Vec::new(),
+            pending_media: Vec::new(),
+            pending_event_associations: Vec::new(),
+            task_ids: HashMap::new(),
+            pending_task_links: Vec::new(),
+            pending_group_members: Vec::new(),
+        }
+    }
+
+    fn run<R: BufRead>(
+        mut self,
+        mut reader: RecordReader<R>,
+        base_dir: Option<&Path>,
+        tree_base: Option<&Path>,
+    ) -> Result<ImportReport, GedcomError> {
+        let mut inline_sources: HashMap<String, String> = HashMap::new();
+        let mut place_cache: HashMap<String, String> = HashMap::new();
+
+        // Pass 1: stream records into the tables, recording xref -> UUID mappings.
+        while let Some(record) = reader.next_record()? {
+            match record {
+                Record::Indi(indi) => {
+                    if self.id_map.contains_key(&indi.xref) {
+                        let message = format!("duplicate INDI {} skipped", indi.xref);
+                        self.report.warnings.push(message);
+                        continue;
+                    }
+                    let id = Uuid::new_v4().to_string();
+                    self.tx.execute(
+                        "INSERT INTO people
+                     (id, given_name, middle_name, surname, nickname, name_prefix,
+                      name_suffix, gender, private)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![
+                            id,
+                            indi.given_name,
+                            indi.middle_name,
+                            indi.surname,
+                            indi.nickname,
+                            indi.name_prefix,
+                            indi.name_suffix,
+                            indi.gender,
+                            indi.private as i64
+                        ],
+                    )?;
+                    insert_notes(
+                        &self.tx,
+                        "person_id",
+                        &id,
+                        &indi.notes,
+                        &mut self.pending_shared_notes,
+                    )?;
+                    collect_media(
+                        &self.tx,
+                        &indi.media,
+                        MediaOwner::Person(id.clone()),
+                        &self.media_ids,
+                        &mut self.pending_media,
+                        &mut self.pending_task_links,
+                        base_dir,
+                        tree_base,
+                        &mut self.report,
+                    )?;
+                    collect_task_refs(
+                        &indi.tasks,
+                        TaskOwner::Person(id.clone()),
+                        &mut self.pending_task_links,
+                    );
+                    self.report.people += 1;
+                    for association in &indi.associations {
+                        self.pending_associations.push(PendingAssociation {
+                            person_id: id.clone(),
+                            xref: association.xref.clone(),
+                            relationship: association.relationship.clone(),
+                        });
+                    }
+                    for (index, name) in indi.alternate_names.iter().enumerate() {
+                        self.tx.execute(
+                            "INSERT INTO alternate_names
+                         (id, person_id, name_type, prefix, given_name, middle_name,
+                          surname, suffix, nickname, sort_order)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                            params![
+                                Uuid::new_v4().to_string(),
+                                id,
+                                name.name_type.as_deref().unwrap_or("aka"),
+                                name.prefix,
+                                name.given_name,
+                                name.middle_name,
+                                name.surname,
+                                name.suffix,
+                                name.nickname,
+                                index as i64
+                            ],
+                        )?;
+                    }
+                    for event in &indi.events {
+                        let event_id = insert_event(
+                            &self.tx,
+                            event,
+                            Some(&id),
+                            None,
+                            &mut self.pending_shared_notes,
+                            &mut self.report,
+                            &mut place_cache,
+                        )?;
+                        for association in &event.associations {
+                            self.pending_event_associations
+                                .push(PendingEventAssociation {
+                                    event_id: event_id.clone(),
+                                    xref: association.xref.clone(),
+                                    relationship: association.relationship.clone(),
+                                });
+                        }
+                        collect_media(
+                            &self.tx,
+                            &event.media,
+                            MediaOwner::Event(event_id.clone()),
+                            &self.media_ids,
+                            &mut self.pending_media,
+                            &mut self.pending_task_links,
+                            base_dir,
+                            tree_base,
+                            &mut self.report,
+                        )?;
+                        collect_task_refs(
+                            &event.tasks,
+                            TaskOwner::Event(event_id.clone()),
+                            &mut self.pending_task_links,
+                        );
+                        collect_participants(event, &event_id, &mut self.pending_participants);
+                        collect_source_refs(
+                            &self.tx,
+                            event,
+                            &event_id,
+                            &mut self.report,
+                            &mut self.pending_citations,
+                            &mut inline_sources,
+                            &mut self.pending_shared_notes,
+                            &mut self.pending_media,
+                            &mut self.pending_task_links,
+                        )?;
+                    }
+                    self.id_map.insert(indi.xref.clone(), id.clone());
+                    self.person_links.push(PersonLinks {
+                        id,
+                        xref: indi.xref,
+                        gender: indi.gender,
+                        famc: indi.famc,
+                        fams: indi.fams,
+                    });
+                }
+                Record::Fam(fam) => {
+                    if self.id_map.contains_key(&fam.xref) {
+                        let message = format!("duplicate FAM {} skipped", fam.xref);
+                        self.report.warnings.push(message);
+                        continue;
+                    }
+                    let id = Uuid::new_v4().to_string();
+                    self.tx
+                        .execute("INSERT INTO families (id) VALUES (?1)", [&id])?;
+                    insert_notes(
+                        &self.tx,
+                        "family_id",
+                        &id,
+                        &fam.notes,
+                        &mut self.pending_shared_notes,
+                    )?;
+                    collect_media(
+                        &self.tx,
+                        &fam.media,
+                        MediaOwner::Family(id.clone()),
+                        &self.media_ids,
+                        &mut self.pending_media,
+                        &mut self.pending_task_links,
+                        base_dir,
+                        tree_base,
+                        &mut self.report,
+                    )?;
+                    collect_task_refs(
+                        &fam.tasks,
+                        TaskOwner::Family(id.clone()),
+                        &mut self.pending_task_links,
+                    );
+                    self.report.families += 1;
+                    for event in &fam.events {
+                        let event_id = insert_event(
+                            &self.tx,
+                            event,
+                            None,
+                            Some(&id),
+                            &mut self.pending_shared_notes,
+                            &mut self.report,
+                            &mut place_cache,
+                        )?;
+                        for association in &event.associations {
+                            self.pending_event_associations
+                                .push(PendingEventAssociation {
+                                    event_id: event_id.clone(),
+                                    xref: association.xref.clone(),
+                                    relationship: association.relationship.clone(),
+                                });
+                        }
+                        collect_media(
+                            &self.tx,
+                            &event.media,
+                            MediaOwner::Event(event_id.clone()),
+                            &self.media_ids,
+                            &mut self.pending_media,
+                            &mut self.pending_task_links,
+                            base_dir,
+                            tree_base,
+                            &mut self.report,
+                        )?;
+                        collect_task_refs(
+                            &event.tasks,
+                            TaskOwner::Event(event_id.clone()),
+                            &mut self.pending_task_links,
+                        );
+                        collect_participants(event, &event_id, &mut self.pending_participants);
+                        collect_source_refs(
+                            &self.tx,
+                            event,
+                            &event_id,
+                            &mut self.report,
+                            &mut self.pending_citations,
+                            &mut inline_sources,
+                            &mut self.pending_shared_notes,
+                            &mut self.pending_media,
+                            &mut self.pending_task_links,
+                        )?;
+                    }
+                    self.id_map.insert(fam.xref.clone(), id.clone());
+                    self.family_links.push(FamilyLinks {
+                        id,
+                        xref: fam.xref,
+                        husband: fam.husband,
+                        wife: fam.wife,
+                        children: fam.children,
+                    });
+                }
+                Record::Note(note) => {
+                    if self.shared_notes.contains_key(&note.xref) {
+                        self.report
+                            .warnings
+                            .push(format!("duplicate NOTE {} skipped", note.xref));
+                        continue;
+                    }
+                    self.shared_notes.insert(note.xref, note.body);
+                }
+                Record::Media(media) => {
+                    if self.media_ids.contains_key(&media.xref) {
+                        self.report
+                            .warnings
+                            .push(format!("duplicate OBJE {} skipped", media.xref));
+                        continue;
+                    }
+                    let mut ids = Vec::new();
+                    for parsed in &media.media {
+                        if let Some(id) =
+                            insert_media(&self.tx, parsed, base_dir, tree_base, &mut self.report)?
+                        {
+                            for xref in &parsed.tasks {
+                                self.pending_task_links.push(PendingTaskLink {
+                                    owner: TaskOwner::Media(id.clone()),
+                                    xref: xref.clone(),
+                                });
+                            }
+                            ids.push(id);
+                        }
+                    }
+                    self.media_ids.insert(media.xref, ids);
+                }
+                Record::Task(task) => {
+                    if self.task_ids.contains_key(&task.xref) {
+                        self.report
+                            .warnings
+                            .push(format!("duplicate _TASK {} skipped", task.xref));
+                        continue;
+                    }
+                    let id = Uuid::new_v4().to_string();
+                    let title = task.title.trim();
+                    if title.is_empty() {
+                        self.report
+                            .warnings
+                            .push(format!("_TASK {} without TITL skipped", task.xref));
+                        continue;
+                    }
+                    let status = if task.status == "done" {
+                        "done"
+                    } else {
+                        "open"
+                    };
+                    self.tx.execute(
+                        "INSERT INTO tasks
+                     (id, title, description, status, priority, folder, due_date, completed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        params![
+                            id,
+                            title,
+                            optional_payload(&task.description),
+                            status,
+                            task.priority,
+                            optional_payload(&task.folder),
+                            optional_payload(&task.due_date),
+                            optional_payload(&task.completed_at)
+                        ],
+                    )?;
+                    self.task_ids.insert(task.xref, id);
+                }
+                Record::Group(group) => {
+                    let id = Uuid::new_v4().to_string();
+                    let name = group.name.trim();
+                    if name.is_empty() {
+                        self.report
+                            .warnings
+                            .push(format!("_GROUP {} without NAME skipped", group.xref));
+                        continue;
+                    }
+                    if self.tx.execute(
+                        "INSERT OR IGNORE INTO groups (id, name, description) VALUES (?1, ?2, ?3)",
+                        params![id, name, optional_payload(&group.description)],
+                    )? == 0
+                    {
+                        self.report
+                            .warnings
+                            .push(format!("duplicate group name {} skipped", name));
+                        continue;
+                    }
+                    for member in &group.members {
+                        self.pending_group_members.push(PendingGroupMember {
+                            group_id: id.clone(),
+                            xref: member.clone(),
+                        });
+                    }
+                }
+                Record::Place(place) => {
+                    let name = place.name.trim();
+                    if name.is_empty() {
+                        self.report
+                            .warnings
+                            .push(format!("_PLACE {} without NAME skipped", place.xref));
+                        continue;
+                    }
+                    if let Some(place_id) = resolve_place(
+                        &self.tx,
+                        &mut place_cache,
+                        Some(name),
+                        place.latitude,
+                        place.longitude,
+                    )? {
+                        if place.latitude.is_some() || place.longitude.is_some() {
+                            self.tx.execute(
+                                "UPDATE places SET latitude = COALESCE(latitude, ?1),
+                                longitude = COALESCE(longitude, ?2) WHERE id = ?3",
+                                params![place.latitude, place.longitude, place_id],
+                            )?;
+                        }
+                        insert_notes(
+                            &self.tx,
+                            "place_id",
+                            &place_id,
+                            &place.notes,
+                            &mut self.pending_shared_notes,
+                        )?;
+                        for xref in &place.media {
+                            self.pending_media.push(PendingMedia {
+                                owner: MediaOwner::Place(place_id.clone()),
+                                xref: xref.clone(),
+                            });
+                        }
+                        for xref in &place.tasks {
+                            self.pending_task_links.push(PendingTaskLink {
+                                owner: TaskOwner::Place(place_id.clone()),
+                                xref: xref.clone(),
+                            });
+                        }
+                    }
+                }
+                Record::Sour(sour) => {
+                    if self.sour_meta.contains_key(&sour.xref) {
+                        let message = format!("duplicate SOUR {} skipped", sour.xref);
+                        self.report.warnings.push(message);
+                        continue;
+                    }
+                    let xref = sour.xref.clone();
+                    self.sour_meta.insert(xref.clone(), sour);
+                    self.sour_order.push(xref);
+                }
+                Record::Repo(repo) => {
+                    if self.repo_ids.contains_key(&repo.xref) {
+                        let message = format!("duplicate REPO {} skipped", repo.xref);
+                        self.report.warnings.push(message);
+                        continue;
+                    }
+                    let id = Uuid::new_v4().to_string();
+                    self.tx.execute(
+                        "INSERT INTO repositories (id, name, address, notes)
+                     VALUES (?1, ?2, ?3, ?4)",
+                        params![id, repo.name, repo.address, repo.note],
+                    )?;
+                    self.repo_ids.insert(repo.xref, id);
+                }
+            }
+        }
+        self.report.warnings.extend(reader.into_warnings());
+
+        // Pass 2: resolve pointers into spouse slots and the child junction.
+        for family in &self.family_links {
+            if let Some(husband) = &family.husband {
+                match self.id_map.get(husband) {
+                    Some(uuid) => {
+                        self.tx.execute(
+                            "UPDATE families SET husband_id = ?1 WHERE id = ?2",
+                            params![uuid, family.id],
+                        )?;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling HUSB pointer {husband} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+            if let Some(wife) = &family.wife {
+                match self.id_map.get(wife) {
+                    Some(uuid) => {
+                        self.tx.execute(
+                            "UPDATE families SET wife_id = ?1 WHERE id = ?2",
+                            params![uuid, family.id],
+                        )?;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling WIFE pointer {wife} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+            for child in &family.children {
+                match self.id_map.get(child) {
+                    Some(uuid) => {
+                        let changed = self.tx.execute(
+                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+                        params![family.id, uuid],
+                    )?;
+                        self.report.child_links += changed;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling CHIL pointer {child} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+        }
+
+        for person in &self.person_links {
+            for family in &person.famc {
+                match self.id_map.get(family) {
+                    Some(uuid) => {
+                        let changed = self.tx.execute(
+                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+                        params![uuid, person.id],
+                    )?;
+                        self.report.child_links += changed;
+                    }
+                    None => self
+                        .report
+                        .warnings
+                        .push(format!("dangling FAMC pointer {family} on {}", person.xref)),
+                }
+            }
+            for family in &person.fams {
+                let Some(uuid) = self.id_map.get(family) else {
+                    self.report
+                        .warnings
+                        .push(format!("dangling FAMS pointer {family} on {}", person.xref));
+                    continue;
+                };
+                // Fill an empty spouse slot only when SEX makes it unambiguous.
+                if person.gender == "M" {
+                    self.tx.execute(
+                        "UPDATE families SET husband_id = ?1 WHERE id = ?2 AND husband_id IS NULL",
+                        params![person.id, uuid],
+                    )?;
+                } else if person.gender == "F" {
+                    self.tx.execute(
+                        "UPDATE families SET wife_id = ?1 WHERE id = ?2 AND wife_id IS NULL",
+                        params![person.id, uuid],
+                    )?;
+                }
+            }
+        }
+
+        for participant in &self.pending_participants {
+            let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
+                self.report
+                    .warnings
+                    .push(format!("dangling _WITN pointer {}", participant.xref));
+                continue;
+            };
+            let (event_type, principal): (String, Option<String>) = self.tx.query_row(
+                "SELECT event_type, person_id FROM events WHERE id = ?1",
+                params![participant.event_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if principal.as_deref() == Some(person_id.as_str()) {
+                self.report.warnings.push(format!(
+                    "event principal {} cannot also be a witness",
+                    participant.xref
+                ));
+                continue;
+            }
+            let role_key = crate::db::facts::ensure_role_label(
+                &self.tx,
+                &event_type,
+                participant.role.as_deref().unwrap_or("Witness"),
+            )?;
+            let sort_order: i64 = self.tx.query_row(
+                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM event_participants
+             WHERE event_id = ?1",
+                params![participant.event_id],
+                |row| row.get(0),
+            )?;
+            let changed = self.tx.execute(
+                "INSERT OR IGNORE INTO event_participants
+             (event_id, person_id, role_key, sort_order)
+             VALUES (?1, ?2, ?3, ?4)",
+                params![participant.event_id, person_id, role_key, sort_order],
+            )?;
+            self.report.participants += changed;
+        }
+
+        // Materialise SOUR records as sources, then attach the pending citations.
+        // Insertion follows document order so repeated exports stay deterministic.
+        let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(self.sour_order.len());
+        for xref in &self.sour_order {
+            let Some(source) = self.sour_meta.get(xref.as_str()) else {
+                continue;
+            };
+            let source_id = insert_source(&self.tx, source, &self.repo_ids, &mut self.report)?;
+            collect_media(
+                &self.tx,
+                &source.media,
+                MediaOwner::Source(source_id.clone()),
+                &self.media_ids,
+                &mut self.pending_media,
+                &mut self.pending_task_links,
+                base_dir,
+                tree_base,
+                &mut self.report,
+            )?;
+            collect_task_refs(
+                &source.tasks,
+                TaskOwner::Source(source_id.clone()),
+                &mut self.pending_task_links,
+            );
+            source_ids.insert(xref.as_str(), source_id);
+        }
+        for citation in &self.pending_citations {
+            match source_ids.get(citation.xref.as_str()) {
+                Some(source_id) => insert_citation(
+                    &self.tx,
+                    source_id,
+                    citation.page.as_deref(),
+                    citation.quality.as_deref(),
+                    &citation.notes,
+                    &citation.media,
+                    &citation.tasks,
+                    citation.media_type.as_deref(),
+                    citation.data_date.as_deref(),
+                    citation.data_text.as_deref(),
+                    Some(&citation.event_id),
+                    &mut self.pending_shared_notes,
+                    &mut self.pending_media,
+                    &mut self.pending_task_links,
+                    &mut self.report,
+                )?,
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling SOUR pointer {}", citation.xref)),
+            }
+        }
+
+        for association in self.pending_associations {
+            match self.id_map.get(&association.xref) {
+                Some(associate_id) if associate_id == &association.person_id => self
+                    .report
+                    .warnings
+                    .push(format!("self ASSO pointer {} ignored", association.xref)),
+                Some(associate_id) => {
+                    let relationship = association.relationship.trim();
+                    let relationship = if relationship.is_empty() {
+                        "Associate"
+                    } else {
+                        relationship
+                    };
+                    self.tx.execute(
+                        "INSERT OR IGNORE INTO associations
+                     (id, person_id, associate_id, relationship)
+                     VALUES (?1, ?2, ?3, ?4)",
+                        params![
+                            Uuid::new_v4().to_string(),
+                            association.person_id,
+                            associate_id,
+                            relationship
+                        ],
+                    )?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling ASSO pointer {}", association.xref)),
+            }
+        }
+
+        for association in self.pending_event_associations {
+            match self.id_map.get(&association.xref) {
+                Some(associate_id) => {
+                    let relationship = association.relationship.trim();
+                    let relationship = if relationship.is_empty() {
+                        "Associate"
+                    } else {
+                        relationship
+                    };
+                    self.tx.execute(
+                        "INSERT OR IGNORE INTO event_associations
+                     (id, event_id, associate_id, relationship)
+                     VALUES (?1, ?2, ?3, ?4)",
+                        params![
+                            Uuid::new_v4().to_string(),
+                            association.event_id,
+                            associate_id,
+                            relationship
+                        ],
+                    )?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling event ASSO pointer {}", association.xref)),
+            }
+        }
+
+        for link in self.pending_task_links {
+            match self.task_ids.get(&link.xref) {
+                Some(task_id) => {
+                    let sql = format!(
+                        "INSERT OR IGNORE INTO task_links (task_id, {}) VALUES (?1, ?2)",
+                        link.owner.column()
+                    );
+                    self.tx.execute(&sql, params![task_id, link.owner.id()])?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling _TASK pointer {}", link.xref)),
+            }
+        }
+
+        for member in self.pending_group_members {
+            match self.id_map.get(&member.xref) {
+                Some(person_id) => {
+                    self.tx.execute(
+                        "INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?1, ?2)",
+                        params![member.group_id, person_id],
+                    )?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling _MEMBER pointer {}", member.xref)),
+            }
+        }
+
+        for (note_id, xref) in self.pending_shared_notes {
+            match self.shared_notes.get(&xref) {
+                Some(body) => {
+                    self.tx.execute(
+                        "UPDATE notes SET body = ?1 WHERE id = ?2",
+                        params![body, note_id],
+                    )?;
+                }
+                None => {
+                    self.tx
+                        .execute("DELETE FROM notes WHERE id = ?1", params![note_id])?;
+                    self.report
+                        .warnings
+                        .push(format!("dangling NOTE pointer {xref}"));
+                }
+            }
+        }
+
+        for link in self.pending_media {
+            match self.media_ids.get(&link.xref) {
+                Some(media_ids) => {
+                    for media_id in media_ids {
+                        link_media(&self.tx, media_id, &link.owner)?;
+                    }
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling OBJE pointer {}", link.xref)),
+            }
+        }
+
+        self.tx.commit()?;
+        Ok(self.report)
+    }
+}
+
 pub fn import_gedcom_with_bases<R: BufRead>(
     conn: &mut Connection,
     reader: R,
@@ -1936,699 +2686,9 @@ pub fn import_gedcom_with_bases<R: BufRead>(
     tree_base: Option<&Path>,
 ) -> Result<ImportReport, GedcomError> {
     let facts = crate::db::facts::load_fact_lookup(conn)?;
-    let mut reader = RecordReader::new(reader, facts);
+    let reader = RecordReader::new(reader, facts);
     let tx = crate::db::write_transaction(conn)?;
-    let mut report = ImportReport::default();
-    let mut id_map: HashMap<String, String> = HashMap::new();
-    let mut person_links: Vec<PersonLinks> = Vec::new();
-    let mut family_links: Vec<FamilyLinks> = Vec::new();
-    let mut sour_meta: HashMap<String, SourRecord> = HashMap::new();
-    let mut sour_order: Vec<String> = Vec::new();
-    let mut repo_ids: HashMap<String, String> = HashMap::new();
-    let mut inline_sources: HashMap<String, String> = HashMap::new();
-    let mut pending_citations: Vec<PendingCitation> = Vec::new();
-    let mut pending_participants: Vec<PendingParticipant> = Vec::new();
-    let mut pending_associations: Vec<PendingAssociation> = Vec::new();
-    let mut place_cache: HashMap<String, String> = HashMap::new();
-    let mut media_ids: HashMap<String, Vec<String>> = HashMap::new();
-    let mut shared_notes: HashMap<String, String> = HashMap::new();
-    let mut pending_shared_notes: Vec<(String, String)> = Vec::new();
-    let mut pending_media: Vec<PendingMedia> = Vec::new();
-    let mut pending_event_associations: Vec<PendingEventAssociation> = Vec::new();
-    let mut task_ids: HashMap<String, String> = HashMap::new();
-    let mut pending_task_links: Vec<PendingTaskLink> = Vec::new();
-    let mut pending_group_members: Vec<PendingGroupMember> = Vec::new();
-
-    // Pass 1: stream records into the tables, recording xref -> UUID mappings.
-    while let Some(record) = reader.next_record()? {
-        match record {
-            Record::Indi(indi) => {
-                if id_map.contains_key(&indi.xref) {
-                    let message = format!("duplicate INDI {} skipped", indi.xref);
-                    report.warnings.push(message);
-                    continue;
-                }
-                let id = Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO people
-                     (id, given_name, middle_name, surname, nickname, name_prefix,
-                      name_suffix, gender, private)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![
-                        id,
-                        indi.given_name,
-                        indi.middle_name,
-                        indi.surname,
-                        indi.nickname,
-                        indi.name_prefix,
-                        indi.name_suffix,
-                        indi.gender,
-                        indi.private as i64
-                    ],
-                )?;
-                insert_notes(
-                    &tx,
-                    "person_id",
-                    &id,
-                    &indi.notes,
-                    &mut pending_shared_notes,
-                )?;
-                collect_media(
-                    &tx,
-                    &indi.media,
-                    MediaOwner::Person(id.clone()),
-                    &media_ids,
-                    &mut pending_media,
-                    &mut pending_task_links,
-                    base_dir,
-                    tree_base,
-                    &mut report,
-                )?;
-                collect_task_refs(
-                    &indi.tasks,
-                    TaskOwner::Person(id.clone()),
-                    &mut pending_task_links,
-                );
-                report.people += 1;
-                for association in &indi.associations {
-                    pending_associations.push(PendingAssociation {
-                        person_id: id.clone(),
-                        xref: association.xref.clone(),
-                        relationship: association.relationship.clone(),
-                    });
-                }
-                for (index, name) in indi.alternate_names.iter().enumerate() {
-                    tx.execute(
-                        "INSERT INTO alternate_names
-                         (id, person_id, name_type, prefix, given_name, middle_name,
-                          surname, suffix, nickname, sort_order)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            id,
-                            name.name_type.as_deref().unwrap_or("aka"),
-                            name.prefix,
-                            name.given_name,
-                            name.middle_name,
-                            name.surname,
-                            name.suffix,
-                            name.nickname,
-                            index as i64
-                        ],
-                    )?;
-                }
-                for event in &indi.events {
-                    let event_id = insert_event(
-                        &tx,
-                        event,
-                        Some(&id),
-                        None,
-                        &mut pending_shared_notes,
-                        &mut report,
-                        &mut place_cache,
-                    )?;
-                    for association in &event.associations {
-                        pending_event_associations.push(PendingEventAssociation {
-                            event_id: event_id.clone(),
-                            xref: association.xref.clone(),
-                            relationship: association.relationship.clone(),
-                        });
-                    }
-                    collect_media(
-                        &tx,
-                        &event.media,
-                        MediaOwner::Event(event_id.clone()),
-                        &media_ids,
-                        &mut pending_media,
-                        &mut pending_task_links,
-                        base_dir,
-                        tree_base,
-                        &mut report,
-                    )?;
-                    collect_task_refs(
-                        &event.tasks,
-                        TaskOwner::Event(event_id.clone()),
-                        &mut pending_task_links,
-                    );
-                    collect_participants(event, &event_id, &mut pending_participants);
-                    collect_source_refs(
-                        &tx,
-                        event,
-                        &event_id,
-                        &mut report,
-                        &mut pending_citations,
-                        &mut inline_sources,
-                        &mut pending_shared_notes,
-                        &mut pending_media,
-                        &mut pending_task_links,
-                    )?;
-                }
-                id_map.insert(indi.xref.clone(), id.clone());
-                person_links.push(PersonLinks {
-                    id,
-                    xref: indi.xref,
-                    gender: indi.gender,
-                    famc: indi.famc,
-                    fams: indi.fams,
-                });
-            }
-            Record::Fam(fam) => {
-                if id_map.contains_key(&fam.xref) {
-                    let message = format!("duplicate FAM {} skipped", fam.xref);
-                    report.warnings.push(message);
-                    continue;
-                }
-                let id = Uuid::new_v4().to_string();
-                tx.execute("INSERT INTO families (id) VALUES (?1)", [&id])?;
-                insert_notes(&tx, "family_id", &id, &fam.notes, &mut pending_shared_notes)?;
-                collect_media(
-                    &tx,
-                    &fam.media,
-                    MediaOwner::Family(id.clone()),
-                    &media_ids,
-                    &mut pending_media,
-                    &mut pending_task_links,
-                    base_dir,
-                    tree_base,
-                    &mut report,
-                )?;
-                collect_task_refs(
-                    &fam.tasks,
-                    TaskOwner::Family(id.clone()),
-                    &mut pending_task_links,
-                );
-                report.families += 1;
-                for event in &fam.events {
-                    let event_id = insert_event(
-                        &tx,
-                        event,
-                        None,
-                        Some(&id),
-                        &mut pending_shared_notes,
-                        &mut report,
-                        &mut place_cache,
-                    )?;
-                    for association in &event.associations {
-                        pending_event_associations.push(PendingEventAssociation {
-                            event_id: event_id.clone(),
-                            xref: association.xref.clone(),
-                            relationship: association.relationship.clone(),
-                        });
-                    }
-                    collect_media(
-                        &tx,
-                        &event.media,
-                        MediaOwner::Event(event_id.clone()),
-                        &media_ids,
-                        &mut pending_media,
-                        &mut pending_task_links,
-                        base_dir,
-                        tree_base,
-                        &mut report,
-                    )?;
-                    collect_task_refs(
-                        &event.tasks,
-                        TaskOwner::Event(event_id.clone()),
-                        &mut pending_task_links,
-                    );
-                    collect_participants(event, &event_id, &mut pending_participants);
-                    collect_source_refs(
-                        &tx,
-                        event,
-                        &event_id,
-                        &mut report,
-                        &mut pending_citations,
-                        &mut inline_sources,
-                        &mut pending_shared_notes,
-                        &mut pending_media,
-                        &mut pending_task_links,
-                    )?;
-                }
-                id_map.insert(fam.xref.clone(), id.clone());
-                family_links.push(FamilyLinks {
-                    id,
-                    xref: fam.xref,
-                    husband: fam.husband,
-                    wife: fam.wife,
-                    children: fam.children,
-                });
-            }
-            Record::Note(note) => {
-                if shared_notes.contains_key(&note.xref) {
-                    report
-                        .warnings
-                        .push(format!("duplicate NOTE {} skipped", note.xref));
-                    continue;
-                }
-                shared_notes.insert(note.xref, note.body);
-            }
-            Record::Media(media) => {
-                if media_ids.contains_key(&media.xref) {
-                    report
-                        .warnings
-                        .push(format!("duplicate OBJE {} skipped", media.xref));
-                    continue;
-                }
-                let mut ids = Vec::new();
-                for parsed in &media.media {
-                    if let Some(id) = insert_media(&tx, parsed, base_dir, tree_base, &mut report)? {
-                        for xref in &parsed.tasks {
-                            pending_task_links.push(PendingTaskLink {
-                                owner: TaskOwner::Media(id.clone()),
-                                xref: xref.clone(),
-                            });
-                        }
-                        ids.push(id);
-                    }
-                }
-                media_ids.insert(media.xref, ids);
-            }
-            Record::Task(task) => {
-                if task_ids.contains_key(&task.xref) {
-                    report
-                        .warnings
-                        .push(format!("duplicate _TASK {} skipped", task.xref));
-                    continue;
-                }
-                let id = Uuid::new_v4().to_string();
-                let title = task.title.trim();
-                if title.is_empty() {
-                    report
-                        .warnings
-                        .push(format!("_TASK {} without TITL skipped", task.xref));
-                    continue;
-                }
-                let status = if task.status == "done" {
-                    "done"
-                } else {
-                    "open"
-                };
-                tx.execute(
-                    "INSERT INTO tasks
-                     (id, title, description, status, priority, folder, due_date, completed_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        id,
-                        title,
-                        optional_payload(&task.description),
-                        status,
-                        task.priority,
-                        optional_payload(&task.folder),
-                        optional_payload(&task.due_date),
-                        optional_payload(&task.completed_at)
-                    ],
-                )?;
-                task_ids.insert(task.xref, id);
-            }
-            Record::Group(group) => {
-                let id = Uuid::new_v4().to_string();
-                let name = group.name.trim();
-                if name.is_empty() {
-                    report
-                        .warnings
-                        .push(format!("_GROUP {} without NAME skipped", group.xref));
-                    continue;
-                }
-                if tx.execute(
-                    "INSERT OR IGNORE INTO groups (id, name, description) VALUES (?1, ?2, ?3)",
-                    params![id, name, optional_payload(&group.description)],
-                )? == 0
-                {
-                    report
-                        .warnings
-                        .push(format!("duplicate group name {} skipped", name));
-                    continue;
-                }
-                for member in &group.members {
-                    pending_group_members.push(PendingGroupMember {
-                        group_id: id.clone(),
-                        xref: member.clone(),
-                    });
-                }
-            }
-            Record::Place(place) => {
-                let name = place.name.trim();
-                if name.is_empty() {
-                    report
-                        .warnings
-                        .push(format!("_PLACE {} without NAME skipped", place.xref));
-                    continue;
-                }
-                if let Some(place_id) = resolve_place(
-                    &tx,
-                    &mut place_cache,
-                    Some(name),
-                    place.latitude,
-                    place.longitude,
-                )? {
-                    if place.latitude.is_some() || place.longitude.is_some() {
-                        tx.execute(
-                            "UPDATE places SET latitude = COALESCE(latitude, ?1),
-                                longitude = COALESCE(longitude, ?2) WHERE id = ?3",
-                            params![place.latitude, place.longitude, place_id],
-                        )?;
-                    }
-                    insert_notes(
-                        &tx,
-                        "place_id",
-                        &place_id,
-                        &place.notes,
-                        &mut pending_shared_notes,
-                    )?;
-                    for xref in &place.media {
-                        pending_media.push(PendingMedia {
-                            owner: MediaOwner::Place(place_id.clone()),
-                            xref: xref.clone(),
-                        });
-                    }
-                    for xref in &place.tasks {
-                        pending_task_links.push(PendingTaskLink {
-                            owner: TaskOwner::Place(place_id.clone()),
-                            xref: xref.clone(),
-                        });
-                    }
-                }
-            }
-            Record::Sour(sour) => {
-                if sour_meta.contains_key(&sour.xref) {
-                    let message = format!("duplicate SOUR {} skipped", sour.xref);
-                    report.warnings.push(message);
-                    continue;
-                }
-                let xref = sour.xref.clone();
-                sour_meta.insert(xref.clone(), sour);
-                sour_order.push(xref);
-            }
-            Record::Repo(repo) => {
-                if repo_ids.contains_key(&repo.xref) {
-                    let message = format!("duplicate REPO {} skipped", repo.xref);
-                    report.warnings.push(message);
-                    continue;
-                }
-                let id = Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO repositories (id, name, address, notes)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![id, repo.name, repo.address, repo.note],
-                )?;
-                repo_ids.insert(repo.xref, id);
-            }
-        }
-    }
-    report.warnings.extend(reader.into_warnings());
-
-    // Pass 2: resolve pointers into spouse slots and the child junction.
-    for family in &family_links {
-        if let Some(husband) = &family.husband {
-            match id_map.get(husband) {
-                Some(uuid) => {
-                    tx.execute(
-                        "UPDATE families SET husband_id = ?1 WHERE id = ?2",
-                        params![uuid, family.id],
-                    )?;
-                }
-                None => report.warnings.push(format!(
-                    "dangling HUSB pointer {husband} on family {}",
-                    family.xref
-                )),
-            }
-        }
-        if let Some(wife) = &family.wife {
-            match id_map.get(wife) {
-                Some(uuid) => {
-                    tx.execute(
-                        "UPDATE families SET wife_id = ?1 WHERE id = ?2",
-                        params![uuid, family.id],
-                    )?;
-                }
-                None => report.warnings.push(format!(
-                    "dangling WIFE pointer {wife} on family {}",
-                    family.xref
-                )),
-            }
-        }
-        for child in &family.children {
-            match id_map.get(child) {
-                Some(uuid) => {
-                    let changed = tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![family.id, uuid],
-                    )?;
-                    report.child_links += changed;
-                }
-                None => report.warnings.push(format!(
-                    "dangling CHIL pointer {child} on family {}",
-                    family.xref
-                )),
-            }
-        }
-    }
-
-    for person in &person_links {
-        for family in &person.famc {
-            match id_map.get(family) {
-                Some(uuid) => {
-                    let changed = tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![uuid, person.id],
-                    )?;
-                    report.child_links += changed;
-                }
-                None => report
-                    .warnings
-                    .push(format!("dangling FAMC pointer {family} on {}", person.xref)),
-            }
-        }
-        for family in &person.fams {
-            let Some(uuid) = id_map.get(family) else {
-                report
-                    .warnings
-                    .push(format!("dangling FAMS pointer {family} on {}", person.xref));
-                continue;
-            };
-            // Fill an empty spouse slot only when SEX makes it unambiguous.
-            if person.gender == "M" {
-                tx.execute(
-                    "UPDATE families SET husband_id = ?1 WHERE id = ?2 AND husband_id IS NULL",
-                    params![person.id, uuid],
-                )?;
-            } else if person.gender == "F" {
-                tx.execute(
-                    "UPDATE families SET wife_id = ?1 WHERE id = ?2 AND wife_id IS NULL",
-                    params![person.id, uuid],
-                )?;
-            }
-        }
-    }
-
-    for participant in &pending_participants {
-        let Some(person_id) = id_map.get(participant.xref.as_str()) else {
-            report
-                .warnings
-                .push(format!("dangling _WITN pointer {}", participant.xref));
-            continue;
-        };
-        let (event_type, principal): (String, Option<String>) = tx.query_row(
-            "SELECT event_type, person_id FROM events WHERE id = ?1",
-            params![participant.event_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        if principal.as_deref() == Some(person_id.as_str()) {
-            report.warnings.push(format!(
-                "event principal {} cannot also be a witness",
-                participant.xref
-            ));
-            continue;
-        }
-        let role_key = crate::db::facts::ensure_role_label(
-            &tx,
-            &event_type,
-            participant.role.as_deref().unwrap_or("Witness"),
-        )?;
-        let sort_order: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM event_participants
-             WHERE event_id = ?1",
-            params![participant.event_id],
-            |row| row.get(0),
-        )?;
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO event_participants
-             (event_id, person_id, role_key, sort_order)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![participant.event_id, person_id, role_key, sort_order],
-        )?;
-        report.participants += changed;
-    }
-
-    // Materialise SOUR records as sources, then attach the pending citations.
-    // Insertion follows document order so repeated exports stay deterministic.
-    let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(sour_order.len());
-    for xref in &sour_order {
-        let Some(source) = sour_meta.get(xref.as_str()) else {
-            continue;
-        };
-        let source_id = insert_source(&tx, source, &repo_ids, &mut report)?;
-        collect_media(
-            &tx,
-            &source.media,
-            MediaOwner::Source(source_id.clone()),
-            &media_ids,
-            &mut pending_media,
-            &mut pending_task_links,
-            base_dir,
-            tree_base,
-            &mut report,
-        )?;
-        collect_task_refs(
-            &source.tasks,
-            TaskOwner::Source(source_id.clone()),
-            &mut pending_task_links,
-        );
-        source_ids.insert(xref.as_str(), source_id);
-    }
-    for citation in &pending_citations {
-        match source_ids.get(citation.xref.as_str()) {
-            Some(source_id) => insert_citation(
-                &tx,
-                source_id,
-                citation.page.as_deref(),
-                citation.quality.as_deref(),
-                &citation.notes,
-                &citation.media,
-                &citation.tasks,
-                citation.media_type.as_deref(),
-                citation.data_date.as_deref(),
-                citation.data_text.as_deref(),
-                Some(&citation.event_id),
-                &mut pending_shared_notes,
-                &mut pending_media,
-                &mut pending_task_links,
-                &mut report,
-            )?,
-            None => report
-                .warnings
-                .push(format!("dangling SOUR pointer {}", citation.xref)),
-        }
-    }
-
-    for association in pending_associations {
-        match id_map.get(&association.xref) {
-            Some(associate_id) if associate_id == &association.person_id => report
-                .warnings
-                .push(format!("self ASSO pointer {} ignored", association.xref)),
-            Some(associate_id) => {
-                let relationship = association.relationship.trim();
-                let relationship = if relationship.is_empty() {
-                    "Associate"
-                } else {
-                    relationship
-                };
-                tx.execute(
-                    "INSERT OR IGNORE INTO associations
-                     (id, person_id, associate_id, relationship)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        Uuid::new_v4().to_string(),
-                        association.person_id,
-                        associate_id,
-                        relationship
-                    ],
-                )?;
-            }
-            None => report
-                .warnings
-                .push(format!("dangling ASSO pointer {}", association.xref)),
-        }
-    }
-
-    for association in pending_event_associations {
-        match id_map.get(&association.xref) {
-            Some(associate_id) => {
-                let relationship = association.relationship.trim();
-                let relationship = if relationship.is_empty() {
-                    "Associate"
-                } else {
-                    relationship
-                };
-                tx.execute(
-                    "INSERT OR IGNORE INTO event_associations
-                     (id, event_id, associate_id, relationship)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        Uuid::new_v4().to_string(),
-                        association.event_id,
-                        associate_id,
-                        relationship
-                    ],
-                )?;
-            }
-            None => report
-                .warnings
-                .push(format!("dangling event ASSO pointer {}", association.xref)),
-        }
-    }
-
-    for link in pending_task_links {
-        match task_ids.get(&link.xref) {
-            Some(task_id) => {
-                let sql = format!(
-                    "INSERT OR IGNORE INTO task_links (task_id, {}) VALUES (?1, ?2)",
-                    link.owner.column()
-                );
-                tx.execute(&sql, params![task_id, link.owner.id()])?;
-            }
-            None => report
-                .warnings
-                .push(format!("dangling _TASK pointer {}", link.xref)),
-        }
-    }
-
-    for member in pending_group_members {
-        match id_map.get(&member.xref) {
-            Some(person_id) => {
-                tx.execute(
-                    "INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?1, ?2)",
-                    params![member.group_id, person_id],
-                )?;
-            }
-            None => report
-                .warnings
-                .push(format!("dangling _MEMBER pointer {}", member.xref)),
-        }
-    }
-
-    for (note_id, xref) in pending_shared_notes {
-        match shared_notes.get(&xref) {
-            Some(body) => {
-                tx.execute(
-                    "UPDATE notes SET body = ?1 WHERE id = ?2",
-                    params![body, note_id],
-                )?;
-            }
-            None => {
-                tx.execute("DELETE FROM notes WHERE id = ?1", params![note_id])?;
-                report
-                    .warnings
-                    .push(format!("dangling NOTE pointer {xref}"));
-            }
-        }
-    }
-
-    for link in pending_media {
-        match media_ids.get(&link.xref) {
-            Some(media_ids) => {
-                for media_id in media_ids {
-                    link_media(&tx, media_id, &link.owner)?;
-                }
-            }
-            None => report
-                .warnings
-                .push(format!("dangling OBJE pointer {}", link.xref)),
-        }
-    }
-
-    tx.commit()?;
-    Ok(report)
+    ImportSession::new(tx).run(reader, base_dir, tree_base)
 }
 
 fn collect_participants(
