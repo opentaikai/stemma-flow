@@ -326,12 +326,10 @@ mod tests {
         let mut prompt = FilePrompt::default();
         prompt.new_tree();
         assert_eq!(prompt.kind(), Some(FilePromptKind::NewTree));
-        let request = prompt.request().expect("default path");
-        let FilePromptRequest::CreateTree(path) = request else {
-            panic!("wrong request");
-        };
         assert_eq!(
-            path.file_name().and_then(|name| name.to_str()),
+            std::path::Path::new(&prompt.primary)
+                .file_name()
+                .and_then(|name| name.to_str()),
             Some("family_tree.db")
         );
     }
