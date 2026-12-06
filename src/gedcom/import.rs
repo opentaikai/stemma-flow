@@ -1979,10 +1979,320 @@ impl<'conn> ImportSession<'conn> {
 
     fn run<R: BufRead>(
         mut self,
-        mut reader: RecordReader<R>,
+        reader: RecordReader<R>,
         base_dir: Option<&Path>,
         tree_base: Option<&Path>,
     ) -> Result<ImportReport, GedcomError> {
+        self.parse_records(reader, base_dir, tree_base)?;
+
+        // Pass 2: resolve pointers into spouse slots and the child junction.
+        for family in &self.family_links {
+            if let Some(husband) = &family.husband {
+                match self.id_map.get(husband) {
+                    Some(uuid) => {
+                        self.tx.execute(
+                            "UPDATE families SET husband_id = ?1 WHERE id = ?2",
+                            params![uuid, family.id],
+                        )?;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling HUSB pointer {husband} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+            if let Some(wife) = &family.wife {
+                match self.id_map.get(wife) {
+                    Some(uuid) => {
+                        self.tx.execute(
+                            "UPDATE families SET wife_id = ?1 WHERE id = ?2",
+                            params![uuid, family.id],
+                        )?;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling WIFE pointer {wife} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+            for child in &family.children {
+                match self.id_map.get(child) {
+                    Some(uuid) => {
+                        let changed = self.tx.execute(
+                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+                        params![family.id, uuid],
+                    )?;
+                        self.report.child_links += changed;
+                    }
+                    None => self.report.warnings.push(format!(
+                        "dangling CHIL pointer {child} on family {}",
+                        family.xref
+                    )),
+                }
+            }
+        }
+
+        for person in &self.person_links {
+            for family in &person.famc {
+                match self.id_map.get(family) {
+                    Some(uuid) => {
+                        let changed = self.tx.execute(
+                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+                        params![uuid, person.id],
+                    )?;
+                        self.report.child_links += changed;
+                    }
+                    None => self
+                        .report
+                        .warnings
+                        .push(format!("dangling FAMC pointer {family} on {}", person.xref)),
+                }
+            }
+            for family in &person.fams {
+                let Some(uuid) = self.id_map.get(family) else {
+                    self.report
+                        .warnings
+                        .push(format!("dangling FAMS pointer {family} on {}", person.xref));
+                    continue;
+                };
+                // Fill an empty spouse slot only when SEX makes it unambiguous.
+                if person.gender == "M" {
+                    self.tx.execute(
+                        "UPDATE families SET husband_id = ?1 WHERE id = ?2 AND husband_id IS NULL",
+                        params![person.id, uuid],
+                    )?;
+                } else if person.gender == "F" {
+                    self.tx.execute(
+                        "UPDATE families SET wife_id = ?1 WHERE id = ?2 AND wife_id IS NULL",
+                        params![person.id, uuid],
+                    )?;
+                }
+            }
+        }
+
+        for participant in &self.pending_participants {
+            let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
+                self.report
+                    .warnings
+                    .push(format!("dangling _WITN pointer {}", participant.xref));
+                continue;
+            };
+            let (event_type, principal): (String, Option<String>) = self.tx.query_row(
+                "SELECT event_type, person_id FROM events WHERE id = ?1",
+                params![participant.event_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if principal.as_deref() == Some(person_id.as_str()) {
+                self.report.warnings.push(format!(
+                    "event principal {} cannot also be a witness",
+                    participant.xref
+                ));
+                continue;
+            }
+            let role_key = crate::db::facts::ensure_role_label(
+                &self.tx,
+                &event_type,
+                participant.role.as_deref().unwrap_or("Witness"),
+            )?;
+            let sort_order: i64 = self.tx.query_row(
+                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM event_participants
+             WHERE event_id = ?1",
+                params![participant.event_id],
+                |row| row.get(0),
+            )?;
+            let changed = self.tx.execute(
+                "INSERT OR IGNORE INTO event_participants
+             (event_id, person_id, role_key, sort_order)
+             VALUES (?1, ?2, ?3, ?4)",
+                params![participant.event_id, person_id, role_key, sort_order],
+            )?;
+            self.report.participants += changed;
+        }
+
+        // Materialise SOUR records as sources, then attach the pending citations.
+        // Insertion follows document order so repeated exports stay deterministic.
+        let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(self.sour_order.len());
+        for xref in &self.sour_order {
+            let Some(source) = self.sour_meta.get(xref.as_str()) else {
+                continue;
+            };
+            let source_id = insert_source(&self.tx, source, &self.repo_ids, &mut self.report)?;
+            collect_media(
+                &self.tx,
+                &source.media,
+                MediaOwner::Source(source_id.clone()),
+                &self.media_ids,
+                &mut self.pending_media,
+                &mut self.pending_task_links,
+                base_dir,
+                tree_base,
+                &mut self.report,
+            )?;
+            collect_task_refs(
+                &source.tasks,
+                TaskOwner::Source(source_id.clone()),
+                &mut self.pending_task_links,
+            );
+            source_ids.insert(xref.as_str(), source_id);
+        }
+        for citation in &self.pending_citations {
+            match source_ids.get(citation.xref.as_str()) {
+                Some(source_id) => insert_citation(
+                    &self.tx,
+                    source_id,
+                    citation.page.as_deref(),
+                    citation.quality.as_deref(),
+                    &citation.notes,
+                    &citation.media,
+                    &citation.tasks,
+                    citation.media_type.as_deref(),
+                    citation.data_date.as_deref(),
+                    citation.data_text.as_deref(),
+                    Some(&citation.event_id),
+                    &mut self.pending_shared_notes,
+                    &mut self.pending_media,
+                    &mut self.pending_task_links,
+                    &mut self.report,
+                )?,
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling SOUR pointer {}", citation.xref)),
+            }
+        }
+
+        for association in self.pending_associations {
+            match self.id_map.get(&association.xref) {
+                Some(associate_id) if associate_id == &association.person_id => self
+                    .report
+                    .warnings
+                    .push(format!("self ASSO pointer {} ignored", association.xref)),
+                Some(associate_id) => {
+                    let relationship = association.relationship.trim();
+                    let relationship = if relationship.is_empty() {
+                        "Associate"
+                    } else {
+                        relationship
+                    };
+                    self.tx.execute(
+                        "INSERT OR IGNORE INTO associations
+                     (id, person_id, associate_id, relationship)
+                     VALUES (?1, ?2, ?3, ?4)",
+                        params![
+                            Uuid::new_v4().to_string(),
+                            association.person_id,
+                            associate_id,
+                            relationship
+                        ],
+                    )?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling ASSO pointer {}", association.xref)),
+            }
+        }
+
+        for association in self.pending_event_associations {
+            match self.id_map.get(&association.xref) {
+                Some(associate_id) => {
+                    let relationship = association.relationship.trim();
+                    let relationship = if relationship.is_empty() {
+                        "Associate"
+                    } else {
+                        relationship
+                    };
+                    self.tx.execute(
+                        "INSERT OR IGNORE INTO event_associations
+                     (id, event_id, associate_id, relationship)
+                     VALUES (?1, ?2, ?3, ?4)",
+                        params![
+                            Uuid::new_v4().to_string(),
+                            association.event_id,
+                            associate_id,
+                            relationship
+                        ],
+                    )?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling event ASSO pointer {}", association.xref)),
+            }
+        }
+
+        for link in self.pending_task_links {
+            match self.task_ids.get(&link.xref) {
+                Some(task_id) => {
+                    let sql = format!(
+                        "INSERT OR IGNORE INTO task_links (task_id, {}) VALUES (?1, ?2)",
+                        link.owner.column()
+                    );
+                    self.tx.execute(&sql, params![task_id, link.owner.id()])?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling _TASK pointer {}", link.xref)),
+            }
+        }
+
+        for member in self.pending_group_members {
+            match self.id_map.get(&member.xref) {
+                Some(person_id) => {
+                    self.tx.execute(
+                        "INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?1, ?2)",
+                        params![member.group_id, person_id],
+                    )?;
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling _MEMBER pointer {}", member.xref)),
+            }
+        }
+
+        for (note_id, xref) in self.pending_shared_notes {
+            match self.shared_notes.get(&xref) {
+                Some(body) => {
+                    self.tx.execute(
+                        "UPDATE notes SET body = ?1 WHERE id = ?2",
+                        params![body, note_id],
+                    )?;
+                }
+                None => {
+                    self.tx
+                        .execute("DELETE FROM notes WHERE id = ?1", params![note_id])?;
+                    self.report
+                        .warnings
+                        .push(format!("dangling NOTE pointer {xref}"));
+                }
+            }
+        }
+
+        for link in self.pending_media {
+            match self.media_ids.get(&link.xref) {
+                Some(media_ids) => {
+                    for media_id in media_ids {
+                        link_media(&self.tx, media_id, &link.owner)?;
+                    }
+                }
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling OBJE pointer {}", link.xref)),
+            }
+        }
+
+        self.tx.commit()?;
+        Ok(self.report)
+    }
+    fn parse_records<R: BufRead>(
+        &mut self,
+        mut reader: RecordReader<R>,
+        base_dir: Option<&Path>,
+        tree_base: Option<&Path>,
+    ) -> Result<(), GedcomError> {
         let mut inline_sources: HashMap<String, String> = HashMap::new();
         let mut place_cache: HashMap<String, String> = HashMap::new();
 
@@ -2374,308 +2684,7 @@ impl<'conn> ImportSession<'conn> {
             }
         }
         self.report.warnings.extend(reader.into_warnings());
-
-        // Pass 2: resolve pointers into spouse slots and the child junction.
-        for family in &self.family_links {
-            if let Some(husband) = &family.husband {
-                match self.id_map.get(husband) {
-                    Some(uuid) => {
-                        self.tx.execute(
-                            "UPDATE families SET husband_id = ?1 WHERE id = ?2",
-                            params![uuid, family.id],
-                        )?;
-                    }
-                    None => self.report.warnings.push(format!(
-                        "dangling HUSB pointer {husband} on family {}",
-                        family.xref
-                    )),
-                }
-            }
-            if let Some(wife) = &family.wife {
-                match self.id_map.get(wife) {
-                    Some(uuid) => {
-                        self.tx.execute(
-                            "UPDATE families SET wife_id = ?1 WHERE id = ?2",
-                            params![uuid, family.id],
-                        )?;
-                    }
-                    None => self.report.warnings.push(format!(
-                        "dangling WIFE pointer {wife} on family {}",
-                        family.xref
-                    )),
-                }
-            }
-            for child in &family.children {
-                match self.id_map.get(child) {
-                    Some(uuid) => {
-                        let changed = self.tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![family.id, uuid],
-                    )?;
-                        self.report.child_links += changed;
-                    }
-                    None => self.report.warnings.push(format!(
-                        "dangling CHIL pointer {child} on family {}",
-                        family.xref
-                    )),
-                }
-            }
-        }
-
-        for person in &self.person_links {
-            for family in &person.famc {
-                match self.id_map.get(family) {
-                    Some(uuid) => {
-                        let changed = self.tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![uuid, person.id],
-                    )?;
-                        self.report.child_links += changed;
-                    }
-                    None => self
-                        .report
-                        .warnings
-                        .push(format!("dangling FAMC pointer {family} on {}", person.xref)),
-                }
-            }
-            for family in &person.fams {
-                let Some(uuid) = self.id_map.get(family) else {
-                    self.report
-                        .warnings
-                        .push(format!("dangling FAMS pointer {family} on {}", person.xref));
-                    continue;
-                };
-                // Fill an empty spouse slot only when SEX makes it unambiguous.
-                if person.gender == "M" {
-                    self.tx.execute(
-                        "UPDATE families SET husband_id = ?1 WHERE id = ?2 AND husband_id IS NULL",
-                        params![person.id, uuid],
-                    )?;
-                } else if person.gender == "F" {
-                    self.tx.execute(
-                        "UPDATE families SET wife_id = ?1 WHERE id = ?2 AND wife_id IS NULL",
-                        params![person.id, uuid],
-                    )?;
-                }
-            }
-        }
-
-        for participant in &self.pending_participants {
-            let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
-                self.report
-                    .warnings
-                    .push(format!("dangling _WITN pointer {}", participant.xref));
-                continue;
-            };
-            let (event_type, principal): (String, Option<String>) = self.tx.query_row(
-                "SELECT event_type, person_id FROM events WHERE id = ?1",
-                params![participant.event_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            if principal.as_deref() == Some(person_id.as_str()) {
-                self.report.warnings.push(format!(
-                    "event principal {} cannot also be a witness",
-                    participant.xref
-                ));
-                continue;
-            }
-            let role_key = crate::db::facts::ensure_role_label(
-                &self.tx,
-                &event_type,
-                participant.role.as_deref().unwrap_or("Witness"),
-            )?;
-            let sort_order: i64 = self.tx.query_row(
-                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM event_participants
-             WHERE event_id = ?1",
-                params![participant.event_id],
-                |row| row.get(0),
-            )?;
-            let changed = self.tx.execute(
-                "INSERT OR IGNORE INTO event_participants
-             (event_id, person_id, role_key, sort_order)
-             VALUES (?1, ?2, ?3, ?4)",
-                params![participant.event_id, person_id, role_key, sort_order],
-            )?;
-            self.report.participants += changed;
-        }
-
-        // Materialise SOUR records as sources, then attach the pending citations.
-        // Insertion follows document order so repeated exports stay deterministic.
-        let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(self.sour_order.len());
-        for xref in &self.sour_order {
-            let Some(source) = self.sour_meta.get(xref.as_str()) else {
-                continue;
-            };
-            let source_id = insert_source(&self.tx, source, &self.repo_ids, &mut self.report)?;
-            collect_media(
-                &self.tx,
-                &source.media,
-                MediaOwner::Source(source_id.clone()),
-                &self.media_ids,
-                &mut self.pending_media,
-                &mut self.pending_task_links,
-                base_dir,
-                tree_base,
-                &mut self.report,
-            )?;
-            collect_task_refs(
-                &source.tasks,
-                TaskOwner::Source(source_id.clone()),
-                &mut self.pending_task_links,
-            );
-            source_ids.insert(xref.as_str(), source_id);
-        }
-        for citation in &self.pending_citations {
-            match source_ids.get(citation.xref.as_str()) {
-                Some(source_id) => insert_citation(
-                    &self.tx,
-                    source_id,
-                    citation.page.as_deref(),
-                    citation.quality.as_deref(),
-                    &citation.notes,
-                    &citation.media,
-                    &citation.tasks,
-                    citation.media_type.as_deref(),
-                    citation.data_date.as_deref(),
-                    citation.data_text.as_deref(),
-                    Some(&citation.event_id),
-                    &mut self.pending_shared_notes,
-                    &mut self.pending_media,
-                    &mut self.pending_task_links,
-                    &mut self.report,
-                )?,
-                None => self
-                    .report
-                    .warnings
-                    .push(format!("dangling SOUR pointer {}", citation.xref)),
-            }
-        }
-
-        for association in self.pending_associations {
-            match self.id_map.get(&association.xref) {
-                Some(associate_id) if associate_id == &association.person_id => self
-                    .report
-                    .warnings
-                    .push(format!("self ASSO pointer {} ignored", association.xref)),
-                Some(associate_id) => {
-                    let relationship = association.relationship.trim();
-                    let relationship = if relationship.is_empty() {
-                        "Associate"
-                    } else {
-                        relationship
-                    };
-                    self.tx.execute(
-                        "INSERT OR IGNORE INTO associations
-                     (id, person_id, associate_id, relationship)
-                     VALUES (?1, ?2, ?3, ?4)",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            association.person_id,
-                            associate_id,
-                            relationship
-                        ],
-                    )?;
-                }
-                None => self
-                    .report
-                    .warnings
-                    .push(format!("dangling ASSO pointer {}", association.xref)),
-            }
-        }
-
-        for association in self.pending_event_associations {
-            match self.id_map.get(&association.xref) {
-                Some(associate_id) => {
-                    let relationship = association.relationship.trim();
-                    let relationship = if relationship.is_empty() {
-                        "Associate"
-                    } else {
-                        relationship
-                    };
-                    self.tx.execute(
-                        "INSERT OR IGNORE INTO event_associations
-                     (id, event_id, associate_id, relationship)
-                     VALUES (?1, ?2, ?3, ?4)",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            association.event_id,
-                            associate_id,
-                            relationship
-                        ],
-                    )?;
-                }
-                None => self
-                    .report
-                    .warnings
-                    .push(format!("dangling event ASSO pointer {}", association.xref)),
-            }
-        }
-
-        for link in self.pending_task_links {
-            match self.task_ids.get(&link.xref) {
-                Some(task_id) => {
-                    let sql = format!(
-                        "INSERT OR IGNORE INTO task_links (task_id, {}) VALUES (?1, ?2)",
-                        link.owner.column()
-                    );
-                    self.tx.execute(&sql, params![task_id, link.owner.id()])?;
-                }
-                None => self
-                    .report
-                    .warnings
-                    .push(format!("dangling _TASK pointer {}", link.xref)),
-            }
-        }
-
-        for member in self.pending_group_members {
-            match self.id_map.get(&member.xref) {
-                Some(person_id) => {
-                    self.tx.execute(
-                        "INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?1, ?2)",
-                        params![member.group_id, person_id],
-                    )?;
-                }
-                None => self
-                    .report
-                    .warnings
-                    .push(format!("dangling _MEMBER pointer {}", member.xref)),
-            }
-        }
-
-        for (note_id, xref) in self.pending_shared_notes {
-            match self.shared_notes.get(&xref) {
-                Some(body) => {
-                    self.tx.execute(
-                        "UPDATE notes SET body = ?1 WHERE id = ?2",
-                        params![body, note_id],
-                    )?;
-                }
-                None => {
-                    self.tx
-                        .execute("DELETE FROM notes WHERE id = ?1", params![note_id])?;
-                    self.report
-                        .warnings
-                        .push(format!("dangling NOTE pointer {xref}"));
-                }
-            }
-        }
-
-        for link in self.pending_media {
-            match self.media_ids.get(&link.xref) {
-                Some(media_ids) => {
-                    for media_id in media_ids {
-                        link_media(&self.tx, media_id, &link.owner)?;
-                    }
-                }
-                None => self
-                    .report
-                    .warnings
-                    .push(format!("dangling OBJE pointer {}", link.xref)),
-            }
-        }
-
-        self.tx.commit()?;
-        Ok(self.report)
+        Ok(())
     }
 }
 
