@@ -840,22 +840,7 @@ impl<'a> SiteWriter<'a> {
         Ok(())
     }
 
-    fn run(mut self) -> Result<WebsiteStats, String> {
-        self.prepare_directories()?;
-        self.build_page_maps();
-        self.copy_media();
-
-        self.write_index()?;
-        self.write_surnames()?;
-        self.write_people()?;
-        self.write_families()?;
-        self.write_places()?;
-        self.write_sources()?;
-        self.write_repositories()?;
-        self.write_gallery()?;
-        self.write_chart()?;
-
-        // Assets and search.
+    fn write_assets(&mut self) -> Result<(), String> {
         fs::write(
             self.directory.join("assets").join("site.css"),
             CSS.as_bytes(),
@@ -868,6 +853,10 @@ impl<'a> SiteWriter<'a> {
         )
         .map_err(|error| error.to_string())?;
         self.stats.bytes += SEARCH_JS.len();
+        Ok(())
+    }
+
+    fn write_search_data(&mut self) -> Result<(), String> {
         let entries: Vec<serde_json::Value> = self
             .report
             .people
@@ -893,8 +882,32 @@ impl<'a> SiteWriter<'a> {
         fs::write(self.directory.join("search-data.js"), data.as_bytes())
             .map_err(|error| error.to_string())?;
         self.stats.bytes += data.len();
+        Ok(())
+    }
 
-        Ok(self.stats)
+    fn finish(self) -> WebsiteStats {
+        self.stats
+    }
+
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        self.prepare_directories()?;
+        self.build_page_maps();
+        self.copy_media();
+
+        self.write_index()?;
+        self.write_surnames()?;
+        self.write_people()?;
+        self.write_families()?;
+        self.write_places()?;
+        self.write_sources()?;
+        self.write_repositories()?;
+        self.write_gallery()?;
+        self.write_chart()?;
+
+        self.write_assets()?;
+        self.write_search_data()?;
+
+        Ok(self.finish())
     }
 }
 
