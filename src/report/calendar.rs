@@ -80,6 +80,7 @@ pub fn render_html(report: &CalendarReport) -> String {
     html.push_str(&escape_html(&report.tree_name));
     html.push_str("</title><style>");
     html.push_str(CSS);
+    html.push_str(&print_css(report.orientation));
     html.push_str("</style></head><body>");
     html.push_str("<div class=\"toolbar\"><button type=\"button\" onclick=\"window.print()\">Print</button><span>Print or save as PDF from the browser.</span></div>");
     html.push_str("<header><h1>");
@@ -282,8 +283,17 @@ td.name { font-weight: 600; }
 .month .event { font-size: 9px; line-height: 1.2; color: #1e293b; }
 .legend { display: flex; gap: 18px; color: #64748b; font-size: 12px; margin: 4px 0 14px; }
 .empty { color: #64748b; }
-@media print { .toolbar { display: none; } body { background: white; margin: 0; } main { border: none; padding: 0; border-radius: 0; } .months { grid-template-columns: repeat(3, 1fr); } .month { border-color: #bbb; } @page { size: landscape; margin: 8mm; } }
 "#;
+
+fn print_css(orientation: CalendarOrientation) -> String {
+    let page_size = match orientation {
+        CalendarOrientation::Portrait => "portrait",
+        CalendarOrientation::Landscape => "landscape",
+    };
+    format!(
+        "@media print {{ .toolbar {{ display: none; }} body {{ background: white; margin: 0; }} main {{ border: none; padding: 0; border-radius: 0; }} .months {{ display: block; }} .month {{ border-color: #bbb; break-inside: avoid; }} .month:not(:last-child) {{ break-after: page; page-break-after: always; }} @page {{ size: {page_size}; margin: 8mm; }} }}"
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -369,6 +379,28 @@ mod tests {
         assert!(html.contains("m. Ada &amp; Bo (1838)"));
         assert!(html.contains("Mon"));
         assert!(html.contains("b. Birth"));
+    }
+
+    #[test]
+    fn year_calendar_prints_one_month_per_page() {
+        let html = render_html(&year_report());
+        assert!(html.contains("size: portrait"), "{html}");
+        assert!(html.contains(".months { display: block; }"), "{html}");
+        assert!(html.contains("break-after: page"), "{html}");
+        assert!(html.contains("page-break-after: always"), "{html}");
+        assert!(!html.contains("repeat(3"), "{html}");
+    }
+
+    #[test]
+    fn orientation_controls_page_size() {
+        let mut report = year_report();
+        report.orientation = CalendarOrientation::Landscape;
+        let html = render_html(&report);
+        assert!(html.contains("size: landscape"), "{html}");
+
+        report.orientation = CalendarOrientation::Portrait;
+        let html = render_html(&report);
+        assert!(html.contains("size: portrait"), "{html}");
     }
 
     #[test]
