@@ -1312,9 +1312,11 @@ mod tests {
             media: Vec::new(),
             chart_svg: None,
         };
-        write_site(&dir, &report).expect("site");
+        let stats = write_site(&dir, &report).expect("site");
         assert!(dir.join("index.html").is_file());
         assert!(dir.join("assets/site.css").is_file());
+        assert!(!dir.join("charts").exists());
+        assert_eq!(stats.media, 0);
         let index = fs::read_to_string(dir.join("index.html")).expect("index");
         assert!(index.contains("0 people"));
         let _ = fs::remove_dir_all(dir);
