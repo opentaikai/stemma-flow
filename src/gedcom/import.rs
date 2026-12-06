@@ -1989,57 +1989,7 @@ impl<'conn> ImportSession<'conn> {
 
         self.write_participants()?;
 
-        // Materialise SOUR records as sources, then attach the pending citations.
-        // Insertion follows document order so repeated exports stay deterministic.
-        let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(self.sour_order.len());
-        for xref in &self.sour_order {
-            let Some(source) = self.sour_meta.get(xref.as_str()) else {
-                continue;
-            };
-            let source_id = insert_source(&self.tx, source, &self.repo_ids, &mut self.report)?;
-            collect_media(
-                &self.tx,
-                &source.media,
-                MediaOwner::Source(source_id.clone()),
-                &self.media_ids,
-                &mut self.pending_media,
-                &mut self.pending_task_links,
-                base_dir,
-                tree_base,
-                &mut self.report,
-            )?;
-            collect_task_refs(
-                &source.tasks,
-                TaskOwner::Source(source_id.clone()),
-                &mut self.pending_task_links,
-            );
-            source_ids.insert(xref.as_str(), source_id);
-        }
-        for citation in &self.pending_citations {
-            match source_ids.get(citation.xref.as_str()) {
-                Some(source_id) => insert_citation(
-                    &self.tx,
-                    source_id,
-                    citation.page.as_deref(),
-                    citation.quality.as_deref(),
-                    &citation.notes,
-                    &citation.media,
-                    &citation.tasks,
-                    citation.media_type.as_deref(),
-                    citation.data_date.as_deref(),
-                    citation.data_text.as_deref(),
-                    Some(&citation.event_id),
-                    &mut self.pending_shared_notes,
-                    &mut self.pending_media,
-                    &mut self.pending_task_links,
-                    &mut self.report,
-                )?,
-                None => self
-                    .report
-                    .warnings
-                    .push(format!("dangling SOUR pointer {}", citation.xref)),
-            }
-        }
+        self.write_sources(base_dir, tree_base)?;
 
         for association in self.pending_associations {
             match self.id_map.get(&association.xref) {
@@ -2167,6 +2117,65 @@ impl<'conn> ImportSession<'conn> {
         self.tx.commit()?;
         Ok(self.report)
     }
+    fn write_sources(
+        &mut self,
+        base_dir: Option<&Path>,
+        tree_base: Option<&Path>,
+    ) -> Result<(), GedcomError> {
+        // Materialise SOUR records as sources, then attach the pending citations.
+        // Insertion follows document order so repeated exports stay deterministic.
+        let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(self.sour_order.len());
+        for xref in &self.sour_order {
+            let Some(source) = self.sour_meta.get(xref.as_str()) else {
+                continue;
+            };
+            let source_id = insert_source(&self.tx, source, &self.repo_ids, &mut self.report)?;
+            collect_media(
+                &self.tx,
+                &source.media,
+                MediaOwner::Source(source_id.clone()),
+                &self.media_ids,
+                &mut self.pending_media,
+                &mut self.pending_task_links,
+                base_dir,
+                tree_base,
+                &mut self.report,
+            )?;
+            collect_task_refs(
+                &source.tasks,
+                TaskOwner::Source(source_id.clone()),
+                &mut self.pending_task_links,
+            );
+            source_ids.insert(xref.as_str(), source_id);
+        }
+        for citation in &self.pending_citations {
+            match source_ids.get(citation.xref.as_str()) {
+                Some(source_id) => insert_citation(
+                    &self.tx,
+                    source_id,
+                    citation.page.as_deref(),
+                    citation.quality.as_deref(),
+                    &citation.notes,
+                    &citation.media,
+                    &citation.tasks,
+                    citation.media_type.as_deref(),
+                    citation.data_date.as_deref(),
+                    citation.data_text.as_deref(),
+                    Some(&citation.event_id),
+                    &mut self.pending_shared_notes,
+                    &mut self.pending_media,
+                    &mut self.pending_task_links,
+                    &mut self.report,
+                )?,
+                None => self
+                    .report
+                    .warnings
+                    .push(format!("dangling SOUR pointer {}", citation.xref)),
+            }
+        }
+        Ok(())
+    }
+
     fn write_participants(&mut self) -> Result<(), GedcomError> {
         for participant in &self.pending_participants {
             let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
