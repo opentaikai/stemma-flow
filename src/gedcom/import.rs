@@ -1993,9 +1993,14 @@ impl<'conn> ImportSession<'conn> {
 
         self.write_pending()?;
 
+        self.finish()
+    }
+
+    fn finish(self) -> Result<ImportReport, GedcomError> {
         self.tx.commit()?;
         Ok(self.report)
     }
+
     fn write_pending(&mut self) -> Result<(), GedcomError> {
         for association in &self.pending_associations {
             match self.id_map.get(&association.xref) {
