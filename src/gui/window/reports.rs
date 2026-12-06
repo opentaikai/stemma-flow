@@ -166,14 +166,14 @@ impl TreeWindow {
             .iter()
             .find(|person| person.id == root_id)
             .ok_or_else(|| "root person not found".to_string())?;
-        let scene = crate::gui::layout::build_pedigree_scene(
+        let mut scene = crate::gui::layout::build_pedigree_scene(
             &self.session.tree,
             root_id,
             generations,
             self.session.tree_settings.surname_first,
         );
         let portraits = self.app.portrait_paths().unwrap_or_default();
-        let people = scene
+        let people: Vec<crate::report::photo_tree::PhotoTreePerson> = scene
             .nodes
             .iter()
             .filter_map(|node| {
@@ -204,6 +204,12 @@ impl TreeWindow {
                 })
             })
             .collect();
+        let metrics = crate::report::photo_tree::metrics(&people);
+        crate::gui::layout::scale_scene(
+            &mut scene,
+            metrics.card_width / crate::gui::layout::NODE_W,
+            metrics.card_height / crate::gui::layout::NODE_H,
+        );
         Ok(crate::report::photo_tree::PhotoTreeReport {
             title: "Photo Tree".to_string(),
             tree_name: self.tree_name(),

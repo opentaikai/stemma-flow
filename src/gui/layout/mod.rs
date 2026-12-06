@@ -19,6 +19,8 @@ mod scene;
 pub use pedigree::build_pedigree_scene;
 pub use scene::{NodeGeom, TreeScene, UnionGeom, truncate_name};
 
+use egui::{Pos2, Rect};
+
 use crate::db::FamilyTree;
 use builder::LayoutBuilder;
 
@@ -51,6 +53,36 @@ pub fn build_scene(tree: &FamilyTree, surname_first: bool) -> TreeScene {
     let mut builder = LayoutBuilder::new(tree, surname_first);
     builder.layout();
     builder.finish()
+}
+
+/// Scales every node, union and scene bound independently on each axis.
+pub fn scale_scene(scene: &mut TreeScene, x_factor: f32, y_factor: f32) {
+    for node in &mut scene.nodes {
+        let min = Pos2::new(node.bounds.min.x * x_factor, node.bounds.min.y * y_factor);
+        let size = egui::vec2(
+            node.bounds.width() * x_factor,
+            node.bounds.height() * y_factor,
+        );
+        node.bounds = Rect::from_min_size(min, size);
+    }
+    for union in &mut scene.unions {
+        if let Some([start, end]) = &mut union.spouse_line {
+            *start = Pos2::new(start.x * x_factor, start.y * y_factor);
+            *end = Pos2::new(end.x * x_factor, end.y * y_factor);
+        }
+        union.union = Pos2::new(union.union.x * x_factor, union.union.y * y_factor);
+        union.trunk_y *= y_factor;
+        union.parent_rank_y *= y_factor;
+        for (_, point) in &mut union.children {
+            *point = Pos2::new(point.x * x_factor, point.y * y_factor);
+        }
+    }
+    let min = Pos2::new(scene.bounds.min.x * x_factor, scene.bounds.min.y * y_factor);
+    let size = egui::vec2(
+        scene.bounds.width() * x_factor,
+        scene.bounds.height() * y_factor,
+    );
+    scene.bounds = Rect::from_min_size(min, size);
 }
 
 /// Refreshes node labels from `tree` without moving any geometry.
@@ -635,6 +667,24 @@ mod tests {
             sibling.min.x - node(&scene, "i3").bounds.max.x >= H_SPACING - 1e-6,
             "siblings keep the node separation"
         );
+    }
+
+    #[test]
+    fn scale_scene_scales_nodes_unions_and_bounds() {
+        let mut scene = build_scene(&fixture(), false);
+        let before_node = node(&scene, "i1").bounds;
+        let before_union = union(&scene, "f1").union;
+        let before_bounds = scene.bounds;
+        scale_scene(&mut scene, 1.5, 2.0);
+        let scaled_node = node(&scene, "i1").bounds;
+        assert_eq!(scaled_node.min.x, before_node.min.x * 1.5);
+        assert_eq!(scaled_node.min.y, before_node.min.y * 2.0);
+        assert_eq!(scaled_node.width(), before_node.width() * 1.5);
+        assert_eq!(scaled_node.height(), before_node.height() * 2.0);
+        assert_eq!(union(&scene, "f1").union.x, before_union.x * 1.5);
+        assert_eq!(union(&scene, "f1").union.y, before_union.y * 2.0);
+        assert_eq!(scene.bounds.width(), before_bounds.width() * 1.5);
+        assert_eq!(scene.bounds.height(), before_bounds.height() * 2.0);
     }
 
     #[test]

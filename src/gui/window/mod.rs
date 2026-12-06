@@ -2340,6 +2340,8 @@ mod tests {
         assert_eq!(photo_tree.root_name, "Ada King");
         assert_eq!(photo_tree.people.len(), 1);
         assert_eq!(photo_tree.scene.nodes.len(), 1);
+        assert!(photo_tree.scene.nodes[0].bounds.width() > 140.0);
+        assert!(photo_tree.scene.nodes[0].bounds.height() > 56.0);
 
         let media_id = window
             .app

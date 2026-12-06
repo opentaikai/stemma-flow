@@ -174,9 +174,15 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         // Pedigree charts prioritise text: only reserve the portrait cell
         // when a real photo exists. The photo tree keeps its initials.
         let show_photo = report.include_photos && (photo_uri.is_some() || !report.show_places);
+        let photo_size = if pedigree {
+            (card_h - 16.0).clamp(20.0, 40.0)
+        } else if photo_uri.is_some() {
+            (card_h - 16.0).clamp(20.0, PHOTO_CELL)
+        } else {
+            (card_h - 20.0).clamp(20.0, INITIAL_CELL)
+        };
         let photo_x = x + 8.0;
-        let photo_y = card_y + 8.0;
-        let photo_size = (card_h - 16.0).clamp(20.0, 40.0);
+        let photo_y = card_y + (card_h - photo_size) * 0.5;
         let text_x = if show_photo {
             photo_x + photo_size + 10.0
         } else {
@@ -201,9 +207,10 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
                 let initial = person
                     .map(|person| first_letter(&person.name))
                     .unwrap_or_default();
+                let initial_size = (photo_size * 0.4).clamp(14.0, 24.0);
                 let _ = write!(
                     html,
-                    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" class=\"initial\">{}</text>",
+                    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" class=\"initial\" style=\"font-size:{initial_size:.0}px\">{}</text>",
                     photo_x + photo_size / 2.0,
                     photo_y + photo_size / 2.0 + 4.0,
                     escape_html(&initial)
@@ -219,17 +226,21 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
             html,
             "<defs><clipPath id=\"text-{index}\"><rect x=\"{text_x:.1}\" y=\"{card_y:.1}\" width=\"{text_width:.1}\" height=\"{card_h:.1}\" /></clipPath></defs><g clip-path=\"url(#text-{index})\">"
         );
-        let name_y = if pedigree { card_y + 16.0 } else { y + 20.0 };
         let raw_name = person
             .map(|person| person.name.as_str())
             .unwrap_or(node.display_name.as_str());
-        let names = if pedigree {
-            wrap_name(raw_name, name_width)
+        let names = wrap_name(raw_name, name_width);
+        let (name_y, line_height) = if pedigree {
+            (card_y + 16.0, NAME_LINE_HEIGHT)
         } else {
-            vec![fit_text(raw_name, name_width, NAME_FONT_SIZE)]
+            match names.len() {
+                0 | 1 => (card_y + 26.0, PHOTO_NAME_LINE_HEIGHT),
+                2 => (card_y + 20.0, PHOTO_NAME_LINE_HEIGHT),
+                _ => (card_y + 14.0, PHOTO_NAME_LINE_HEIGHT),
+            }
         };
         for (line, name) in names.iter().enumerate() {
-            let baseline = name_y + line as f32 * NAME_LINE_HEIGHT;
+            let baseline = name_y + line as f32 * line_height;
             let _ = write!(
                 html,
                 "<text x=\"{name_x:.1}\" y=\"{baseline:.1}\" class=\"name\">{}</text>",
@@ -261,10 +272,14 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
             } else {
                 let dates = dates(&person.birth, &person.death);
                 if !dates.is_empty() {
+                    let dates_y = match names.len() {
+                        0 | 1 => card_y + 52.0,
+                        2 => card_y + 60.0,
+                        _ => card_y + 74.0,
+                    };
                     let _ = write!(
                         html,
-                        "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        y + 40.0,
+                        "<text x=\"{text_x:.1}\" y=\"{dates_y:.1}\" class=\"dates\">{}</text>",
                         escape_html(&fit_text(&dates, detail_width, DATE_FONT_SIZE))
                     );
                 }
@@ -325,7 +340,90 @@ fn dates(birth: &str, death: &str) -> String {
     }
 }
 
+/// Content-aware card metrics for the photo tree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhotoTreeMetrics {
+    pub card_width: f32,
+    pub card_height: f32,
+    pub max_cell: f32,
+    pub name_width: f32,
+}
+
+/// Chooses a uniform card size that fits the photo tree content.
+pub fn metrics(people: &[PhotoTreePerson]) -> PhotoTreeMetrics {
+    let max_cell = if people.iter().any(|person| person.photo.is_some()) {
+        PHOTO_CELL
+    } else {
+        INITIAL_CELL
+    };
+    let date_width = people
+        .iter()
+        .map(|person| {
+            dates(&person.birth, &person.death).chars().count() as f32
+                * DATE_FONT_SIZE
+                * AVG_GLYPH_WIDTH
+        })
+        .fold(0.0, f32::max);
+
+    let max_name_width = (MAX_CARD_WIDTH - 8.0 - max_cell - 10.0 - 4.0).min(MAX_NAME_WIDTH);
+    let mut name_width = max_name_width;
+    let mut max_lines = MAX_NAME_LINES;
+    let mut found = false;
+    let mut candidate = MIN_NAME_WIDTH;
+    while candidate <= max_name_width {
+        let mut lines = 0;
+        let fits = people
+            .iter()
+            .all(|person| match wrap_name_checked(&person.name, candidate) {
+                Some(wrapped) => {
+                    lines = lines.max(wrapped.len());
+                    true
+                }
+                None => false,
+            });
+        if fits {
+            name_width = candidate;
+            max_lines = lines.max(1);
+            found = true;
+            break;
+        }
+        candidate += 2.0;
+    }
+    if !found {
+        max_lines = people
+            .iter()
+            .map(|person| wrap_name(&person.name, name_width).len().max(1))
+            .max()
+            .unwrap_or(1);
+    }
+
+    let text_width = name_width.max(date_width);
+    let card_width =
+        (8.0 + max_cell + 10.0 + text_width + 4.0).clamp(MIN_CARD_WIDTH, MAX_CARD_WIDTH);
+    let card_height = match max_lines {
+        1 if max_cell >= PHOTO_CELL => 72.0,
+        1 => 64.0,
+        2 if max_cell >= PHOTO_CELL => 80.0,
+        2 => 76.0,
+        _ if max_cell >= PHOTO_CELL => 92.0,
+        _ => 88.0,
+    };
+    PhotoTreeMetrics {
+        card_width,
+        card_height,
+        max_cell,
+        name_width,
+    }
+}
+
 const NAME_FONT_SIZE: f32 = 12.0;
+const PHOTO_NAME_LINE_HEIGHT: f32 = 14.0;
+const PHOTO_CELL: f32 = 56.0;
+const INITIAL_CELL: f32 = 36.0;
+const MIN_CARD_WIDTH: f32 = 180.0;
+const MAX_CARD_WIDTH: f32 = 240.0;
+const MIN_NAME_WIDTH: f32 = 90.0;
+const MAX_NAME_WIDTH: f32 = 180.0;
 const DATE_FONT_SIZE: f32 = 10.0;
 /// Taller pedigree card that fits three name lines plus two date lines.
 const PEDIGREE_CARD_HEIGHT: f32 = 70.0;
@@ -377,6 +475,41 @@ fn wrap_name(value: &str, width: f32) -> Vec<String> {
         remaining = remaining.trim_start().to_string();
         if remaining.is_empty() {
             return lines;
+        }
+    }
+}
+
+/// Wraps a name into at most [`MAX_NAME_LINES`] lines, returning `None`
+/// when the final line would need truncation.
+fn wrap_name_checked(value: &str, width: f32) -> Option<Vec<String>> {
+    let max = max_chars(width, NAME_FONT_SIZE);
+    let mut remaining = value.trim().to_string();
+    if remaining.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut lines = Vec::new();
+    loop {
+        if remaining.chars().count() <= max {
+            lines.push(remaining);
+            return Some(lines);
+        }
+        if lines.len() + 1 == MAX_NAME_LINES {
+            return None;
+        }
+        let chars: Vec<char> = remaining.chars().collect();
+        let mut split = max.min(chars.len());
+        for index in (1..split).rev() {
+            if chars[index] == ' ' {
+                split = index;
+                break;
+            }
+        }
+        let first: String = chars[..split].iter().collect();
+        lines.push(first.trim_end().to_string());
+        remaining = chars[split..].iter().collect::<String>();
+        remaining = remaining.trim_start().to_string();
+        if remaining.is_empty() {
+            return Some(lines);
         }
     }
 }
@@ -487,6 +620,56 @@ mod tests {
             }],
             show_places: false,
             include_photos: true,
+        }
+    }
+
+    fn person(name: &str, photo: Option<PathBuf>) -> PhotoTreePerson {
+        PhotoTreePerson {
+            person_id: "p1".to_string(),
+            name: name.to_string(),
+            number: None,
+            birth: "10 Jan 1902".to_string(),
+            birth_place: String::new(),
+            death: "1983".to_string(),
+            death_place: String::new(),
+            photo,
+        }
+    }
+
+    #[test]
+    fn metrics_use_compact_cards_for_short_names() {
+        let metrics = metrics(&[person("Ada King", None)]);
+        assert_eq!(metrics.max_cell, INITIAL_CELL);
+        assert_eq!(metrics.card_width, MIN_CARD_WIDTH);
+        assert_eq!(metrics.card_height, 64.0);
+    }
+
+    #[test]
+    fn metrics_grow_for_long_names_and_real_photos() {
+        let metrics = metrics(&[person(
+            "Феоктиста Соловьева",
+            Some(PathBuf::from("photo.png")),
+        )]);
+        assert_eq!(metrics.max_cell, PHOTO_CELL);
+        assert!(metrics.card_width > MIN_CARD_WIDTH);
+        assert!(metrics.card_height >= 80.0);
+    }
+
+    #[test]
+    fn photo_tree_wraps_long_names_and_dates() {
+        let mut report = report();
+        report.scene.nodes[0].bounds = Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(210.0, 84.0));
+        report.people[0].name = "Феоктиста Соловьева".to_string();
+        report.people[0].birth = "10 Jan 1902".to_string();
+        report.people[0].death = "1983".to_string();
+        let html = render_html(&report);
+        assert!(html.contains(">Феоктиста</text>"), "{html}");
+        assert!(html.contains(">Соловьева</text>"), "{html}");
+        assert!(html.contains("10 Jan 1902 \u{2013} 1983"), "{html}");
+        assert!(!html.contains('…'), "{html}");
+        assert!(html.contains("height=\"84.0\""), "{html}");
+        if let Some(path) = report.people[0].photo.as_ref() {
+            let _ = std::fs::remove_file(path);
         }
     }
 
