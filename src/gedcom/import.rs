@@ -1987,44 +1987,7 @@ impl<'conn> ImportSession<'conn> {
 
         self.resolve_links()?;
 
-        for participant in &self.pending_participants {
-            let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
-                self.report
-                    .warnings
-                    .push(format!("dangling _WITN pointer {}", participant.xref));
-                continue;
-            };
-            let (event_type, principal): (String, Option<String>) = self.tx.query_row(
-                "SELECT event_type, person_id FROM events WHERE id = ?1",
-                params![participant.event_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            if principal.as_deref() == Some(person_id.as_str()) {
-                self.report.warnings.push(format!(
-                    "event principal {} cannot also be a witness",
-                    participant.xref
-                ));
-                continue;
-            }
-            let role_key = crate::db::facts::ensure_role_label(
-                &self.tx,
-                &event_type,
-                participant.role.as_deref().unwrap_or("Witness"),
-            )?;
-            let sort_order: i64 = self.tx.query_row(
-                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM event_participants
-             WHERE event_id = ?1",
-                params![participant.event_id],
-                |row| row.get(0),
-            )?;
-            let changed = self.tx.execute(
-                "INSERT OR IGNORE INTO event_participants
-             (event_id, person_id, role_key, sort_order)
-             VALUES (?1, ?2, ?3, ?4)",
-                params![participant.event_id, person_id, role_key, sort_order],
-            )?;
-            self.report.participants += changed;
-        }
+        self.write_participants()?;
 
         // Materialise SOUR records as sources, then attach the pending citations.
         // Insertion follows document order so repeated exports stay deterministic.
@@ -2204,6 +2167,48 @@ impl<'conn> ImportSession<'conn> {
         self.tx.commit()?;
         Ok(self.report)
     }
+    fn write_participants(&mut self) -> Result<(), GedcomError> {
+        for participant in &self.pending_participants {
+            let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
+                self.report
+                    .warnings
+                    .push(format!("dangling _WITN pointer {}", participant.xref));
+                continue;
+            };
+            let (event_type, principal): (String, Option<String>) = self.tx.query_row(
+                "SELECT event_type, person_id FROM events WHERE id = ?1",
+                params![participant.event_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if principal.as_deref() == Some(person_id.as_str()) {
+                self.report.warnings.push(format!(
+                    "event principal {} cannot also be a witness",
+                    participant.xref
+                ));
+                continue;
+            }
+            let role_key = crate::db::facts::ensure_role_label(
+                &self.tx,
+                &event_type,
+                participant.role.as_deref().unwrap_or("Witness"),
+            )?;
+            let sort_order: i64 = self.tx.query_row(
+                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM event_participants
+             WHERE event_id = ?1",
+                params![participant.event_id],
+                |row| row.get(0),
+            )?;
+            let changed = self.tx.execute(
+                "INSERT OR IGNORE INTO event_participants
+             (event_id, person_id, role_key, sort_order)
+             VALUES (?1, ?2, ?3, ?4)",
+                params![participant.event_id, person_id, role_key, sort_order],
+            )?;
+            self.report.participants += changed;
+        }
+        Ok(())
+    }
+
     fn resolve_links(&mut self) -> Result<(), GedcomError> {
         // Pass 2: resolve pointers into spouse slots and the child junction.
         for family in &self.family_links {
