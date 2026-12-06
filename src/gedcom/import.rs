@@ -1930,6 +1930,19 @@ pub fn import_gedcom_with_base<R: BufRead>(
 /// Imports GEDCOM, resolving media against `base_dir` and storing paths
 /// relative to `tree_base` when possible.
 /// Working state for one GEDCOM import transaction.
+///
+/// All phases run inside the single `tx`; only [`ImportSession::finish`]
+/// commits it, so any error rolls the whole import back.
+///
+/// Phase order:
+/// 1. [`ImportSession::parse_records`] streams level-0 records into
+///    people/families and collects pending xref links.
+/// 2. [`ImportSession::resolve_links`] fills spouse and child pointers.
+/// 3. [`ImportSession::write_participants`] inserts `_WITN` participants.
+/// 4. [`ImportSession::write_sources`] materialises `SOUR` records and citations.
+/// 5. [`ImportSession::write_pending`] resolves associations, tasks, groups,
+///    notes and media links.
+/// 6. [`ImportSession::finish`] commits the transaction and returns the report.
 struct ImportSession<'conn> {
     tx: Transaction<'conn>,
     report: ImportReport,
@@ -1981,6 +1994,7 @@ impl<'conn> ImportSession<'conn> {
         }
     }
 
+    /// Runs every import phase in order, then commits.
     fn run<R: BufRead>(
         mut self,
         reader: RecordReader<R>,
@@ -2000,11 +2014,13 @@ impl<'conn> ImportSession<'conn> {
         self.finish()
     }
 
+    /// Commits the single import transaction and returns the report.
     fn finish(self) -> Result<ImportReport, GedcomError> {
         self.tx.commit()?;
         Ok(self.report)
     }
 
+    /// Resolves pending associations, tasks, groups, notes and media links.
     fn write_pending(&mut self) -> Result<(), GedcomError> {
         for association in &self.pending_associations {
             match self.id_map.get(&association.xref) {
@@ -2131,6 +2147,7 @@ impl<'conn> ImportSession<'conn> {
         Ok(())
     }
 
+    /// Materialises `SOUR` records and attaches pending citations in document order.
     fn write_sources(
         &mut self,
         base_dir: Option<&Path>,
@@ -2190,6 +2207,7 @@ impl<'conn> ImportSession<'conn> {
         Ok(())
     }
 
+    /// Inserts pending `_WITN` event participants.
     fn write_participants(&mut self) -> Result<(), GedcomError> {
         for participant in &self.pending_participants {
             let Some(person_id) = self.id_map.get(participant.xref.as_str()) else {
@@ -2232,6 +2250,7 @@ impl<'conn> ImportSession<'conn> {
         Ok(())
     }
 
+    /// Resolves family and person pointers into spouse slots and child links.
     fn resolve_links(&mut self) -> Result<(), GedcomError> {
         // Pass 2: resolve pointers into spouse slots and the child junction.
         for family in &self.family_links {
@@ -2320,6 +2339,7 @@ impl<'conn> ImportSession<'conn> {
         Ok(())
     }
 
+    /// Streams level-0 records into the tables and records xref -> UUID links.
     fn parse_records<R: BufRead>(
         &mut self,
         mut reader: RecordReader<R>,
@@ -2333,6 +2353,7 @@ impl<'conn> ImportSession<'conn> {
         self.report.warnings.extend(reader.into_warnings());
         Ok(())
     }
+    /// Writes one `INDI` record, its events, media, tasks and associations.
     fn write_indi(
         &mut self,
         indi: IndiRecord,
@@ -2471,6 +2492,7 @@ impl<'conn> ImportSession<'conn> {
         Ok(())
     }
 
+    /// Writes one `FAM` record and its events.
     fn write_fam(
         &mut self,
         fam: FamRecord,
@@ -2567,6 +2589,7 @@ impl<'conn> ImportSession<'conn> {
         Ok(())
     }
 
+    /// Writes one record; `Indi`/`Fam` delegate to their dedicated writers.
     fn write_record(
         &mut self,
         record: Record,
@@ -2743,6 +2766,10 @@ impl<'conn> ImportSession<'conn> {
     }
 }
 
+/// Imports GEDCOM, resolving media against `base_dir` and storing paths
+/// relative to `tree_base` when possible.
+///
+/// The whole import runs inside one transaction; any error rolls it back.
 pub fn import_gedcom_with_bases<R: BufRead>(
     conn: &mut Connection,
     reader: R,
