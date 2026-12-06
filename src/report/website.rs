@@ -164,7 +164,7 @@ impl<'a> SiteWriter<'a> {
         }
     }
 
-    fn run(mut self) -> Result<WebsiteStats, String> {
+    fn prepare_directories(&self) -> Result<(), String> {
         fs::create_dir_all(self.directory).map_err(|error| error.to_string())?;
         for folder in [
             "assets",
@@ -181,7 +181,10 @@ impl<'a> SiteWriter<'a> {
         if self.report.chart_svg.is_some() {
             fs::create_dir_all(self.directory.join("charts")).map_err(|error| error.to_string())?;
         }
+        Ok(())
+    }
 
+    fn build_page_maps(&mut self) {
         self.person_pages = self
             .report
             .people
@@ -234,8 +237,9 @@ impl<'a> SiteWriter<'a> {
             .enumerate()
             .map(|(index, surname)| (surname.clone(), format!("s{:04}.html", index + 1)))
             .collect();
+    }
 
-        // Copy media.
+    fn copy_media(&mut self) {
         self.media_paths = Vec::with_capacity(self.report.media.len());
         for (index, media) in self.report.media.iter().enumerate() {
             if !media.source.is_file() {
@@ -263,6 +267,12 @@ impl<'a> SiteWriter<'a> {
                 self.media_paths.push(None);
             }
         }
+    }
+
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        self.prepare_directories()?;
+        self.build_page_maps();
+        self.copy_media();
 
         let page =
             |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
