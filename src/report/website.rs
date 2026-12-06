@@ -269,15 +269,7 @@ impl<'a> SiteWriter<'a> {
         }
     }
 
-    fn run(mut self) -> Result<WebsiteStats, String> {
-        self.prepare_directories()?;
-        self.build_page_maps();
-        self.copy_media();
-
-        let page =
-            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
-
-        // Index.
+    fn write_index(&mut self) -> Result<(), String> {
         let mut index = String::new();
         index.push_str("<section class=\"hero\"><h1>");
         index.push_str(&escape_html(&self.report.title));
@@ -328,11 +320,13 @@ impl<'a> SiteWriter<'a> {
         );
         write_page(
             &self.directory.join("index.html"),
-            &page(&self.report.title, "", index),
+            &site_page(&self.report.title, "", self.report, index),
             &mut self.stats,
         )?;
+        Ok(())
+    }
 
-        // Surname pages.
+    fn write_surnames(&mut self) -> Result<(), String> {
         for (surname, url) in &self.surname_pages {
             let mut body = String::new();
             body.push_str("<h1>");
@@ -352,10 +346,23 @@ impl<'a> SiteWriter<'a> {
             body.push_str("</ul>");
             write_page(
                 &self.directory.join("surnames").join(url),
-                &page(surname, "../", body),
+                &site_page(surname, "../", self.report, body),
                 &mut self.stats,
             )?;
         }
+        Ok(())
+    }
+
+    fn run(mut self) -> Result<WebsiteStats, String> {
+        self.prepare_directories()?;
+        self.build_page_maps();
+        self.copy_media();
+
+        self.write_index()?;
+        self.write_surnames()?;
+
+        let page =
+            |title: &str, prefix: &str, body: String| site_page(title, prefix, self.report, body);
 
         // Person pages.
         for person in &self.report.people {
