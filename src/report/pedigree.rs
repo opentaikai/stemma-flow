@@ -38,14 +38,13 @@ pub fn render_html(report: &PedigreeReport) -> String {
 
 /// Writes the rendered chart to `path`.
 pub fn write_html(path: &Path, report: &PedigreeReport) -> Result<usize, String> {
-    let html = render_html(report);
-    let html = crate::report::print::decorate(
-        html,
+    crate::report::output::write_report(
+        path,
+        render_html(report),
         crate::model::print_profile::ReportKind::PedigreeChart,
         &report.tree_name,
         &report.generated_at,
-    );
-    crate::report::output::write(path, &html)
+    )
 }
 
 #[cfg(test)]

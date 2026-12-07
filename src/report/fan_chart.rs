@@ -226,14 +226,13 @@ pub fn render_html(report: &FanChartReport) -> String {
 
 /// Writes the rendered chart to `path`.
 pub fn write_html(path: &Path, report: &FanChartReport) -> Result<usize, String> {
-    let html = render_html(report);
-    let html = crate::report::print::decorate(
-        html,
+    crate::report::output::write_report(
+        path,
+        render_html(report),
         crate::model::print_profile::ReportKind::FanChart,
         &report.tree_name,
         &report.generated_at,
-    );
-    crate::report::output::write(path, &html)
+    )
 }
 
 fn sector_path(sector: &FanSector) -> String {

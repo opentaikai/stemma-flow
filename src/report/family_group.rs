@@ -217,14 +217,13 @@ fn push_vital(html: &mut String, label: &str, date: &str, place: &str) {
 
 /// Writes the rendered sheet to `path`.
 pub fn write_html(path: &Path, report: &FamilyGroupSheetReport) -> Result<usize, String> {
-    let html = render_html(report);
-    let html = crate::report::print::decorate(
-        html,
+    crate::report::output::write_report(
+        path,
+        render_html(report),
         crate::model::print_profile::ReportKind::FamilyGroupSheet,
         &report.tree_name,
         &report.generated_at,
-    );
-    crate::report::output::write(path, &html)
+    )
 }
 
 fn event_cell(date: &str, place: &str) -> String {

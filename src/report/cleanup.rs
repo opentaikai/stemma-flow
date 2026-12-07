@@ -187,14 +187,13 @@ impl CleanupReport {
 
     /// Writes the rendered report to `path`.
     pub fn write_html(&self, path: &Path) -> Result<usize, String> {
-        let html = self.render_html();
-        let html = crate::report::print::decorate(
-            html,
+        crate::report::output::write_report(
+            path,
+            self.render_html(),
             crate::model::print_profile::ReportKind::CleanupReports,
             self.tree_name(),
             self.generated_at(),
-        );
-        crate::report::output::write(path, &html)
+        )
     }
 }
 

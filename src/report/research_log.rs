@@ -163,14 +163,13 @@ pub fn render_html(report: &ResearchLogReport) -> String {
 
 /// Writes a report to `path`, returning the number of bytes written.
 pub fn write_html(path: &Path, report: &ResearchLogReport) -> Result<usize, String> {
-    let html = render_html(report);
-    let html = crate::report::print::decorate(
-        html,
+    crate::report::output::write_report(
+        path,
+        render_html(report),
         crate::model::print_profile::ReportKind::ResearchLog,
         &report.tree_name,
         &report.generated_at,
-    );
-    crate::report::output::write(path, &html)
+    )
 }
 
 fn grouped_tasks(tasks: &[TaskSummary]) -> Vec<(String, Vec<&TaskSummary>)> {
