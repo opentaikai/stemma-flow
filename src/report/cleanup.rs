@@ -88,7 +88,7 @@ impl CleanupReport {
             CleanupMode::Duplicates => "duplicates",
             CleanupMode::MissingInformation => "missing-information",
         };
-        format!("{prefix}-{timestamp}.html")
+        crate::report::file_name(prefix, &[], timestamp, Some("html"))
     }
 
     /// Number of duplicate pairs or problem rows.

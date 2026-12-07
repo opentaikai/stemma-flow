@@ -32,11 +32,10 @@ pub struct ScrapbookReport {
 }
 
 /// Default timestamped HTML file name.
-pub fn file_name(tree_name: &str, timestamp: &str) -> String {
-    format!(
-        "scrapbook-{}-{timestamp}.html",
-        sanitize_file_stem(tree_name)
-    )
+pub fn file_name(root_name: &str, timestamp: &str) -> String {
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "tree");
+    crate::report::file_name("scrapbook", &[&subject], timestamp, Some("html"))
 }
 
 /// Renders the scrapbook as a standalone, printable HTML document.
@@ -134,29 +133,6 @@ pub fn write_html(path: &Path, report: &ScrapbookReport) -> Result<usize, String
         &report.generated_at,
     );
     crate::report::output::write(path, &html)
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "tree".to_string()
-    } else {
-        out
-    }
 }
 
 const CSS: &str = r#"

@@ -19,18 +19,16 @@ pub const TITLE: &str = "Pedigree Chart";
 
 /// Default timestamped HTML file name.
 pub fn file_name(root_name: &str, timestamp: &str) -> String {
-    format!(
-        "pedigree-{}-{timestamp}.html",
-        photo_tree::sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "tree");
+    crate::report::file_name("pedigree", &[&subject], timestamp, Some("html"))
 }
 
 /// Default timestamped standalone SVG file name.
 pub fn svg_file_name(root_name: &str, timestamp: &str) -> String {
-    format!(
-        "pedigree-{}-{timestamp}.svg",
-        photo_tree::sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "tree");
+    crate::report::file_name("pedigree", &[&subject], timestamp, Some("svg"))
 }
 
 /// Renders the chart as a standalone, printable HTML document.

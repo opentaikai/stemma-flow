@@ -45,11 +45,10 @@ pub struct IndividualSummaryReport {
 }
 
 /// Default timestamped HTML file name.
-pub fn file_name(name: &str, timestamp: &str) -> String {
-    format!(
-        "individual-summary-{}-{timestamp}.html",
-        sanitize_file_stem(name)
-    )
+pub fn file_name(root_name: &str, timestamp: &str) -> String {
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name("individual-summary", &[&subject], timestamp, Some("html"))
 }
 
 /// Renders the summary as a standalone, printable HTML document.
@@ -287,29 +286,6 @@ fn initial(name: &str) -> String {
         .find(|character| character.is_alphabetic())
         .map(|character| character.to_uppercase().to_string())
         .unwrap_or_else(|| "?".to_string())
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "person".to_string()
-    } else {
-        out
-    }
 }
 
 const CSS: &str = r#"

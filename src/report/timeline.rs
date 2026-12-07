@@ -45,11 +45,10 @@ pub struct TimelineReport {
 }
 
 /// Default timestamped HTML file name.
-pub fn file_name(subject_name: &str, timestamp: &str) -> String {
-    format!(
-        "timeline-{}-{timestamp}.html",
-        sanitize_file_stem(subject_name)
-    )
+pub fn file_name(root_name: &str, timestamp: &str) -> String {
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "timeline");
+    crate::report::file_name("timeline", &[&subject], timestamp, Some("html"))
 }
 
 /// Renders the timeline as a standalone, printable HTML document.
@@ -165,29 +164,6 @@ fn render_row(html: &mut String, mode: TimelineMode, entry: &TimelineEntry) {
         html.push_str(&escape_html(age));
     }
     html.push_str("</td></tr>");
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "timeline".to_string()
-    } else {
-        out
-    }
 }
 
 const CSS: &str = r#"

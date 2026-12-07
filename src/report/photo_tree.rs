@@ -35,18 +35,16 @@ pub struct PhotoTreeReport {
 
 /// Default timestamped HTML file name.
 pub fn file_name(root_name: &str, timestamp: &str) -> String {
-    format!(
-        "photo-tree-{}-{timestamp}.html",
-        sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "tree");
+    crate::report::file_name("photo-tree", &[&subject], timestamp, Some("html"))
 }
 
 /// Default timestamped standalone SVG file name.
 pub fn svg_file_name(root_name: &str, timestamp: &str) -> String {
-    format!(
-        "photo-tree-{}-{timestamp}.svg",
-        sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "tree");
+    crate::report::file_name("photo-tree", &[&subject], timestamp, Some("svg"))
 }
 
 /// Renders the chart as a standalone, printable HTML document.
@@ -529,29 +527,6 @@ fn first_letter(value: &str) -> String {
         .find(|character| character.is_alphabetic())
         .map(|character| character.to_uppercase().to_string())
         .unwrap_or_else(|| "?".to_string())
-}
-
-pub(crate) fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "tree".to_string()
-    } else {
-        out
-    }
 }
 
 const CSS: &str = r#"

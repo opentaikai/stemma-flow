@@ -117,8 +117,10 @@ fn strip_page_rules(css: &str) -> String {
 }
 
 /// Default timestamped HTML file name.
-pub fn file_name(title: &str, timestamp: &str) -> String {
-    format!("family-book-{}-{timestamp}.html", sanitize_file_stem(title))
+pub fn file_name(root_name: &str, timestamp: &str) -> String {
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "book");
+    crate::report::file_name("family-book", &[&subject], timestamp, Some("html"))
 }
 
 /// Renders the book as a standalone, printable HTML document.
@@ -198,29 +200,6 @@ pub fn write_html(path: &Path, report: &BookReport) -> Result<usize, String> {
         &report.generated_at,
     );
     crate::report::output::write(path, &html)
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "book".to_string()
-    } else {
-        out
-    }
 }
 
 const CSS: &str = r#"

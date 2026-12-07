@@ -40,18 +40,16 @@ const MAX_LABEL_LINES: usize = 4;
 
 /// Default timestamped HTML file name.
 pub fn file_name(root_name: &str, timestamp: &str) -> String {
-    format!(
-        "fan-chart-{}-{timestamp}.html",
-        sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name("fan-chart", &[&subject], timestamp, Some("html"))
 }
 
 /// Default timestamped standalone SVG file name.
 pub fn svg_file_name(root_name: &str, timestamp: &str) -> String {
-    format!(
-        "fan-chart-{}-{timestamp}.svg",
-        sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name("fan-chart", &[&subject], timestamp, Some("svg"))
 }
 
 /// Renders the chart as a standalone, printable HTML document.
@@ -423,29 +421,6 @@ impl ChartBounds {
             width: (max_x - min_x) + PADDING * 2.0,
             height: (max_y - min_y) + PADDING * 2.0,
         }
-    }
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "person".to_string()
-    } else {
-        out
     }
 }
 

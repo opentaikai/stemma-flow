@@ -61,10 +61,15 @@ pub struct CalendarReport {
 /// Default timestamped HTML file name.
 pub fn file_name(mode: CalendarMode, year: Option<i32>, timestamp: &str) -> String {
     match mode {
-        CalendarMode::Birthdays => format!("birthdays-{timestamp}.html"),
-        CalendarMode::Anniversaries => format!("anniversaries-{timestamp}.html"),
+        CalendarMode::Birthdays => {
+            crate::report::file_name("birthdays", &[], timestamp, Some("html"))
+        }
+        CalendarMode::Anniversaries => {
+            crate::report::file_name("anniversaries", &[], timestamp, Some("html"))
+        }
         CalendarMode::Year => {
-            format!("calendar-{}-{timestamp}.html", year.unwrap_or_default())
+            let year = year.unwrap_or_default().to_string();
+            crate::report::file_name("calendar", &[&year], timestamp, Some("html"))
         }
     }
 }
