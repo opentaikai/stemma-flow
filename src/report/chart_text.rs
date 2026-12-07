@@ -1,5 +1,7 @@
 //! Shared text fitting and wrapping for chart cards.
 
+use crate::report::text::truncate;
+
 /// Conservative average glyph width relative to the font size.
 const AVG_GLYPH_WIDTH: f32 = 0.66;
 
@@ -123,15 +125,6 @@ pub(crate) fn years_baseline(line_count: usize, compact: bool) -> f32 {
         (true, 2) => 47.0,
         (true, _) => 49.0,
     }
-}
-
-fn truncate(value: &str, max: usize) -> String {
-    if value.chars().count() <= max {
-        return value.to_string();
-    }
-    let mut shortened: String = value.chars().take(max.saturating_sub(1)).collect();
-    shortened.push('\u{2026}');
-    shortened
 }
 
 #[cfg(test)]
