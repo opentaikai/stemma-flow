@@ -19,10 +19,9 @@ pub struct ResearchLogReport {
 
 /// Default timestamped HTML file name.
 pub fn file_name(tree_name: &str, timestamp: &str) -> String {
-    format!(
-        "research-log-{}-{timestamp}.html",
-        sanitize_file_stem(tree_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(tree_name, crate::report::StemStyle::GROUP, "family_tree");
+    crate::report::file_name("research-log", &[&subject], timestamp, Some("html"))
 }
 
 /// Renders the report as a standalone, printable HTML document.
@@ -211,23 +210,6 @@ fn priority_label(priority: Option<i64>) -> &'static str {
         Some(3) => "research_report.priority_high",
         _ => "research_report.priority_urgent",
     })
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let mut result = String::with_capacity(value.len());
-    for character in value.chars() {
-        if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-            result.push(character);
-        } else if !result.ends_with('_') {
-            result.push('_');
-        }
-    }
-    let result = result.trim_matches('_');
-    if result.is_empty() {
-        "family_tree".to_string()
-    } else {
-        result.to_string()
-    }
 }
 
 /// Escapes text for use in HTML element content and attribute values.
