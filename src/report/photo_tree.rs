@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::gui::layout::TreeScene;
 use crate::report::html::{escape_html, image_data_uri};
+use crate::report::text::truncate;
 
 /// One person in the photo tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,15 +510,6 @@ fn wrap_name_checked(value: &str, width: f32) -> Option<Vec<String>> {
             return Some(lines);
         }
     }
-}
-
-fn truncate(value: &str, max: usize) -> String {
-    if value.chars().count() <= max {
-        return value.to_string();
-    }
-    let mut shortened: String = value.chars().take(max.saturating_sub(1)).collect();
-    shortened.push('\u{2026}');
-    shortened
 }
 
 fn first_letter(value: &str) -> String {

@@ -27,6 +27,7 @@ pub mod relationship;
 pub mod research_log;
 pub mod scrapbook;
 pub mod svg;
+mod text;
 pub mod timeline;
 pub mod wall_chart;
 pub mod website;

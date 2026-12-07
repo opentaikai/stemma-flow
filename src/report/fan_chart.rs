@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::model::fan_chart::{FanSector, layout};
 use crate::report::html::escape_html;
+use crate::report::text::truncate;
 
 /// One numbered ancestor in a fan chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,15 +352,6 @@ fn tooltip_text(person: &FanChartPerson, years: &str) -> String {
     } else {
         format!("{} \u{2014} {years}", person.name)
     }
-}
-
-fn truncate(value: &str, max: usize) -> String {
-    if value.chars().count() <= max {
-        return value.to_string();
-    }
-    let mut shortened: String = value.chars().take(max.saturating_sub(1)).collect();
-    shortened.push('\u{2026}');
-    shortened
 }
 
 struct ChartBounds {
