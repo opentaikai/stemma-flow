@@ -111,10 +111,9 @@ pub fn file_name(mode: WallChartMode, root_name: &str, timestamp: &str) -> Strin
         WallChartMode::Ancestors => "wall-chart-ancestors",
         WallChartMode::Descendants => "wall-chart-descendants",
     };
-    format!(
-        "{prefix}-{}-{timestamp}.html",
-        sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name(prefix, &[&subject], timestamp, Some("html"))
 }
 
 /// Default timestamped standalone SVG file name.
@@ -123,7 +122,9 @@ pub fn svg_file_name(mode: WallChartMode, root_name: &str, timestamp: &str) -> S
         WallChartMode::Ancestors => "wall-chart-ancestors",
         WallChartMode::Descendants => "wall-chart-descendants",
     };
-    format!("{prefix}-{}-{timestamp}.svg", sanitize_file_stem(root_name))
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name(prefix, &[&subject], timestamp, Some("svg"))
 }
 
 /// Renders the chart as a standalone, printable HTML document.
@@ -282,29 +283,6 @@ fn year_range(birth: Option<i32>, death: Option<i32>) -> String {
         (Some(birth), None) => format!("{birth}\u{2013}"),
         (None, Some(death)) => format!("\u{2013}{death}"),
         (None, None) => String::new(),
-    }
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "person".to_string()
-    } else {
-        out
     }
 }
 

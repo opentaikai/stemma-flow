@@ -54,10 +54,9 @@ pub struct DescendantListReport {
 
 /// Default timestamped HTML file name.
 pub fn file_name(root_name: &str, timestamp: &str) -> String {
-    format!(
-        "descendant-list-{}-{timestamp}.html",
-        sanitize_file_stem(root_name)
-    )
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name("descendant-list", &[&subject], timestamp, Some("html"))
 }
 
 /// Renders the list as a standalone, printable HTML document.
@@ -150,29 +149,6 @@ pub fn write_html(path: &Path, report: &DescendantListReport) -> Result<usize, S
         &report.generated_at,
     );
     crate::report::output::write(path, &html)
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "person".to_string()
-    } else {
-        out
-    }
 }
 
 const CSS: &str = r#"

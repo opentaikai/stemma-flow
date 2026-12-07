@@ -255,7 +255,7 @@ impl<'a> SiteWriter<'a> {
                 .source
                 .file_name()
                 .and_then(|name| name.to_str())
-                .map(sanitize_file_stem)
+                .map(|name| crate::report::sanitize_stem(name, crate::report::StemStyle::MEDIA, ""))
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "media".to_string());
             let extension = media
@@ -1048,23 +1048,6 @@ fn event_cell(date: &str, place: &str) -> String {
         (true, false) => place.to_string(),
         (false, false) => format!("{date} \u{00b7} {place}"),
     }
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let value = value
-        .rsplit_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or(value);
-    value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' || character == '_' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }
 
 const CSS: &str = r#"

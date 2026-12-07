@@ -27,11 +27,10 @@ pub struct RelationshipReport {
 
 /// Default timestamped HTML file name.
 pub fn file_name(from_name: &str, to_name: &str, timestamp: &str) -> String {
-    format!(
-        "relationship-{}-{}-{timestamp}.html",
-        sanitize_file_stem(from_name),
-        sanitize_file_stem(to_name)
-    )
+    let from =
+        crate::report::sanitize_stem(from_name, crate::report::StemStyle::STANDARD, "person");
+    let to = crate::report::sanitize_stem(to_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name("relationship", &[&from, &to], timestamp, Some("html"))
 }
 
 /// Renders the report as a standalone, printable HTML document.
@@ -118,29 +117,6 @@ pub fn write_html(path: &Path, report: &RelationshipReport) -> Result<usize, Str
         &report.generated_at,
     );
     crate::report::output::write(path, &html)
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "person".to_string()
-    } else {
-        out
-    }
 }
 
 const CSS: &str = r#"

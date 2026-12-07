@@ -27,11 +27,10 @@ pub struct KinshipReport {
 }
 
 /// Default timestamped HTML file name.
-pub fn file_name(subject_name: &str, timestamp: &str) -> String {
-    format!(
-        "kinship-{}-{timestamp}.html",
-        sanitize_file_stem(subject_name)
-    )
+pub fn file_name(root_name: &str, timestamp: &str) -> String {
+    let subject =
+        crate::report::sanitize_stem(root_name, crate::report::StemStyle::STANDARD, "person");
+    crate::report::file_name("kinship", &[&subject], timestamp, Some("html"))
 }
 
 /// Renders the report as a standalone, printable HTML document.
@@ -133,29 +132,6 @@ fn event_cell(date: &str, place: &str) -> String {
         (false, true) => date.to_string(),
         (true, false) => place.to_string(),
         (false, false) => format!("{date} \u{00b7} {place}"),
-    }
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let out: String = value
-        .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character == '-' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = out
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    if out.is_empty() {
-        "person".to_string()
-    } else {
-        out
     }
 }
 

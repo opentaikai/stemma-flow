@@ -126,7 +126,7 @@ impl AdministrativeReport {
             AdministrativeMode::Repositories => "repositories",
             AdministrativeMode::Statistics => "statistics",
         };
-        format!("{prefix}-{timestamp}.html")
+        crate::report::file_name(prefix, &[], timestamp, Some("html"))
     }
 
     /// Number of table rows or metric rows in the report.

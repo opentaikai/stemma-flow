@@ -15,7 +15,9 @@ pub struct AuditReport {
 
 /// Default file name for an export.
 pub fn file_name(tree_name: &str, timestamp: &str) -> String {
-    format!("audit-log-{}-{timestamp}", sanitize_file_stem(tree_name))
+    let subject =
+        crate::report::sanitize_stem(tree_name, crate::report::StemStyle::AUDIT, "audit-log");
+    crate::report::file_name("audit-log", &[&subject], timestamp, None)
 }
 
 /// Renders a standalone HTML document.
@@ -184,23 +186,6 @@ fn csv_cell(value: &str) -> String {
         value.to_string()
     };
     format!("\"{}\"", guarded.replace('"', "\"\""))
-}
-
-fn sanitize_file_stem(value: &str) -> String {
-    let mut result = String::with_capacity(value.len());
-    for character in value.chars() {
-        if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-            result.push(character);
-        } else {
-            result.push('-');
-        }
-    }
-    let result = result.trim_matches('-').to_string();
-    if result.is_empty() {
-        "audit-log".to_string()
-    } else {
-        result
-    }
 }
 
 #[cfg(test)]

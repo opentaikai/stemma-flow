@@ -17,7 +17,7 @@ pub struct IndividualListReport {
 
 /// Default timestamped HTML file name.
 pub fn file_name(timestamp: &str) -> String {
-    format!("individual-list-{timestamp}.html")
+    crate::report::file_name("individual-list", &[], timestamp, Some("html"))
 }
 
 /// Renders the list as a standalone, printable HTML document.
