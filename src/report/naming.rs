@@ -1,8 +1,5 @@
 //! Shared report file naming and path-safe stem sanitization.
 
-// The helpers are introduced before their callers are migrated.
-#![allow(dead_code)]
-
 /// Style rules for sanitizing a report subject into a file stem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StemStyle {

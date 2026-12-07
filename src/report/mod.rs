@@ -31,6 +31,4 @@ pub mod timeline;
 pub mod wall_chart;
 pub mod website;
 
-// Callers migrate in the next phase.
-#[allow(unused_imports)]
 pub(crate) use naming::{StemStyle, file_name, sanitize_stem};
