@@ -192,14 +192,13 @@ pub fn render_html(report: &BookReport) -> String {
 
 /// Writes the rendered book to `path` using the shared HTML/PDF output.
 pub fn write_html(path: &Path, report: &BookReport) -> Result<usize, String> {
-    let html = render_html(report);
-    let html = crate::report::print::decorate(
-        html,
+    crate::report::output::write_report(
+        path,
+        render_html(report),
         ReportKind::FamilyHistoryBook,
         &report.tree_name,
         &report.generated_at,
-    );
-    crate::report::output::write(path, &html)
+    )
 }
 
 const CSS: &str = r#"

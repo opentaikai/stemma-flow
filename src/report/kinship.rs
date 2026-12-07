@@ -114,14 +114,13 @@ pub fn render_html(report: &KinshipReport) -> String {
 
 /// Writes the rendered report to `path`.
 pub fn write_html(path: &Path, report: &KinshipReport) -> Result<usize, String> {
-    let html = render_html(report);
-    let html = crate::report::print::decorate(
-        html,
+    crate::report::output::write_report(
+        path,
+        render_html(report),
         crate::model::print_profile::ReportKind::KinshipReport,
         &report.tree_name,
         &report.generated_at,
-    );
-    crate::report::output::write(path, &html)
+    )
 }
 
 fn event_cell(date: &str, place: &str) -> String {
