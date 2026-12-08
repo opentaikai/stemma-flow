@@ -274,6 +274,23 @@ impl<'a> SiteWriter<'a> {
         }
     }
 
+    /// `li` items for the surname list, in deterministic alphabetical order.
+    fn surname_items(&self, prefix: &str) -> String {
+        let mut items = String::new();
+        for (surname, people) in &self.surnames {
+            let Some(url) = self.surname_pages.get(surname) else {
+                continue;
+            };
+            let _ = write!(
+                items,
+                "<li><a href=\"{prefix}{url}\">{}</a> <span class=\"muted\">({})</span></li>",
+                escape_html(surname),
+                people.len()
+            );
+        }
+        items
+    }
+
     fn write_index(&mut self) -> Result<(), String> {
         let mut index = String::new();
         index.push_str("<section class=\"hero\"><h1>");
@@ -310,15 +327,7 @@ impl<'a> SiteWriter<'a> {
             "<section><h2>{}</h2><ul class=\"columns\">",
             tr("report.website.surnames")
         );
-        for (surname, url) in &self.surname_pages {
-            index.push_str("<li><a href=\"surnames/");
-            index.push_str(url);
-            index.push_str("\">");
-            index.push_str(&escape_html(surname));
-            index.push_str("</a> <span class=\"muted\">(");
-            index.push_str(&self.surnames[surname].len().to_string());
-            index.push_str(")</span></li>");
-        }
+        index.push_str(&self.surname_items("surnames/"));
         index.push_str("</ul></section>");
         index.push_str(
             "<script src=\"search-data.js\"></script><script src=\"assets/search.js\"></script>",
@@ -355,6 +364,19 @@ impl<'a> SiteWriter<'a> {
                 &mut self.stats,
             )?;
         }
+        let mut index = String::new();
+        let _ = write!(
+            index,
+            "<h1>{}</h1><ul class=\"columns\">",
+            tr("report.website.surnames")
+        );
+        index.push_str(&self.surname_items(""));
+        index.push_str("</ul>");
+        write_page(
+            &self.directory.join("surnames").join("index.html"),
+            &site_page(tr("report.website.surnames"), "../", self.report, index),
+            &mut self.stats,
+        )?;
         Ok(())
     }
 
@@ -926,6 +948,17 @@ fn write_page(path: &Path, html: &str, stats: &mut WebsiteStats) -> Result<(), S
     Ok(())
 }
 
+/// Appends one navigation link, always pointing at a generated file so the
+/// site works when opened directly from disk (`file://`).
+fn nav_link(html: &mut String, prefix: &str, path: &str, key: &'static str) {
+    html.push_str("<a href=\"");
+    html.push_str(prefix);
+    html.push_str(path);
+    html.push_str("\">");
+    html.push_str(&escape_html(tr(key)));
+    html.push_str("</a>");
+}
+
 fn site_page(title: &str, prefix: &str, report: &WebsiteReport, body: String) -> String {
     let mut html = String::with_capacity(body.len() + 2048);
     html.push_str(&crate::report::html::document_open());
@@ -942,37 +975,45 @@ fn site_page(title: &str, prefix: &str, report: &WebsiteReport, body: String) ->
     html.push_str(prefix);
     html.push_str("index.html\">");
     html.push_str(&escape_html(&report.title));
-    html.push_str("</a><nav><a href=\"");
-    html.push_str(prefix);
-    html.push_str("index.html\">");
-    html.push_str(&escape_html(tr("report.website.home")));
-    html.push_str("</a><a href=\"");
-    html.push_str(prefix);
-    html.push_str("surnames/\">");
-    html.push_str(&escape_html(tr("report.website.surnames")));
-    html.push_str("</a><a href=\"");
-    html.push_str(prefix);
-    html.push_str("places/\">");
-    html.push_str(&escape_html(tr("report.website.places")));
-    html.push_str("</a><a href=\"");
-    html.push_str(prefix);
-    html.push_str("sources/\">");
-    html.push_str(&escape_html(tr("report.website.sources")));
-    html.push_str("</a><a href=\"");
-    html.push_str(prefix);
-    html.push_str("repositories/\">");
-    html.push_str(&escape_html(tr("report.website.repositories")));
-    html.push_str("</a><a href=\"");
-    html.push_str(prefix);
-    html.push_str("media/\">");
-    html.push_str(&escape_html(tr("report.website.media")));
-    html.push_str("</a>");
+    html.push_str("</a><nav>");
+    nav_link(&mut html, prefix, "index.html", "report.website.home");
+    nav_link(
+        &mut html,
+        prefix,
+        "surnames/index.html",
+        "report.website.surnames",
+    );
+    nav_link(
+        &mut html,
+        prefix,
+        "places/index.html",
+        "report.website.places",
+    );
+    nav_link(
+        &mut html,
+        prefix,
+        "sources/index.html",
+        "report.website.sources",
+    );
+    nav_link(
+        &mut html,
+        prefix,
+        "repositories/index.html",
+        "report.website.repositories",
+    );
+    nav_link(
+        &mut html,
+        prefix,
+        "media/index.html",
+        "report.website.media",
+    );
     if report.chart_svg.is_some() {
-        html.push_str("<a href=\"");
-        html.push_str(prefix);
-        html.push_str("charts/\">");
-        html.push_str(&escape_html(tr("report.website.chart")));
-        html.push_str("</a>");
+        nav_link(
+            &mut html,
+            prefix,
+            "charts/index.html",
+            "report.website.chart",
+        );
     }
     html.push_str("</nav></header><main>");
     html.push_str(&body);
