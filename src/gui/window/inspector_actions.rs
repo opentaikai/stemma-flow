@@ -162,9 +162,13 @@ impl TreeWindow {
         citations.pending_delete = None;
         citations.choices.clear();
         citations.choices_source = None;
+        let sources = self
+            .app
+            .list_sources()
+            .map_err(|error| super::error_text(&error));
         match (
             self.app.list_person_citations(person_id),
-            self.app.list_sources(),
+            sources,
             self.app.citation_targets(person_id),
         ) {
             (Ok(records), Ok(sources), Ok(targets)) => {
@@ -938,9 +942,13 @@ impl TreeWindow {
             self.inspector.citations.targets.clear();
             return;
         };
+        let sources = self
+            .app
+            .list_sources()
+            .map_err(|error| super::error_text(&error));
         match (
             self.app.list_person_citations(&person_id),
-            self.app.list_sources(),
+            sources,
             self.app.citation_targets(&person_id),
         ) {
             (Ok(citations), Ok(sources), Ok(targets)) => {
