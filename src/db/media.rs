@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::media_path;
 use crate::model::name::format_name;
 
@@ -135,7 +136,7 @@ pub(crate) fn summary(
 }
 
 /// Lists every media record with its link count.
-pub fn list_media(conn: &Connection) -> Result<Vec<MediaSummary>, String> {
+pub fn list_media(conn: &Connection) -> DbResult<Vec<MediaSummary>> {
     list_media_with_base(conn, None)
 }
 
@@ -143,14 +144,12 @@ pub fn list_media(conn: &Connection) -> Result<Vec<MediaSummary>, String> {
 pub fn list_media_with_base(
     conn: &Connection,
     base_dir: Option<&Path>,
-) -> Result<Vec<MediaSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT m.id, m.file_path, m.format, m.caption,
+) -> DbResult<Vec<MediaSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.id, m.file_path, m.format, m.caption,
                     (SELECT COUNT(*) FROM media_links l WHERE l.media_id = m.id)
              FROM media m ORDER BY m.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(summary(
@@ -161,15 +160,13 @@ pub fn list_media_with_base(
                 row.get(4)?,
                 base_dir,
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads one media record for editing.
-pub fn load_media(conn: &Connection, id: &str) -> Result<Option<MediaRecord>, String> {
+pub fn load_media(conn: &Connection, id: &str) -> DbResult<Option<MediaRecord>> {
     conn.query_row(
         "SELECT id, file_path, format, caption, notes, created_at
          FROM media WHERE id = ?1",
@@ -186,11 +183,11 @@ pub fn load_media(conn: &Connection, id: &str) -> Result<Option<MediaRecord>, St
         },
     )
     .optional()
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Inserts or updates a media record.
-pub fn save_media(conn: &Connection, draft: &MediaDraft) -> Result<String, String> {
+pub fn save_media(conn: &Connection, draft: &MediaDraft) -> DbResult<String> {
     save_media_with_base(conn, draft, None)
 }
 
@@ -199,8 +196,9 @@ pub fn save_media_with_base(
     conn: &Connection,
     draft: &MediaDraft,
     base_dir: Option<&Path>,
-) -> Result<String, String> {
-    let file_path = clean(&draft.file_path).ok_or_else(|| "choose a media file".to_string())?;
+) -> DbResult<String> {
+    let file_path =
+        clean(&draft.file_path).ok_or_else(|| DbError::validation("choose a media file"))?;
     let file_path = media_path::store(base_dir, &file_path);
     let format = clean(&draft.format).or_else(|| inferred_format(&file_path));
     let caption = clean(&draft.caption);
@@ -210,43 +208,34 @@ pub fn save_media_with_base(
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     let changed = match &draft.id {
-        Some(existing) => conn
-            .execute(
-                "UPDATE media SET file_path = ?1, format = ?2, caption = ?3, notes = ?4
+        Some(existing) => conn.execute(
+            "UPDATE media SET file_path = ?1, format = ?2, caption = ?3, notes = ?4
                  WHERE id = ?5",
-                params![file_path, format, caption, notes, existing],
-            )
-            .map_err(|error| error.to_string())?,
-        None => conn
-            .execute(
-                "INSERT INTO media (id, file_path, format, caption, notes)
+            params![file_path, format, caption, notes, existing],
+        )?,
+        None => conn.execute(
+            "INSERT INTO media (id, file_path, format, caption, notes)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, file_path, format, caption, notes],
-            )
-            .map_err(|error| error.to_string())?,
+            params![id, file_path, format, caption, notes],
+        )?,
     };
     if changed == 0 {
-        return Err(format!("no media with id {id}"));
+        return Err(DbError::not_found("media", id));
     }
     Ok(id)
 }
 
 /// Deletes one media record and its links.
-pub fn delete_media(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM media WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_media(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM media WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no media with id {id}"));
+        return Err(DbError::not_found("media", id));
     }
     Ok(())
 }
 
 /// Lists media attached to one record.
-pub fn list_owner_media(
-    conn: &Connection,
-    owner: &MediaOwner,
-) -> Result<Vec<MediaSummary>, String> {
+pub fn list_owner_media(conn: &Connection, owner: &MediaOwner) -> DbResult<Vec<MediaSummary>> {
     list_owner_media_with_base(conn, owner, None)
 }
 
@@ -255,7 +244,7 @@ pub fn list_owner_media_with_base(
     conn: &Connection,
     owner: &MediaOwner,
     base_dir: Option<&Path>,
-) -> Result<Vec<MediaSummary>, String> {
+) -> DbResult<Vec<MediaSummary>> {
     let sql = format!(
         "SELECT m.id, m.file_path, m.format, m.caption,
                 (SELECT COUNT(*) FROM media_links l WHERE l.media_id = m.id)
@@ -265,7 +254,7 @@ pub fn list_owner_media_with_base(
          ORDER BY m.rowid",
         owner.column()
     );
-    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
         .query_map(params![owner.id()], |row| {
             Ok(summary(
@@ -276,15 +265,13 @@ pub fn list_owner_media_with_base(
                 row.get(4)?,
                 base_dir,
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Attaches a media record to one owner, ignoring an existing duplicate.
-pub fn attach_media(conn: &Connection, media_id: &str, owner: &MediaOwner) -> Result<(), String> {
+pub fn attach_media(conn: &Connection, media_id: &str, owner: &MediaOwner) -> DbResult<()> {
     ensure_exists(conn, "media", media_id)?;
     ensure_exists(conn, owner_table(owner), owner.id())?;
     if is_attached(conn, media_id, owner)? {
@@ -294,22 +281,19 @@ pub fn attach_media(conn: &Connection, media_id: &str, owner: &MediaOwner) -> Re
         "INSERT INTO media_links (media_id, {}) VALUES (?1, ?2)",
         owner.column()
     );
-    conn.execute(&sql, params![media_id, owner.id()])
-        .map_err(|error| error.to_string())?;
+    conn.execute(&sql, params![media_id, owner.id()])?;
     Ok(())
 }
 
 /// Detaches one media record from one owner.
-pub fn detach_media(conn: &Connection, media_id: &str, owner: &MediaOwner) -> Result<(), String> {
+pub fn detach_media(conn: &Connection, media_id: &str, owner: &MediaOwner) -> DbResult<()> {
     let sql = format!(
         "DELETE FROM media_links WHERE media_id = ?1 AND {} = ?2",
         owner.column()
     );
-    let changed = conn
-        .execute(&sql, params![media_id, owner.id()])
-        .map_err(|error| error.to_string())?;
+    let changed = conn.execute(&sql, params![media_id, owner.id()])?;
     if changed == 0 {
-        return Err("media link no longer exists".to_string());
+        return Err(DbError::validation("media link no longer exists"));
     }
     Ok(())
 }
@@ -319,16 +303,14 @@ pub fn list_media_links(
     conn: &Connection,
     media_id: &str,
     surname_first: bool,
-) -> Result<Vec<MediaLinkSummary>, String> {
+) -> DbResult<Vec<MediaLinkSummary>> {
     let mut links = Vec::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix,
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix,
                     p.portrait_media_id
              FROM media_links l JOIN people p ON p.id = l.person_id
              WHERE l.media_id = ?1 AND l.person_id IS NOT NULL ORDER BY p.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![media_id], |row| {
             let name = format_name(
@@ -349,18 +331,14 @@ pub fn list_media_links(
                 },
                 portrait: row.get::<_, Option<String>>(6)?.as_deref() == Some(media_id),
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT f.id FROM media_links l JOIN families f ON f.id = l.family_id
+    let mut stmt = conn.prepare(
+        "SELECT f.id FROM media_links l JOIN families f ON f.id = l.family_id
              WHERE l.media_id = ?1 AND l.family_id IS NOT NULL ORDER BY f.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![media_id], |row| {
             Ok(MediaLinkSummary {
@@ -369,20 +347,16 @@ pub fn list_media_links(
                 label: "Family".to_string(),
                 portrait: false,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT e.id, COALESCE(ft.label, e.event_type), e.date
+    let mut stmt = conn.prepare(
+        "SELECT e.id, COALESCE(ft.label, e.event_type), e.date
              FROM media_links l JOIN events e ON e.id = l.event_id
              LEFT JOIN fact_types ft ON ft.key = e.event_type
              WHERE l.media_id = ?1 AND l.event_id IS NOT NULL ORDER BY e.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![media_id], |row| {
             let label: String = row.get(1)?;
@@ -396,18 +370,14 @@ pub fn list_media_links(
                 },
                 portrait: false,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT s.id, s.title FROM media_links l JOIN sources s ON s.id = l.source_id
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.title FROM media_links l JOIN sources s ON s.id = l.source_id
              WHERE l.media_id = ?1 AND l.source_id IS NOT NULL ORDER BY s.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![media_id], |row| {
             Ok(MediaLinkSummary {
@@ -416,20 +386,16 @@ pub fn list_media_links(
                 label: row.get(1)?,
                 portrait: false,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT c.id, s.title, c.page_or_reference
+    let mut stmt = conn.prepare(
+        "SELECT c.id, s.title, c.page_or_reference
              FROM media_links l JOIN citations c ON c.id = l.citation_id
              JOIN sources s ON s.id = c.source_id
              WHERE l.media_id = ?1 AND l.citation_id IS NOT NULL ORDER BY c.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![media_id], |row| {
             let title: String = row.get(1)?;
@@ -443,18 +409,14 @@ pub fn list_media_links(
                 },
                 portrait: false,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name FROM media_links l JOIN places p ON p.id = l.place_id
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name FROM media_links l JOIN places p ON p.id = l.place_id
              WHERE l.media_id = ?1 AND l.place_id IS NOT NULL ORDER BY p.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![media_id], |row| {
             Ok(MediaLinkSummary {
@@ -463,10 +425,8 @@ pub fn list_media_links(
                 label: row.get(1)?,
                 portrait: false,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
     Ok(links)
 }
@@ -482,19 +442,18 @@ fn owner_table(owner: &MediaOwner) -> &'static str {
     }
 }
 
-fn ensure_exists(conn: &Connection, table: &str, id: &str) -> Result<(), String> {
+fn ensure_exists(conn: &Connection, table: &'static str, id: &str) -> DbResult<()> {
     let sql = format!("SELECT 1 FROM {table} WHERE id = ?1");
     let found: Option<i64> = conn
         .query_row(&sql, params![id], |row| row.get(0))
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if found.is_none() {
-        return Err(format!("no {table} record with id {id}"));
+        return Err(DbError::not_found(table, id));
     }
     Ok(())
 }
 
-fn is_attached(conn: &Connection, media_id: &str, owner: &MediaOwner) -> Result<bool, String> {
+fn is_attached(conn: &Connection, media_id: &str, owner: &MediaOwner) -> DbResult<bool> {
     let sql = format!(
         "SELECT 1 FROM media_links WHERE media_id = ?1 AND {} = ?2",
         owner.column()
@@ -504,7 +463,7 @@ fn is_attached(conn: &Connection, media_id: &str, owner: &MediaOwner) -> Result<
     })
     .optional()
     .map(|found| found.is_some())
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Human-readable owner type for the dialog.
@@ -531,11 +490,7 @@ pub fn is_image_path(path: &str, format: Option<&str>) -> bool {
 }
 
 /// Sets or clears the primary portrait for a person.
-pub fn set_portrait(
-    conn: &Connection,
-    person_id: &str,
-    media_id: Option<&str>,
-) -> Result<(), String> {
+pub fn set_portrait(conn: &Connection, person_id: &str, media_id: Option<&str>) -> DbResult<()> {
     ensure_exists(conn, "people", person_id)?;
     if let Some(media_id) = media_id {
         ensure_exists(conn, "media", media_id)?;
@@ -545,17 +500,15 @@ pub fn set_portrait(
                 params![person_id, media_id],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         if linked.is_none() {
-            return Err("media is not attached to this person".to_string());
+            return Err(DbError::validation("media is not attached to this person"));
         }
     }
     conn.execute(
         "UPDATE people SET portrait_media_id = ?1 WHERE id = ?2",
         params![media_id, person_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
@@ -563,45 +516,37 @@ pub fn set_portrait(
 pub fn portrait_paths(
     conn: &Connection,
     base_dir: Option<&Path>,
-) -> Result<HashMap<String, PathBuf>, String> {
+) -> DbResult<HashMap<String, PathBuf>> {
     let mut paths = HashMap::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, m.file_path
+    let mut stmt = conn.prepare(
+        "SELECT p.id, m.file_path
              FROM people p JOIN media m ON m.id = p.portrait_media_id",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     for row in rows {
-        let (person_id, file_path) = row.map_err(|error| error.to_string())?;
+        let (person_id, file_path) = row?;
         if !file_path.trim().is_empty() {
             paths.insert(person_id, media_path::resolve(base_dir, &file_path));
         }
     }
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT l.person_id, m.file_path, m.format
+    let mut stmt = conn.prepare(
+        "SELECT l.person_id, m.file_path, m.format
              FROM media_links l JOIN media m ON m.id = l.media_id
              WHERE l.person_id IS NOT NULL
              ORDER BY l.person_id, l.rowid, m.rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
     for row in rows {
-        let (person_id, file_path, format) = row.map_err(|error| error.to_string())?;
+        let (person_id, file_path, format) = row?;
         if paths.contains_key(&person_id) {
             continue;
         }
@@ -649,7 +594,10 @@ mod tests {
         assert_eq!(record.file_path, "/tmp/photo.JPG");
         assert_eq!(record.format.as_deref(), Some("jpg"));
         assert!(list_media(&conn).expect("list")[0].missing);
-        assert!(save_media(&conn, &draft("   ")).is_err());
+        assert!(matches!(
+            save_media(&conn, &draft("   ")),
+            Err(DbError::Validation(_))
+        ));
     }
 
     #[test]
@@ -679,7 +627,10 @@ mod tests {
 
         let third = save_media(&conn, &draft("/tmp/third.jpg")).expect("third");
         assert!(
-            set_portrait(&conn, "p1", Some(&third)).is_err(),
+            matches!(
+                set_portrait(&conn, "p1", Some(&third)),
+                Err(DbError::Validation(_))
+            ),
             "portrait must be attached to the person"
         );
     }

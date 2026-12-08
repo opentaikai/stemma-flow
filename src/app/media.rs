@@ -6,24 +6,28 @@ use crate::db::albums::{self as album_store, AlbumDraft, AlbumSummary};
 use crate::db::media::{
     self as media_store, MediaDraft, MediaLinkSummary, MediaOwner, MediaRecord, MediaSummary,
 };
+use crate::error::AppError;
 
 use super::{StemmaApp, UiStatus};
 
 impl StemmaApp {
     /// Lists every media record.
-    pub(crate) fn list_media(&self) -> Result<Vec<MediaSummary>, String> {
+    pub(crate) fn list_media(&self) -> Result<Vec<MediaSummary>, AppError> {
         let conn = self.tree.conn()?;
-        media_store::list_media_with_base(&conn, self.active_db().and_then(Path::parent))
+        Ok(media_store::list_media_with_base(
+            &conn,
+            self.active_db().and_then(Path::parent),
+        )?)
     }
 
     /// Loads one media record for editing.
-    pub(crate) fn load_media(&self, id: &str) -> Result<Option<MediaRecord>, String> {
+    pub(crate) fn load_media(&self, id: &str) -> Result<Option<MediaRecord>, AppError> {
         let conn = self.tree.conn()?;
-        media_store::load_media(&conn, id)
+        Ok(media_store::load_media(&conn, id)?)
     }
 
     /// Inserts or updates a media record.
-    pub(crate) fn save_media(&mut self, draft: &MediaDraft) -> Result<String, String> {
+    pub(crate) fn save_media(&mut self, draft: &MediaDraft) -> Result<String, AppError> {
         let conn = self.tree.conn()?;
         let id = media_store::save_media_with_base(
             &conn,
@@ -36,10 +40,10 @@ impl StemmaApp {
     }
 
     /// Points an existing media record at a new file while preserving its links.
-    pub(crate) fn relink_media(&mut self, media_id: &str, file_path: &str) -> Result<(), String> {
+    pub(crate) fn relink_media(&mut self, media_id: &str, file_path: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         let record = media_store::load_media(&conn, media_id)?
-            .ok_or_else(|| format!("no media with id {media_id}"))?;
+            .ok_or_else(|| crate::db::DbError::not_found("media", media_id))?;
         let format = media_store::inferred_format(file_path)
             .or(record.format)
             .unwrap_or_default();
@@ -61,7 +65,7 @@ impl StemmaApp {
         &mut self,
         person_id: &str,
         media_id: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         media_store::set_portrait(&conn, person_id, media_id)?;
         drop(conn);
@@ -72,13 +76,16 @@ impl StemmaApp {
     /// Resolves the best portrait path for each person.
     pub(crate) fn portrait_paths(
         &self,
-    ) -> Result<std::collections::HashMap<String, PathBuf>, String> {
+    ) -> Result<std::collections::HashMap<String, PathBuf>, AppError> {
         let conn = self.tree.conn()?;
-        media_store::portrait_paths(&conn, self.active_db().and_then(Path::parent))
+        Ok(media_store::portrait_paths(
+            &conn,
+            self.active_db().and_then(Path::parent),
+        )?)
     }
 
     /// Deletes one media record and its links.
-    pub(crate) fn delete_media(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_media(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         media_store::delete_media(&conn, id)?;
         drop(conn);
@@ -87,13 +94,13 @@ impl StemmaApp {
     }
 
     /// Lists general and per-person media albums.
-    pub(crate) fn list_albums(&self, surname_first: bool) -> Result<Vec<AlbumSummary>, String> {
+    pub(crate) fn list_albums(&self, surname_first: bool) -> Result<Vec<AlbumSummary>, AppError> {
         let conn = self.tree.conn()?;
-        album_store::list_albums(&conn, surname_first)
+        Ok(album_store::list_albums(&conn, surname_first)?)
     }
 
     /// Inserts or updates an album.
-    pub(crate) fn save_album(&mut self, draft: &AlbumDraft) -> Result<String, String> {
+    pub(crate) fn save_album(&mut self, draft: &AlbumDraft) -> Result<String, AppError> {
         let conn = self.tree.conn()?;
         let id = album_store::save_album(&conn, draft)?;
         drop(conn);
@@ -102,7 +109,7 @@ impl StemmaApp {
     }
 
     /// Deletes an album; its media records are kept.
-    pub(crate) fn delete_album(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_album(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         album_store::delete_album(&conn, id)?;
         drop(conn);
@@ -111,13 +118,13 @@ impl StemmaApp {
     }
 
     /// Lists the ordered media in one album.
-    pub(crate) fn list_album_media(&self, album_id: &str) -> Result<Vec<MediaSummary>, String> {
+    pub(crate) fn list_album_media(&self, album_id: &str) -> Result<Vec<MediaSummary>, AppError> {
         let conn = self.tree.conn()?;
-        album_store::list_album_media_with_base(
+        Ok(album_store::list_album_media_with_base(
             &conn,
             album_id,
             self.active_db().and_then(Path::parent),
-        )
+        )?)
     }
 
     /// Adds a media record to an album.
@@ -125,7 +132,7 @@ impl StemmaApp {
         &mut self,
         album_id: &str,
         media_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         album_store::add_to_album(&conn, album_id, media_id)?;
         drop(conn);
@@ -138,7 +145,7 @@ impl StemmaApp {
         &mut self,
         album_id: &str,
         media_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         album_store::remove_from_album(&conn, album_id, media_id)?;
         drop(conn);
@@ -152,7 +159,7 @@ impl StemmaApp {
         album_id: &str,
         media_id: &str,
         before_id: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         album_store::move_album_media(&conn, album_id, media_id, before_id)?;
         drop(conn);
@@ -165,19 +172,26 @@ impl StemmaApp {
         &self,
         media_id: &str,
         surname_first: bool,
-    ) -> Result<Vec<AlbumSummary>, String> {
+    ) -> Result<Vec<AlbumSummary>, AppError> {
         let conn = self.tree.conn()?;
-        album_store::albums_for_media(&conn, media_id, surname_first)
+        Ok(album_store::albums_for_media(
+            &conn,
+            media_id,
+            surname_first,
+        )?)
     }
 
     /// Lists media attached to one record.
-    pub(crate) fn list_owner_media(&self, owner: &MediaOwner) -> Result<Vec<MediaSummary>, String> {
+    pub(crate) fn list_owner_media(
+        &self,
+        owner: &MediaOwner,
+    ) -> Result<Vec<MediaSummary>, AppError> {
         let conn = self.tree.conn()?;
-        media_store::list_owner_media_with_base(
+        Ok(media_store::list_owner_media_with_base(
             &conn,
             owner,
             self.active_db().and_then(Path::parent),
-        )
+        )?)
     }
 
     /// Attaches media to one record.
@@ -185,7 +199,7 @@ impl StemmaApp {
         &mut self,
         media_id: &str,
         owner: &MediaOwner,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         media_store::attach_media(&conn, media_id, owner)?;
         drop(conn);
@@ -198,7 +212,7 @@ impl StemmaApp {
         &mut self,
         media_id: &str,
         owner: &MediaOwner,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         media_store::detach_media(&conn, media_id, owner)?;
         drop(conn);
@@ -211,8 +225,12 @@ impl StemmaApp {
         &self,
         media_id: &str,
         surname_first: bool,
-    ) -> Result<Vec<MediaLinkSummary>, String> {
+    ) -> Result<Vec<MediaLinkSummary>, AppError> {
         let conn = self.tree.conn()?;
-        media_store::list_media_links(&conn, media_id, surname_first)
+        Ok(media_store::list_media_links(
+            &conn,
+            media_id,
+            surname_first,
+        )?)
     }
 }
