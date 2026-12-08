@@ -2,45 +2,39 @@
 
 use std::collections::HashSet;
 
+use crate::db::DbResult;
 use rusqlite::{Connection, params};
 
 /// Loads the stable keys of all alerts marked as not a problem.
-pub fn list_dismissed(conn: &Connection) -> Result<HashSet<String>, String> {
-    let mut stmt = conn
-        .prepare("SELECT alert_key FROM problem_dismissals ORDER BY alert_key")
-        .map_err(|error| error.to_string())?;
+pub fn list_dismissed(conn: &Connection) -> DbResult<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT alert_key FROM problem_dismissals ORDER BY alert_key")?;
     let rows = stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<HashSet<_>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
     Ok(rows)
 }
 
 /// Marks one alert as not a problem.
-pub fn dismiss(conn: &Connection, alert_key: &str) -> Result<(), String> {
+pub fn dismiss(conn: &Connection, alert_key: &str) -> DbResult<()> {
     conn.execute(
         "INSERT OR IGNORE INTO problem_dismissals (alert_key) VALUES (?1)",
         params![alert_key],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Restores one dismissed alert.
-pub fn restore(conn: &Connection, alert_key: &str) -> Result<(), String> {
+pub fn restore(conn: &Connection, alert_key: &str) -> DbResult<()> {
     conn.execute(
         "DELETE FROM problem_dismissals WHERE alert_key = ?1",
         params![alert_key],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Restores every dismissed alert.
-pub fn clear(conn: &Connection) -> Result<(), String> {
-    conn.execute("DELETE FROM problem_dismissals", [])
-        .map_err(|error| error.to_string())?;
+pub fn clear(conn: &Connection) -> DbResult<()> {
+    conn.execute("DELETE FROM problem_dismissals", [])?;
     Ok(())
 }
 

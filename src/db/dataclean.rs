@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::dataclean::{DataCleanPlan, NameCleanup, PlaceCleanup};
 
 /// The cleanup rows selected in the preview.
@@ -37,8 +38,8 @@ pub fn apply_plan(
     conn: &mut Connection,
     plan: &DataCleanPlan,
     selection: &DataCleanSelection,
-) -> Result<DataCleanReport, String> {
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+) -> DbResult<DataCleanReport> {
+    let tx = super::write_transaction(conn)?;
     let mut report = DataCleanReport::default();
 
     for cleanup in &plan.names {
@@ -59,14 +60,12 @@ pub fn apply_plan(
             continue;
         }
         let temporary = format!("__place_clean__{}", Uuid::new_v4());
-        let changed = tx
-            .execute(
-                "UPDATE places SET name = ?1 WHERE id = ?2",
-                params![temporary, cleanup.keep_id],
-            )
-            .map_err(|error| error.to_string())?;
+        let changed = tx.execute(
+            "UPDATE places SET name = ?1 WHERE id = ?2",
+            params![temporary, cleanup.keep_id],
+        )?;
         if changed == 0 {
-            return Err(format!("no place with id {}", cleanup.keep_id));
+            return Err(DbError::not_found("place", cleanup.keep_id.as_str()));
         }
     }
 
@@ -82,70 +81,65 @@ pub fn apply_plan(
         }
     }
 
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(report)
 }
 
-fn apply_name(conn: &Connection, cleanup: &NameCleanup) -> Result<bool, String> {
+fn apply_name(conn: &Connection, cleanup: &NameCleanup) -> DbResult<bool> {
     let after = &cleanup.after;
     if let Some(alternate_id) = &cleanup.alternate_id {
-        let changed = conn
-            .execute(
-                "UPDATE alternate_names
+        let changed = conn.execute(
+            "UPDATE alternate_names
                  SET prefix = ?1, given_name = ?2, middle_name = ?3,
                      surname = ?4, suffix = ?5, nickname = ?6
                  WHERE id = ?7",
-                params![
-                    after.prefix,
-                    after.given_name,
-                    after.middle_name,
-                    after.surname,
-                    after.suffix,
-                    after.nickname,
-                    alternate_id
-                ],
-            )
-            .map_err(|error| error.to_string())?;
+            params![
+                after.prefix,
+                after.given_name,
+                after.middle_name,
+                after.surname,
+                after.suffix,
+                after.nickname,
+                alternate_id
+            ],
+        )?;
         if changed == 0 {
-            return Err(format!("no alternate name with id {alternate_id}"));
+            return Err(DbError::not_found("alternate name", alternate_id));
         }
     } else {
-        let changed = conn
-            .execute(
-                "UPDATE people
+        let changed = conn.execute(
+            "UPDATE people
                  SET given_name = ?1, middle_name = ?2, surname = ?3,
                      nickname = ?4, name_prefix = ?5, name_suffix = ?6,
                      updated_at = datetime('now')
                  WHERE id = ?7",
-                params![
-                    after.given_name,
-                    after.middle_name,
-                    after.surname,
-                    after.nickname,
-                    after.prefix,
-                    after.suffix,
-                    cleanup.person_id
-                ],
-            )
-            .map_err(|error| error.to_string())?;
+            params![
+                after.given_name,
+                after.middle_name,
+                after.surname,
+                after.nickname,
+                after.prefix,
+                after.suffix,
+                cleanup.person_id
+            ],
+        )?;
         if changed == 0 {
-            return Err(format!("no person with id {}", cleanup.person_id));
+            return Err(DbError::not_found("person", cleanup.person_id.as_str()));
         }
     }
     Ok(true)
 }
 
-fn apply_place(conn: &Connection, cleanup: &PlaceCleanup) -> Result<bool, String> {
+fn apply_place(conn: &Connection, cleanup: &PlaceCleanup) -> DbResult<bool> {
     let keep_exists: Option<String> = conn
         .query_row(
             "SELECT id FROM places WHERE id = ?1",
             params![cleanup.keep_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if keep_exists.is_none() {
-        return Err(format!("no place with id {}", cleanup.keep_id));
+        return Err(DbError::not_found("place", cleanup.keep_id.as_str()));
     }
 
     for duplicate_id in &cleanup.merged_ids {
@@ -155,10 +149,9 @@ fn apply_place(conn: &Connection, cleanup: &PlaceCleanup) -> Result<bool, String
                 params![duplicate_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         let Some((latitude, longitude)) = duplicate else {
-            return Err(format!("no place with id {duplicate_id}"));
+            return Err(DbError::not_found("place", duplicate_id));
         };
         conn.execute(
             "UPDATE places
@@ -166,56 +159,46 @@ fn apply_place(conn: &Connection, cleanup: &PlaceCleanup) -> Result<bool, String
                  longitude = COALESCE(longitude, ?2)
              WHERE id = ?3",
             params![latitude, longitude, cleanup.keep_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
 
         conn.execute(
             "UPDATE events SET place_id = ?1 WHERE place_id = ?2",
             params![cleanup.keep_id, duplicate_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
         conn.execute(
             "UPDATE notes SET place_id = ?1 WHERE place_id = ?2",
             params![cleanup.keep_id, duplicate_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
 
         conn.execute(
             "DELETE FROM media_links WHERE place_id = ?1 AND media_id IN
                  (SELECT media_id FROM media_links WHERE place_id = ?2)",
             params![duplicate_id, cleanup.keep_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
         conn.execute(
             "UPDATE media_links SET place_id = ?1 WHERE place_id = ?2",
             params![cleanup.keep_id, duplicate_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
 
         conn.execute(
             "DELETE FROM task_links WHERE place_id = ?1 AND task_id IN
                  (SELECT task_id FROM task_links WHERE place_id = ?2)",
             params![duplicate_id, cleanup.keep_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
         conn.execute(
             "UPDATE task_links SET place_id = ?1 WHERE place_id = ?2",
             params![cleanup.keep_id, duplicate_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
 
-        conn.execute("DELETE FROM places WHERE id = ?1", params![duplicate_id])
-            .map_err(|error| error.to_string())?;
+        conn.execute("DELETE FROM places WHERE id = ?1", params![duplicate_id])?;
     }
 
-    let changed = conn
-        .execute(
-            "UPDATE places SET name = ?1, updated_at = datetime('now') WHERE id = ?2",
-            params![cleanup.after, cleanup.keep_id],
-        )
-        .map_err(|error| error.to_string())?;
+    let changed = conn.execute(
+        "UPDATE places SET name = ?1, updated_at = datetime('now') WHERE id = ?2",
+        params![cleanup.after, cleanup.keep_id],
+    )?;
     if changed == 0 {
-        return Err(format!("no place with id {}", cleanup.keep_id));
+        return Err(DbError::not_found("place", cleanup.keep_id.as_str()));
     }
     Ok(!cleanup.merged_ids.is_empty())
 }

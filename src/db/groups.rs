@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 use crate::model::person_search::PersonSearchCriteria;
 
@@ -67,14 +68,12 @@ fn clean(value: &str) -> Option<String> {
 }
 
 /// Lists every group with its member count.
-pub fn list_groups(conn: &Connection) -> Result<Vec<GroupSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT g.id, g.name, g.description, g.rule, g.color,
+pub fn list_groups(conn: &Connection) -> DbResult<Vec<GroupSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT g.id, g.name, g.description, g.rule, g.color,
                     (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id)
              FROM groups g ORDER BY g.name COLLATE NOCASE, g.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(GroupSummary {
@@ -85,15 +84,13 @@ pub fn list_groups(conn: &Connection) -> Result<Vec<GroupSummary>, String> {
                 color: row.get::<_, Option<i64>>(4)?.map(|value| value as u32),
                 member_count: row.get(5)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads one group for editing.
-pub fn load_group(conn: &Connection, id: &str) -> Result<Option<GroupRecord>, String> {
+pub fn load_group(conn: &Connection, id: &str) -> DbResult<Option<GroupRecord>> {
     conn.query_row(
         "SELECT id, name, description, rule, color, created_at FROM groups WHERE id = ?1",
         params![id],
@@ -109,12 +106,12 @@ pub fn load_group(conn: &Connection, id: &str) -> Result<Option<GroupRecord>, St
         },
     )
     .optional()
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Inserts or updates a group.
-pub fn save_group(conn: &Connection, draft: &GroupDraft) -> Result<String, String> {
-    let name = clean(&draft.name).ok_or_else(|| "group name is required".to_string())?;
+pub fn save_group(conn: &Connection, draft: &GroupDraft) -> DbResult<String> {
+    let name = clean(&draft.name).ok_or_else(|| DbError::validation("group name is required"))?;
     let description = clean(&draft.description);
     let rule = encode_rule(&draft.rule)?;
     let color = draft.color.map(|value| value as i64);
@@ -135,23 +132,26 @@ pub fn save_group(conn: &Connection, draft: &GroupDraft) -> Result<String, Strin
         ),
     };
     match result {
-        Ok(0) => return Err("no group with that id".to_string()),
+        Ok(0) => return Err(DbError::conflict("no group with that id")),
         Ok(_) => {}
-        Err(error) if error.to_string().contains("UNIQUE") => {
-            return Err("a group with that name already exists".to_string());
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ffi::ErrorCode::ConstraintViolation)
+            ) =>
+        {
+            return Err(DbError::conflict("a group with that name already exists"));
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(DbError::from(error)),
     }
     Ok(id)
 }
 
 /// Deletes a group and its memberships.
-pub fn delete_group(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM groups WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_group(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM groups WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no group with id {id}"));
+        return Err(DbError::not_found("group", id));
     }
     Ok(())
 }
@@ -161,14 +161,12 @@ pub fn list_members(
     conn: &Connection,
     group_id: &str,
     surname_first: bool,
-) -> Result<Vec<GroupMember>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
+) -> DbResult<Vec<GroupMember>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
              FROM group_members m JOIN people p ON p.id = m.person_id
              WHERE m.group_id = ?1 ORDER BY p.surname COLLATE NOCASE, p.given_name COLLATE NOCASE",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![group_id], |row| {
             let name = format_name(
@@ -187,10 +185,8 @@ pub fn list_members(
                     name
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut rows = rows;
     rows.sort_by(|left, right| {
         left.name
@@ -202,19 +198,14 @@ pub fn list_members(
 }
 
 /// Lists groups containing one person.
-pub fn list_groups_for_person(
-    conn: &Connection,
-    person_id: &str,
-) -> Result<Vec<GroupSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT g.id, g.name, g.description, g.rule, g.color,
+pub fn list_groups_for_person(conn: &Connection, person_id: &str) -> DbResult<Vec<GroupSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT g.id, g.name, g.description, g.rule, g.color,
                     (SELECT COUNT(*) FROM group_members c WHERE c.group_id = g.id)
              FROM groups g JOIN group_members m ON m.group_id = g.id
              WHERE m.person_id = ?1
              ORDER BY g.name COLLATE NOCASE, g.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![person_id], |row| {
             Ok(GroupSummary {
@@ -225,35 +216,30 @@ pub fn list_groups_for_person(
                 color: row.get::<_, Option<i64>>(4)?.map(|value| value as u32),
                 member_count: row.get(5)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Adds a person to a group.
-pub fn add_member(conn: &Connection, group_id: &str, person_id: &str) -> Result<(), String> {
+pub fn add_member(conn: &Connection, group_id: &str, person_id: &str) -> DbResult<()> {
     ensure_exists(conn, "groups", group_id)?;
     ensure_exists(conn, "people", person_id)?;
     conn.execute(
         "INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?1, ?2)",
         params![group_id, person_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Removes a person from a group.
-pub fn remove_member(conn: &Connection, group_id: &str, person_id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "DELETE FROM group_members WHERE group_id = ?1 AND person_id = ?2",
-            params![group_id, person_id],
-        )
-        .map_err(|error| error.to_string())?;
+pub fn remove_member(conn: &Connection, group_id: &str, person_id: &str) -> DbResult<()> {
+    let changed = conn.execute(
+        "DELETE FROM group_members WHERE group_id = ?1 AND person_id = ?2",
+        params![group_id, person_id],
+    )?;
     if changed == 0 {
-        return Err("group member no longer exists".to_string());
+        return Err(DbError::validation("group member no longer exists"));
     }
     Ok(())
 }
@@ -263,28 +249,29 @@ fn parse_rule(value: Option<String>) -> Option<PersonSearchCriteria> {
     toml::from_str(&value).ok()
 }
 
-fn encode_rule(rule: &Option<PersonSearchCriteria>) -> Result<Option<String>, String> {
+fn encode_rule(rule: &Option<PersonSearchCriteria>) -> DbResult<Option<String>> {
     let Some(rule) = rule else {
         return Ok(None);
     };
     let mut rule = rule.clone();
     rule.sanitize();
     if rule.is_empty() {
-        return Err("group rule needs at least one criterion".to_string());
+        return Err(DbError::validation(
+            "group rule needs at least one criterion",
+        ));
     }
     toml::to_string(&rule)
         .map(Some)
-        .map_err(|error| error.to_string())
+        .map_err(|error| DbError::validation(error.to_string()))
 }
 
-fn ensure_exists(conn: &Connection, table: &str, id: &str) -> Result<(), String> {
+fn ensure_exists(conn: &Connection, table: &'static str, id: &str) -> DbResult<()> {
     let sql = format!("SELECT 1 FROM {table} WHERE id = ?1");
     let found: Option<i64> = conn
         .query_row(&sql, params![id], |row| row.get(0))
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if found.is_none() {
-        return Err(format!("no {table} record with id {id}"));
+        return Err(DbError::not_found(table, id));
     }
     Ok(())
 }
@@ -356,7 +343,10 @@ mod tests {
             },
         )
         .expect_err("duplicate");
-        assert_eq!(duplicate, "a group with that name already exists");
+        assert_eq!(
+            duplicate.to_string(),
+            "a group with that name already exists"
+        );
 
         add_member(&conn, &first, "p1").expect("add");
         add_member(&conn, &first, "p2").expect("add");
@@ -435,7 +425,7 @@ mod tests {
             },
         )
         .expect_err("empty rule");
-        assert!(error.contains("at least one criterion"));
+        assert!(error.to_string().contains("at least one criterion"));
 
         conn.execute(
             "UPDATE groups SET rule = 'not toml' WHERE id = ?1",

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::db::{DbError, DbResult};
 use crate::model::date;
 
 /// The default living-age cutoff used by the inspector.
@@ -31,11 +32,11 @@ pub struct PersonPrivacy {
 }
 
 /// Current calendar year from SQLite, used for living detection and export.
-pub fn current_year(conn: &Connection) -> Result<i32, String> {
+pub fn current_year(conn: &Connection) -> DbResult<i32> {
     conn.query_row("SELECT CAST(strftime('%Y', 'now') AS INTEGER)", [], |row| {
         row.get(0)
     })
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Loads one person's privacy flags and all events the inspector can mark.
@@ -44,15 +45,14 @@ pub fn load_person_privacy(
     person_id: &str,
     current_year: i32,
     living_age: u32,
-) -> Result<Option<PersonPrivacy>, String> {
+) -> DbResult<Option<PersonPrivacy>> {
     let flags: Option<(i64, Option<i64>)> = conn
         .query_row(
             "SELECT private, living_override FROM people WHERE id = ?1",
             params![person_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some((private, living_override)) = flags else {
         return Ok(None);
     };
@@ -63,59 +63,51 @@ pub fn load_person_privacy(
 
     let mut events = Vec::new();
     let mut seen = HashSet::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT e.id, e.event_type, COALESCE(f.label, e.event_type),
+    let mut stmt = conn.prepare(
+        "SELECT e.id, e.event_type, COALESCE(f.label, e.event_type),
                     e.date, e.private, 0
              FROM events e
              LEFT JOIN fact_types f ON f.key = e.event_type
              WHERE e.person_id = ?1
              ORDER BY e.event_type, e.date, e.rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![person_id], |row| {
-            Ok(EventPrivacy {
-                event_id: row.get(0)?,
-                event_type: row.get(1)?,
-                label: row.get(2)?,
-                date: row.get(3)?,
-                private: row.get::<_, i64>(4)? != 0,
-                family_event: false,
-            })
+    )?;
+    let rows = stmt.query_map(params![person_id], |row| {
+        Ok(EventPrivacy {
+            event_id: row.get(0)?,
+            event_type: row.get(1)?,
+            label: row.get(2)?,
+            date: row.get(3)?,
+            private: row.get::<_, i64>(4)? != 0,
+            family_event: false,
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     for row in rows {
-        let event = row.map_err(|error| error.to_string())?;
+        let event = row?;
         seen.insert(event.event_id.clone());
         events.push(event);
     }
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT e.id, e.event_type, COALESCE(f.label, e.event_type),
+    let mut stmt = conn.prepare(
+        "SELECT e.id, e.event_type, COALESCE(f.label, e.event_type),
                     e.date, e.private, 1
              FROM events e
              JOIN families fam ON fam.id = e.family_id
              LEFT JOIN fact_types f ON f.key = e.event_type
              WHERE fam.husband_id = ?1 OR fam.wife_id = ?1
              ORDER BY e.event_type, e.date, e.rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![person_id], |row| {
-            Ok(EventPrivacy {
-                event_id: row.get(0)?,
-                event_type: row.get(1)?,
-                label: row.get(2)?,
-                date: row.get(3)?,
-                private: row.get::<_, i64>(4)? != 0,
-                family_event: true,
-            })
+    )?;
+    let rows = stmt.query_map(params![person_id], |row| {
+        Ok(EventPrivacy {
+            event_id: row.get(0)?,
+            event_type: row.get(1)?,
+            label: row.get(2)?,
+            date: row.get(3)?,
+            private: row.get::<_, i64>(4)? != 0,
+            family_event: true,
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     for row in rows {
-        let event = row.map_err(|error| error.to_string())?;
+        let event = row?;
         if seen.insert(event.event_id.clone()) {
             events.push(event);
         }
@@ -148,10 +140,9 @@ pub fn load_privacy_snapshot(
     conn: &Connection,
     current_year: i32,
     living_age: u32,
-) -> Result<HashMap<String, PrivacySnapshot>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.private, p.living_override,
+) -> DbResult<HashMap<String, PrivacySnapshot>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.private, p.living_override,
                     (SELECT COUNT(*) FROM events e
                      WHERE e.person_id = p.id
                        AND e.event_type IN ('DEATH', 'BURIAL', 'CREMATION')),
@@ -159,8 +150,7 @@ pub fn load_privacy_snapshot(
                      WHERE e.person_id = p.id AND e.event_type = 'BIRTH'
                      ORDER BY e.rowid LIMIT 1)
              FROM people p ORDER BY p.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             let private: i64 = row.get(1)?;
@@ -184,10 +174,8 @@ pub fn load_privacy_snapshot(
                     living,
                 },
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<HashMap<String, PrivacySnapshot>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<HashMap<String, PrivacySnapshot>>>()?;
     Ok(rows)
 }
 
@@ -197,15 +185,13 @@ pub fn auto_living(
     person_id: &str,
     current_year: i32,
     living_age: u32,
-) -> Result<bool, String> {
-    let death: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM events
+) -> DbResult<bool> {
+    let death: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM events
              WHERE person_id = ?1 AND event_type IN ('DEATH', 'BURIAL', 'CREMATION')",
-            params![person_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+        params![person_id],
+        |row| row.get(0),
+    )?;
     if death > 0 {
         return Ok(false);
     }
@@ -217,8 +203,7 @@ pub fn auto_living(
             params![person_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some(birth_date) = birth.flatten() else {
         return Ok(true);
     };
@@ -234,17 +219,16 @@ pub fn is_living(
     person_id: &str,
     current_year: i32,
     living_age: u32,
-) -> Result<bool, String> {
+) -> DbResult<bool> {
     let override_value: Option<Option<i64>> = conn
         .query_row(
             "SELECT living_override FROM people WHERE id = ?1",
             params![person_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some(override_value) = override_value else {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     };
     if let Some(value) = override_value {
         return Ok(value != 0);
@@ -253,15 +237,13 @@ pub fn is_living(
 }
 
 /// Updates the private flag.
-pub fn set_person_private(conn: &Connection, person_id: &str, private: bool) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "UPDATE people SET private = ?1, updated_at = datetime('now') WHERE id = ?2",
-            params![private as i64, person_id],
-        )
-        .map_err(|error| error.to_string())?;
+pub fn set_person_private(conn: &Connection, person_id: &str, private: bool) -> DbResult<()> {
+    let changed = conn.execute(
+        "UPDATE people SET private = ?1, updated_at = datetime('now') WHERE id = ?2",
+        params![private as i64, person_id],
+    )?;
     if changed == 0 {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     }
     Ok(())
 }
@@ -271,30 +253,26 @@ pub fn set_living_override(
     conn: &Connection,
     person_id: &str,
     override_value: Option<bool>,
-) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "UPDATE people SET living_override = ?1, updated_at = datetime('now')
+) -> DbResult<()> {
+    let changed = conn.execute(
+        "UPDATE people SET living_override = ?1, updated_at = datetime('now')
              WHERE id = ?2",
-            params![override_value.map(|value| value as i64), person_id],
-        )
-        .map_err(|error| error.to_string())?;
+        params![override_value.map(|value| value as i64), person_id],
+    )?;
     if changed == 0 {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     }
     Ok(())
 }
 
 /// Updates an event's private flag.
-pub fn set_event_private(conn: &Connection, event_id: &str, private: bool) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "UPDATE events SET private = ?1 WHERE id = ?2",
-            params![private as i64, event_id],
-        )
-        .map_err(|error| error.to_string())?;
+pub fn set_event_private(conn: &Connection, event_id: &str, private: bool) -> DbResult<()> {
+    let changed = conn.execute(
+        "UPDATE events SET private = ?1 WHERE id = ?2",
+        params![private as i64, event_id],
+    )?;
     if changed == 0 {
-        return Err(format!("no event with id {event_id}"));
+        return Err(DbError::not_found("event", event_id));
     }
     Ok(())
 }

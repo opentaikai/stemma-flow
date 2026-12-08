@@ -441,13 +441,11 @@ pub fn export_to_gedcom_with_bases(
     let current_year = if options.current_year != 0 {
         options.current_year
     } else {
-        crate::db::privacy::current_year(conn)
-            .map_err(|error| GedcomError::Db(rusqlite::Error::InvalidParameterName(error)))?
+        crate::db::privacy::current_year(conn)?
     };
     for person in &mut people {
         person.living = if !options.include_living || options.write_markers {
-            crate::db::privacy::is_living(conn, &person.id, current_year, options.living_age)
-                .map_err(|error| GedcomError::Db(rusqlite::Error::InvalidParameterName(error)))?
+            crate::db::privacy::is_living(conn, &person.id, current_year, options.living_age)?
         } else {
             false
         };

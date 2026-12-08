@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 
 /// One stored label.
@@ -65,19 +66,15 @@ fn clean(value: &str) -> Option<String> {
 }
 
 /// Lists every label with its member count.
-pub fn list_labels(conn: &Connection) -> Result<Vec<LabelSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT l.id, l.name, l.color,
+pub fn list_labels(conn: &Connection) -> DbResult<Vec<LabelSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.id, l.name, l.color,
                     (SELECT COUNT(*) FROM person_labels p WHERE p.label_id = l.id)
              FROM labels l ORDER BY l.name COLLATE NOCASE, l.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
-        .query_map([], label_summary)
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map([], label_summary)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -91,7 +88,7 @@ fn label_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<LabelSummary> {
 }
 
 /// Loads one label for editing.
-pub fn load_label(conn: &Connection, id: &str) -> Result<Option<LabelRecord>, String> {
+pub fn load_label(conn: &Connection, id: &str) -> DbResult<Option<LabelRecord>> {
     conn.query_row(
         "SELECT id, name, color, created_at FROM labels WHERE id = ?1",
         params![id],
@@ -105,12 +102,12 @@ pub fn load_label(conn: &Connection, id: &str) -> Result<Option<LabelRecord>, St
         },
     )
     .optional()
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Inserts or updates a label.
-pub fn save_label(conn: &Connection, draft: &LabelDraft) -> Result<String, String> {
-    let name = clean(&draft.name).ok_or_else(|| "label name is required".to_string())?;
+pub fn save_label(conn: &Connection, draft: &LabelDraft) -> DbResult<String> {
+    let name = clean(&draft.name).ok_or_else(|| DbError::validation("label name is required"))?;
     let color = (draft.color & 0x00ff_ffff) as i64;
     let id = draft
         .id
@@ -127,23 +124,26 @@ pub fn save_label(conn: &Connection, draft: &LabelDraft) -> Result<String, Strin
         ),
     };
     match result {
-        Ok(0) => return Err("no label with that id".to_string()),
+        Ok(0) => return Err(DbError::conflict("no label with that id")),
         Ok(_) => {}
-        Err(error) if error.to_string().contains("UNIQUE") => {
-            return Err("a label with that name already exists".to_string());
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ffi::ErrorCode::ConstraintViolation)
+            ) =>
+        {
+            return Err(DbError::conflict("a label with that name already exists"));
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(DbError::from(error)),
     }
     Ok(id)
 }
 
 /// Deletes a label and its person assignments.
-pub fn delete_label(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM labels WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_label(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM labels WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no label with id {id}"));
+        return Err(DbError::not_found("label", id));
     }
     Ok(())
 }
@@ -153,14 +153,12 @@ pub fn list_members(
     conn: &Connection,
     label_id: &str,
     surname_first: bool,
-) -> Result<Vec<LabelMember>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
+) -> DbResult<Vec<LabelMember>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
              FROM person_labels l JOIN people p ON p.id = l.person_id
              WHERE l.label_id = ?1 ORDER BY p.surname COLLATE NOCASE, p.given_name COLLATE NOCASE",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![label_id], |row| {
             let name = format_name(
@@ -179,10 +177,8 @@ pub fn list_members(
                     name
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut rows = rows;
     rows.sort_by(|left, right| {
         left.name
@@ -194,37 +190,28 @@ pub fn list_members(
 }
 
 /// Lists labels carried by one person.
-pub fn list_labels_for_person(
-    conn: &Connection,
-    person_id: &str,
-) -> Result<Vec<LabelSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT l.id, l.name, l.color,
+pub fn list_labels_for_person(conn: &Connection, person_id: &str) -> DbResult<Vec<LabelSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.id, l.name, l.color,
                     (SELECT COUNT(*) FROM person_labels c WHERE c.label_id = l.id)
              FROM labels l JOIN person_labels p ON p.label_id = l.id
              WHERE p.person_id = ?1
              ORDER BY l.name COLLATE NOCASE, l.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
-        .query_map(params![person_id], label_summary)
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map(params![person_id], label_summary)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads every person-label assignment for badge building.
-pub fn list_all_person_labels(conn: &Connection) -> Result<Vec<PersonLabel>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.person_id, l.id, l.name, l.color,
+pub fn list_all_person_labels(conn: &Connection) -> DbResult<Vec<PersonLabel>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.person_id, l.id, l.name, l.color,
                     (SELECT COUNT(*) FROM person_labels c WHERE c.label_id = l.id)
              FROM person_labels p JOIN labels l ON l.id = p.label_id
              ORDER BY p.person_id, l.name COLLATE NOCASE, l.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(PersonLabel {
@@ -236,47 +223,41 @@ pub fn list_all_person_labels(conn: &Connection) -> Result<Vec<PersonLabel>, Str
                     member_count: row.get(4)?,
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Adds a person to a label.
-pub fn add_member(conn: &Connection, label_id: &str, person_id: &str) -> Result<(), String> {
+pub fn add_member(conn: &Connection, label_id: &str, person_id: &str) -> DbResult<()> {
     ensure_exists(conn, "labels", label_id)?;
     ensure_exists(conn, "people", person_id)?;
     conn.execute(
         "INSERT OR IGNORE INTO person_labels (person_id, label_id) VALUES (?1, ?2)",
         params![person_id, label_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Removes a person from a label.
-pub fn remove_member(conn: &Connection, label_id: &str, person_id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "DELETE FROM person_labels WHERE label_id = ?1 AND person_id = ?2",
-            params![label_id, person_id],
-        )
-        .map_err(|error| error.to_string())?;
+pub fn remove_member(conn: &Connection, label_id: &str, person_id: &str) -> DbResult<()> {
+    let changed = conn.execute(
+        "DELETE FROM person_labels WHERE label_id = ?1 AND person_id = ?2",
+        params![label_id, person_id],
+    )?;
     if changed == 0 {
-        return Err("label member no longer exists".to_string());
+        return Err(DbError::validation("label member no longer exists"));
     }
     Ok(())
 }
 
-fn ensure_exists(conn: &Connection, table: &str, id: &str) -> Result<(), String> {
+fn ensure_exists(conn: &Connection, table: &'static str, id: &str) -> DbResult<()> {
     let sql = format!("SELECT 1 FROM {table} WHERE id = ?1");
     let found: Option<i64> = conn
         .query_row(&sql, params![id], |row| row.get(0))
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if found.is_none() {
-        return Err(format!("no {table} record with id {id}"));
+        return Err(DbError::not_found(table, id));
     }
     Ok(())
 }
@@ -325,7 +306,7 @@ mod tests {
             },
         )
         .expect_err("duplicate");
-        assert!(duplicate.contains("already exists"));
+        assert!(duplicate.to_string().contains("already exists"));
 
         delete_label(&conn, &id).expect("delete");
         assert!(list_labels(&conn).expect("list").is_empty());

@@ -9,6 +9,7 @@ use std::path::Path;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, params};
 
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 
 /// Number of hits returned for one record kind.
@@ -97,7 +98,7 @@ pub fn find_everywhere(
     query: &str,
     surname_first: bool,
     limit: usize,
-) -> Result<FindResults, String> {
+) -> DbResult<FindResults> {
     let needle = fold_text(query);
     if needle.is_empty() {
         return Ok(FindResults::default());
@@ -121,7 +122,7 @@ pub fn find_everywhere(
     Ok(FindResults { groups })
 }
 
-fn register_fold(conn: &Connection) -> Result<(), String> {
+fn register_fold(conn: &Connection) -> DbResult<()> {
     conn.create_scalar_function(
         "stemma_fold",
         1,
@@ -131,7 +132,7 @@ fn register_fold(conn: &Connection) -> Result<(), String> {
             Ok(fold_text(&value.unwrap_or_default()))
         },
     )
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Lowercases text and collapses whitespace so field joins match phrases.
@@ -154,13 +155,13 @@ fn group(kind: FindKind, hits: Vec<FindHit>, truncated: bool) -> Option<FindGrou
 fn collect_hits<T>(
     mut rows: rusqlite::MappedRows<'_, impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>>,
     limit: usize,
-) -> Result<(Vec<T>, bool), String> {
+) -> DbResult<(Vec<T>, bool)> {
     let mut values = Vec::new();
     for row in rows.by_ref() {
         if values.len() == limit {
             return Ok((values, true));
         }
-        values.push(row.map_err(|error| error.to_string())?);
+        values.push(row?);
     }
     Ok((values, false))
 }
@@ -179,7 +180,7 @@ fn search_people(
     needle: &str,
     surname_first: bool,
     limit: usize,
-) -> Result<Option<FindGroup>, String> {
+) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT p.id,
                p.name_prefix, p.given_name, p.middle_name, p.surname,
@@ -247,41 +248,39 @@ fn search_people(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let name = format_name(
-                &row.get::<_, String>(1)?,
-                &row.get::<_, String>(2)?,
-                &row.get::<_, String>(3)?,
-                &row.get::<_, String>(4)?,
-                &row.get::<_, String>(5)?,
-                surname_first,
-            );
-            let birth: Option<String> = row.get(7)?;
-            let death: Option<String> = row.get(8)?;
-            Ok(FindHit {
-                title: if name.trim().is_empty() {
-                    "(unnamed)".to_string()
-                } else {
-                    name
-                },
-                context: context(&[
-                    birth
-                        .as_deref()
-                        .map(|date| format!("b. {date}"))
-                        .as_deref()
-                        .unwrap_or(""),
-                    death
-                        .as_deref()
-                        .map(|date| format!("d. {date}"))
-                        .as_deref()
-                        .unwrap_or(""),
-                ]),
-                target: FindTarget::Person(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let name = format_name(
+            &row.get::<_, String>(1)?,
+            &row.get::<_, String>(2)?,
+            &row.get::<_, String>(3)?,
+            &row.get::<_, String>(4)?,
+            &row.get::<_, String>(5)?,
+            surname_first,
+        );
+        let birth: Option<String> = row.get(7)?;
+        let death: Option<String> = row.get(8)?;
+        Ok(FindHit {
+            title: if name.trim().is_empty() {
+                "(unnamed)".to_string()
+            } else {
+                name
+            },
+            context: context(&[
+                birth
+                    .as_deref()
+                    .map(|date| format!("b. {date}"))
+                    .as_deref()
+                    .unwrap_or(""),
+                death
+                    .as_deref()
+                    .map(|date| format!("d. {date}"))
+                    .as_deref()
+                    .unwrap_or(""),
+            ]),
+            target: FindTarget::Person(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Person, hits, truncated))
 }
@@ -291,7 +290,7 @@ fn search_families(
     needle: &str,
     surname_first: bool,
     limit: usize,
-) -> Result<Option<FindGroup>, String> {
+) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT f.id,
                h.name_prefix, h.given_name, h.middle_name, h.surname, h.name_suffix,
@@ -338,29 +337,27 @@ fn search_families(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let husband = optional_name(row, 1, surname_first)?;
-            let wife = optional_name(row, 6, surname_first)?;
-            let title = match (husband, wife) {
-                (Some(husband), Some(wife)) => format!("{husband} & {wife}"),
-                (Some(name), None) | (None, Some(name)) => name,
-                (None, None) => "(unnamed couple)".to_string(),
-            };
-            let date: Option<String> = row.get(11)?;
-            let place: Option<String> = row.get(12)?;
-            Ok(FindHit {
-                title,
-                context: context(&[
-                    "Couple",
-                    date.as_deref().unwrap_or(""),
-                    place.as_deref().unwrap_or(""),
-                ]),
-                target: FindTarget::Family(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let husband = optional_name(row, 1, surname_first)?;
+        let wife = optional_name(row, 6, surname_first)?;
+        let title = match (husband, wife) {
+            (Some(husband), Some(wife)) => format!("{husband} & {wife}"),
+            (Some(name), None) | (None, Some(name)) => name,
+            (None, None) => "(unnamed couple)".to_string(),
+        };
+        let date: Option<String> = row.get(11)?;
+        let place: Option<String> = row.get(12)?;
+        Ok(FindHit {
+            title,
+            context: context(&[
+                "Couple",
+                date.as_deref().unwrap_or(""),
+                place.as_deref().unwrap_or(""),
+            ]),
+            target: FindTarget::Family(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Family, hits, truncated))
 }
@@ -386,11 +383,7 @@ fn optional_name(
     Ok((!name.trim().is_empty()).then_some(name))
 }
 
-fn search_places(
-    conn: &Connection,
-    needle: &str,
-    limit: usize,
-) -> Result<Option<FindGroup>, String> {
+fn search_places(conn: &Connection, needle: &str, limit: usize) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT p.id, p.name,
                (SELECT COUNT(*) FROM events e WHERE e.place_id = p.id)
@@ -404,31 +397,25 @@ fn search_places(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let name: String = row.get(1)?;
-            let events: i64 = row.get(2)?;
-            Ok(FindHit {
-                title: if name.trim().is_empty() {
-                    "(unnamed place)".to_string()
-                } else {
-                    name
-                },
-                context: format!("{events} events"),
-                target: FindTarget::Place(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let name: String = row.get(1)?;
+        let events: i64 = row.get(2)?;
+        Ok(FindHit {
+            title: if name.trim().is_empty() {
+                "(unnamed place)".to_string()
+            } else {
+                name
+            },
+            context: format!("{events} events"),
+            target: FindTarget::Place(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Place, hits, truncated))
 }
 
-fn search_sources(
-    conn: &Connection,
-    needle: &str,
-    limit: usize,
-) -> Result<Option<FindGroup>, String> {
+fn search_sources(conn: &Connection, needle: &str, limit: usize) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT s.id, s.title, s.author, s.publication
         FROM sources s
@@ -450,27 +437,25 @@ fn search_sources(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let title: String = row.get(1)?;
-            let author: Option<String> = row.get(2)?;
-            let publication: Option<String> = row.get(3)?;
-            Ok(FindHit {
-                title: if title.trim().is_empty() {
-                    "(untitled source)".to_string()
-                } else {
-                    title
-                },
-                context: context(&[
-                    "Source",
-                    author.as_deref().unwrap_or(""),
-                    publication.as_deref().unwrap_or(""),
-                ]),
-                target: FindTarget::Source(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let title: String = row.get(1)?;
+        let author: Option<String> = row.get(2)?;
+        let publication: Option<String> = row.get(3)?;
+        Ok(FindHit {
+            title: if title.trim().is_empty() {
+                "(untitled source)".to_string()
+            } else {
+                title
+            },
+            context: context(&[
+                "Source",
+                author.as_deref().unwrap_or(""),
+                publication.as_deref().unwrap_or(""),
+            ]),
+            target: FindTarget::Source(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Source, hits, truncated))
 }
@@ -479,7 +464,7 @@ fn search_repositories(
     conn: &Connection,
     needle: &str,
     limit: usize,
-) -> Result<Option<FindGroup>, String> {
+) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT r.id, r.name, r.address,
                coalesce((SELECT group_concat(
@@ -503,26 +488,20 @@ fn search_repositories(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let address: Option<String> = row.get(2)?;
-            Ok(FindHit {
-                title: row.get(1)?,
-                context: context(&["Repository", address.as_deref().unwrap_or("")]),
-                target: FindTarget::Repository(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let address: Option<String> = row.get(2)?;
+        Ok(FindHit {
+            title: row.get(1)?,
+            context: context(&["Repository", address.as_deref().unwrap_or("")]),
+            target: FindTarget::Repository(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Repository, hits, truncated))
 }
 
-fn search_tasks(
-    conn: &Connection,
-    needle: &str,
-    limit: usize,
-) -> Result<Option<FindGroup>, String> {
+fn search_tasks(conn: &Connection, needle: &str, limit: usize) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT t.id, t.title, t.status, t.folder
         FROM tasks t
@@ -535,30 +514,24 @@ fn search_tasks(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let status: String = row.get(2)?;
-            let folder: Option<String> = row.get(3)?;
-            Ok(FindHit {
-                title: row.get(1)?,
-                context: context(&[
-                    if status == "done" { "Done" } else { "Open" },
-                    folder.as_deref().unwrap_or(""),
-                ]),
-                target: FindTarget::Task(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let status: String = row.get(2)?;
+        let folder: Option<String> = row.get(3)?;
+        Ok(FindHit {
+            title: row.get(1)?,
+            context: context(&[
+                if status == "done" { "Done" } else { "Open" },
+                folder.as_deref().unwrap_or(""),
+            ]),
+            target: FindTarget::Task(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Task, hits, truncated))
 }
 
-fn search_groups(
-    conn: &Connection,
-    needle: &str,
-    limit: usize,
-) -> Result<Option<FindGroup>, String> {
+fn search_groups(conn: &Connection, needle: &str, limit: usize) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT g.id, g.name,
                (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id)
@@ -570,26 +543,20 @@ fn search_groups(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let members: i64 = row.get(2)?;
-            Ok(FindHit {
-                title: row.get(1)?,
-                context: format!("{members} people"),
-                target: FindTarget::Group(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let members: i64 = row.get(2)?;
+        Ok(FindHit {
+            title: row.get(1)?,
+            context: format!("{members} people"),
+            target: FindTarget::Group(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Group, hits, truncated))
 }
 
-fn search_media(
-    conn: &Connection,
-    needle: &str,
-    limit: usize,
-) -> Result<Option<FindGroup>, String> {
+fn search_media(conn: &Connection, needle: &str, limit: usize) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT m.id, m.file_path, m.format, m.caption
         FROM media m
@@ -601,40 +568,34 @@ fn search_media(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let file_path: String = row.get(1)?;
-            let format: Option<String> = row.get(2)?;
-            let caption: Option<String> = row.get(3)?;
-            let title = caption
-                .as_deref()
-                .map(str::trim)
-                .filter(|caption| !caption.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    Path::new(&file_path)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or(&file_path)
-                        .to_string()
-                });
-            Ok(FindHit {
-                title,
-                context: context(&["Media", format.as_deref().unwrap_or(""), &file_path]),
-                target: FindTarget::Media(row.get(0)?),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let file_path: String = row.get(1)?;
+        let format: Option<String> = row.get(2)?;
+        let caption: Option<String> = row.get(3)?;
+        let title = caption
+            .as_deref()
+            .map(str::trim)
+            .filter(|caption| !caption.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                Path::new(&file_path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&file_path)
+                    .to_string()
+            });
+        Ok(FindHit {
+            title,
+            context: context(&["Media", format.as_deref().unwrap_or(""), &file_path]),
+            target: FindTarget::Media(row.get(0)?),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Media, hits, truncated))
 }
 
-fn search_fact_types(
-    conn: &Connection,
-    needle: &str,
-    limit: usize,
-) -> Result<Option<FindGroup>, String> {
+fn search_fact_types(conn: &Connection, needle: &str, limit: usize) -> DbResult<Option<FindGroup>> {
     let sql = r#"
         SELECT f.key, f.label, f.category, f.gedcom_tag,
                coalesce((SELECT group_concat(r.role_key || ' ' || r.label, ' ')
@@ -650,24 +611,22 @@ fn search_fact_types(
         LIMIT ?2
     "#;
     let limit_plus = limit.saturating_add(1) as i64;
-    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![needle, limit_plus], |row| {
-            let key: String = row.get(0)?;
-            let category: Option<String> = row.get(2)?;
-            let tag: Option<String> = row.get(3)?;
-            Ok(FindHit {
-                title: row.get(1)?,
-                context: context(&[
-                    "Fact type",
-                    &key,
-                    category.as_deref().unwrap_or(""),
-                    tag.as_deref().unwrap_or(""),
-                ]),
-                target: FindTarget::FactType(key),
-            })
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![needle, limit_plus], |row| {
+        let key: String = row.get(0)?;
+        let category: Option<String> = row.get(2)?;
+        let tag: Option<String> = row.get(3)?;
+        Ok(FindHit {
+            title: row.get(1)?,
+            context: context(&[
+                "Fact type",
+                &key,
+                category.as_deref().unwrap_or(""),
+                tag.as_deref().unwrap_or(""),
+            ]),
+            target: FindTarget::FactType(key),
         })
-        .map_err(|error| error.to_string())?;
+    })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::FactType, hits, truncated))
 }

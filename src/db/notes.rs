@@ -1,5 +1,6 @@
 //! First-class plain-text notes attached to genealogical records.
 
+use crate::db::{DbError, DbResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -44,23 +45,23 @@ pub struct Note {
     pub updated_at: String,
 }
 
-fn clean(body: &str) -> Result<&str, String> {
+fn clean(body: &str) -> DbResult<&str> {
     let body = body.trim();
     if body.is_empty() {
-        Err("enter note text".to_string())
+        Err(DbError::validation("enter note text"))
     } else {
         Ok(body)
     }
 }
 
 /// Lists an owner's notes in stored order.
-pub fn list_notes(conn: &Connection, owner: &NoteOwner) -> Result<Vec<Note>, String> {
+pub fn list_notes(conn: &Connection, owner: &NoteOwner) -> DbResult<Vec<Note>> {
     let sql = format!(
         "SELECT id, body, created_at, updated_at FROM notes
          WHERE {} = ?1 ORDER BY sort_order, rowid",
         owner.column()
     );
-    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
         .query_map(params![owner.id()], |row| {
             Ok(Note {
@@ -69,15 +70,13 @@ pub fn list_notes(conn: &Connection, owner: &NoteOwner) -> Result<Vec<Note>, Str
                 created_at: row.get(2)?,
                 updated_at: row.get(3)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Adds a note after the owner's existing notes.
-pub fn add_note(conn: &Connection, owner: &NoteOwner, body: &str) -> Result<String, String> {
+pub fn add_note(conn: &Connection, owner: &NoteOwner, body: &str) -> DbResult<String> {
     let body = clean(body)?;
     let id = Uuid::new_v4().to_string();
     let column = owner.column();
@@ -86,44 +85,38 @@ pub fn add_note(conn: &Connection, owner: &NoteOwner, body: &str) -> Result<Stri
          SELECT ?1, ?2, COALESCE(MAX(sort_order) + 1, 0), ?3
          FROM notes WHERE {column} = ?3"
     );
-    conn.execute(&sql, params![id, body, owner.id()])
-        .map_err(|error| error.to_string())?;
+    conn.execute(&sql, params![id, body, owner.id()])?;
     Ok(id)
 }
 
 /// Replaces a note's text.
-pub fn update_note(conn: &Connection, id: &str, body: &str) -> Result<(), String> {
+pub fn update_note(conn: &Connection, id: &str, body: &str) -> DbResult<()> {
     let body = clean(body)?;
-    let changed = conn
-        .execute(
-            "UPDATE notes SET body = ?1, updated_at = datetime('now') WHERE id = ?2",
-            params![body, id],
-        )
-        .map_err(|error| error.to_string())?;
+    let changed = conn.execute(
+        "UPDATE notes SET body = ?1, updated_at = datetime('now') WHERE id = ?2",
+        params![body, id],
+    )?;
     if changed == 0 {
-        return Err(format!("no note with id {id}"));
+        return Err(DbError::not_found("note", id));
     }
     Ok(())
 }
 
 /// Deletes one note.
-pub fn delete_note(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM notes WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_note(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no note with id {id}"));
+        return Err(DbError::not_found("note", id));
     }
     Ok(())
 }
 
 /// Counts an owner's notes.
-pub fn note_count(conn: &Connection, owner: &NoteOwner) -> Result<i64, String> {
+pub fn note_count(conn: &Connection, owner: &NoteOwner) -> DbResult<i64> {
     let sql = format!("SELECT COUNT(*) FROM notes WHERE {} = ?1", owner.column());
     conn.query_row(&sql, params![owner.id()], |row| row.get(0))
-        .optional()
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "note count unavailable".to_string())
+        .optional()?
+        .ok_or_else(|| DbError::validation("note count unavailable"))
 }
 
 #[cfg(test)]

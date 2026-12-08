@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 
 /// One stored alternate name.
@@ -51,19 +52,14 @@ fn clean(value: &str) -> String {
 }
 
 /// Lists alternate names for a person in display order.
-pub fn list_alternate_names(
-    conn: &Connection,
-    person_id: &str,
-) -> Result<Vec<AlternateName>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, person_id, name_type, prefix, given_name, middle_name,
+pub fn list_alternate_names(conn: &Connection, person_id: &str) -> DbResult<Vec<AlternateName>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, person_id, name_type, prefix, given_name, middle_name,
                     surname, suffix, nickname, sort_order
              FROM alternate_names
              WHERE person_id = ?1
              ORDER BY sort_order, id",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![person_id], |row| {
             Ok(AlternateName {
@@ -78,22 +74,18 @@ pub fn list_alternate_names(
                 nickname: row.get(8)?,
                 sort_order: row.get(9)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Lists every alternate name in tree order.
-pub fn list_all_alternate_names(conn: &Connection) -> Result<Vec<AlternateName>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, person_id, name_type, prefix, given_name, middle_name,
+pub fn list_all_alternate_names(conn: &Connection) -> DbResult<Vec<AlternateName>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, person_id, name_type, prefix, given_name, middle_name,
                     surname, suffix, nickname, sort_order
              FROM alternate_names ORDER BY person_id, sort_order, id",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(AlternateName {
@@ -108,10 +100,8 @@ pub fn list_all_alternate_names(conn: &Connection) -> Result<Vec<AlternateName>,
                 nickname: row.get(8)?,
                 sort_order: row.get(9)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -120,11 +110,13 @@ pub fn save_alternate_name(
     conn: &mut Connection,
     person_id: &str,
     draft: &AlternateNameDraft,
-) -> Result<String, String> {
+) -> DbResult<String> {
     let given_name = clean(&draft.given_name);
     let surname = clean(&draft.surname);
     if given_name.is_empty() && surname.is_empty() {
-        return Err("Alternate names need a given name or surname".to_string());
+        return Err(DbError::validation(
+            "Alternate names need a given name or surname",
+        ));
     }
     let name_type = {
         let cleaned = clean(&draft.name_type);
@@ -134,51 +126,46 @@ pub fn save_alternate_name(
             cleaned
         }
     };
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn)?;
     let person_exists: Option<i64> = tx
         .query_row(
             "SELECT 1 FROM people WHERE id = ?1",
             params![person_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if person_exists.is_none() {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     }
 
     let id = draft
         .id
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    let changed = tx
-        .execute(
-            "UPDATE alternate_names
+    let changed = tx.execute(
+        "UPDATE alternate_names
              SET name_type = ?1, prefix = ?2, given_name = ?3, middle_name = ?4,
                  surname = ?5, suffix = ?6, nickname = ?7
              WHERE id = ?8 AND person_id = ?9",
-            params![
-                name_type,
-                clean(&draft.prefix),
-                given_name,
-                clean(&draft.middle_name),
-                surname,
-                clean(&draft.suffix),
-                clean(&draft.nickname),
-                id,
-                person_id
-            ],
-        )
-        .map_err(|error| error.to_string())?;
+        params![
+            name_type,
+            clean(&draft.prefix),
+            given_name,
+            clean(&draft.middle_name),
+            surname,
+            clean(&draft.suffix),
+            clean(&draft.nickname),
+            id,
+            person_id
+        ],
+    )?;
     if changed == 0 {
-        let sort_order: i64 = tx
-            .query_row(
-                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM alternate_names
+        let sort_order: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM alternate_names
                  WHERE person_id = ?1",
-                params![person_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
+            params![person_id],
+            |row| row.get(0),
+        )?;
         tx.execute(
             "INSERT INTO alternate_names
              (id, person_id, name_type, prefix, given_name, middle_name,
@@ -196,20 +183,17 @@ pub fn save_alternate_name(
                 clean(&draft.nickname),
                 sort_order
             ],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(id)
 }
 
 /// Deletes an alternate name.
-pub fn delete_alternate_name(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM alternate_names WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_alternate_name(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM alternate_names WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no alternate name with id {id}"));
+        return Err(DbError::not_found("alternate name", id));
     }
     Ok(())
 }

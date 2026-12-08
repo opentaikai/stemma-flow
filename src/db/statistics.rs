@@ -1,5 +1,6 @@
 //! Tree-wide record counts for administrative reports.
 
+use crate::db::{DbError, DbResult};
 use rusqlite::Connection;
 
 /// Counts of the main record tables plus event-type usage.
@@ -26,27 +27,23 @@ pub struct TreeStatistics {
 }
 
 /// Loads tree-wide statistics from one database connection.
-pub fn load(conn: &Connection) -> Result<TreeStatistics, String> {
-    let count = |table: &str| -> Result<i64, String> {
+pub fn load(conn: &Connection) -> DbResult<TreeStatistics> {
+    let count = |table: &str| -> DbResult<i64> {
         conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
             row.get(0)
         })
-        .map_err(|error| error.to_string())
+        .map_err(DbError::from)
     };
-    let mut stmt = conn
-        .prepare(
-            "SELECT COALESCE(f.label, e.event_type), COUNT(*)
+    let mut stmt = conn.prepare(
+        "SELECT COALESCE(f.label, e.event_type), COUNT(*)
              FROM events e
              LEFT JOIN fact_types f ON f.key = e.event_type
              GROUP BY e.event_type, COALESCE(f.label, e.event_type)
              ORDER BY COUNT(*) DESC, 1 COLLATE NOCASE",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let event_types = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<(String, i64)>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
     Ok(TreeStatistics {
         people: count("people")?,
         families: count("families")?,

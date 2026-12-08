@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::db::{DbError, DbResult};
 use rusqlite::Connection;
 
 /// A maintenance operation requested by the user.
@@ -29,13 +30,16 @@ pub struct MaintenanceReport {
 }
 
 /// Runs one maintenance operation against `db_path`.
-pub fn run(db_path: &Path, kind: MaintenanceKind) -> Result<MaintenanceReport, String> {
+pub fn run(db_path: &Path, kind: MaintenanceKind) -> DbResult<MaintenanceReport> {
     if !db_path.is_file() {
-        return Err(format!("no tree database at {}", db_path.display()));
+        return Err(DbError::validation(format!(
+            "no tree database at {}",
+            db_path.display()
+        )));
     }
     let size_before = database_size(db_path);
     let started = Instant::now();
-    let conn = crate::db::open_connection(db_path).map_err(|error| error.to_string())?;
+    let conn = crate::db::open_connection(db_path)?;
     let mut report = MaintenanceReport {
         kind,
         healthy: true,
@@ -57,24 +61,20 @@ pub fn run(db_path: &Path, kind: MaintenanceKind) -> Result<MaintenanceReport, S
             report.freelist_count = pragma_i64(&conn, "freelist_count")?;
         }
         MaintenanceKind::RebuildIndexes => {
-            conn.execute_batch("REINDEX; ANALYZE;")
-                .map_err(|error| error.to_string())?;
+            conn.execute_batch("REINDEX; ANALYZE;")?;
             checkpoint(&conn)?;
-            report.indexes_rebuilt = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sqlite_master
+            report.indexes_rebuilt = conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master
                      WHERE type = 'index' AND sql IS NOT NULL",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|error| error.to_string())?;
+                [],
+                |row| row.get(0),
+            )?;
             report.page_count = pragma_i64(&conn, "page_count")?;
             report.freelist_count = pragma_i64(&conn, "freelist_count")?;
         }
         MaintenanceKind::Compress => {
             checkpoint(&conn)?;
-            conn.execute_batch("VACUUM;")
-                .map_err(|error| error.to_string())?;
+            conn.execute_batch("VACUUM;")?;
             checkpoint(&conn)?;
             report.page_count = pragma_i64(&conn, "page_count")?;
             report.freelist_count = pragma_i64(&conn, "freelist_count")?;
@@ -86,24 +86,18 @@ pub fn run(db_path: &Path, kind: MaintenanceKind) -> Result<MaintenanceReport, S
     Ok(report)
 }
 
-fn integrity_issues(conn: &Connection) -> Result<Vec<String>, String> {
-    let mut stmt = conn
-        .prepare("PRAGMA integrity_check")
-        .map_err(|error| error.to_string())?;
+fn integrity_issues(conn: &Connection) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare("PRAGMA integrity_check")?;
     let rows = stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut issues: Vec<String> = rows.into_iter().filter(|row| row != "ok").collect();
     truncate_issues(&mut issues, "integrity");
     Ok(issues)
 }
 
-fn foreign_key_issues(conn: &Connection, issues: &mut Vec<String>) -> Result<usize, String> {
-    let mut stmt = conn
-        .prepare("PRAGMA foreign_key_check")
-        .map_err(|error| error.to_string())?;
+fn foreign_key_issues(conn: &Connection, issues: &mut Vec<String>) -> DbResult<usize> {
+    let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
     let rows = stmt
         .query_map([], |row| {
             Ok((
@@ -112,10 +106,8 @@ fn foreign_key_issues(conn: &Connection, issues: &mut Vec<String>) -> Result<usi
                 row.get::<_, String>(2)?,
                 row.get::<_, i64>(3)?,
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let violations = rows.len();
     for (table, rowid, parent, foreign_key) in rows.into_iter().take(100) {
         let row = rowid
@@ -142,21 +134,20 @@ fn truncate_issues(issues: &mut Vec<String>, label: &str) {
     }
 }
 
-fn pragma_i64(conn: &Connection, name: &str) -> Result<i64, String> {
+fn pragma_i64(conn: &Connection, name: &str) -> DbResult<i64> {
     conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get(0))
-        .map_err(|error| error.to_string())
+        .map_err(DbError::from)
 }
 
-fn checkpoint(conn: &Connection) -> Result<(), String> {
-    let (busy, _, _): (i64, i64, i64) = conn
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+fn checkpoint(conn: &Connection) -> DbResult<()> {
+    let (busy, _, _): (i64, i64, i64) =
+        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .map_err(|error| error.to_string())?;
+        })?;
     if busy != 0 {
-        return Err(
-            "could not checkpoint the database; close other connections and retry".to_string(),
-        );
+        return Err(DbError::conflict(
+            "could not checkpoint the database; close other connections and retry",
+        ));
     }
     Ok(())
 }
