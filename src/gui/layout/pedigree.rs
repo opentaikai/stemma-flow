@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use egui::{Pos2, Rect, vec2};
 
-use crate::db::{Family, FamilyTree};
+use crate::db::{Family, FamilyTree, Person};
 
 use super::builder::assign_trunk_lanes;
 use super::scene::{NodeGeom, TreeScene, UnionGeom, person_display_name};
@@ -17,7 +17,11 @@ pub fn build_pedigree_scene(
     generations: usize,
     surname_first: bool,
 ) -> TreeScene {
-    if generations == 0 || !tree.people.iter().any(|person| person.id == root_id) {
+    let mut people_by_id: HashMap<&str, &Person> = HashMap::with_capacity(tree.people.len());
+    for person in &tree.people {
+        people_by_id.entry(person.id.as_str()).or_insert(person);
+    }
+    if generations == 0 || !people_by_id.contains_key(root_id) {
         return TreeScene {
             nodes: Vec::new(),
             unions: Vec::new(),
@@ -25,11 +29,10 @@ pub fn build_pedigree_scene(
         };
     }
     let max_depth = generations.saturating_sub(1);
-    let family_by_id: HashMap<&str, &Family> = tree
-        .families
-        .iter()
-        .map(|family| (family.id.as_str(), family))
-        .collect();
+    let mut family_by_id: HashMap<&str, &Family> = HashMap::with_capacity(tree.families.len());
+    for family in &tree.families {
+        family_by_id.entry(family.id.as_str()).or_insert(family);
+    }
     let mut parent_families: HashMap<&str, Vec<&Family>> = HashMap::new();
     for (family_id, child_id) in &tree.child_links {
         if let Some(family) = family_by_id.get(family_id.as_str()) {
@@ -58,7 +61,7 @@ pub fn build_pedigree_scene(
                 .into_iter()
                 .flatten()
             {
-                if !tree.people.iter().any(|person| person.id == parent) {
+                if !people_by_id.contains_key(parent) {
                     continue;
                 }
                 let next = child_depth + 1;
@@ -79,6 +82,11 @@ pub fn build_pedigree_scene(
         }
     }
 
+    let layer_sets: Vec<HashSet<&str>> = layers
+        .iter()
+        .map(|layer| layer.iter().copied().collect())
+        .collect();
+
     let mut x: HashMap<&str, f32> = HashMap::new();
     for layer in &layers {
         let mut cursor = 0.0;
@@ -91,11 +99,19 @@ pub fn build_pedigree_scene(
     // family-aware order established during the ancestor walk.
     for _ in 0..4 {
         for d in 1..=max_depth {
-            let targets = layer_targets_from_children(tree, &layers, &x, d);
+            let Some(children) = layer_sets.get(d - 1) else {
+                continue;
+            };
+            let targets =
+                layer_targets_from_children(&tree.child_links, &family_by_id, children, &x);
             resolve_layer(layers.get(d), &targets, &mut x);
         }
         for d in (0..max_depth).rev() {
-            let targets = layer_targets_from_parents(tree, &layers, &x, d);
+            let Some(children) = layer_sets.get(d) else {
+                continue;
+            };
+            let targets =
+                layer_targets_from_parents(&tree.child_links, &family_by_id, children, &x);
             resolve_layer(layers.get(d), &targets, &mut x);
         }
     }
@@ -111,7 +127,7 @@ pub fn build_pedigree_scene(
     for (d, layer) in layers.iter().enumerate() {
         let y = (max_depth - d) as f32 * RANK_PITCH;
         for &person_id in layer {
-            let Some(person) = tree.people.iter().find(|person| person.id == person_id) else {
+            let Some(person) = people_by_id.get(person_id).copied() else {
                 continue;
             };
             let left = x.get(person_id).copied().unwrap_or(0.0);
@@ -228,24 +244,21 @@ fn resolve_layer<'a>(
 }
 
 fn layer_targets_from_children<'a>(
-    tree: &'a FamilyTree,
-    layers: &[Vec<&'a str>],
+    child_links: &'a [(String, String)],
+    families: &HashMap<&'a str, &'a Family>,
+    children: &HashSet<&'a str>,
     x: &HashMap<&'a str, f32>,
-    depth: usize,
 ) -> HashMap<&'a str, f32> {
-    let mut targets: HashMap<&str, (f32, usize)> = HashMap::new();
-    let Some(children) = layers.get(depth - 1) else {
-        return HashMap::new();
-    };
-    for (family_id, child_id) in &tree.child_links {
-        if !children.contains(&child_id.as_str()) {
+    let mut targets: HashMap<&'a str, (f32, usize)> = HashMap::new();
+    for (family_id, child_id) in child_links {
+        if !children.contains(child_id.as_str()) {
             continue;
         }
-        let Some(family) = tree.families.iter().find(|family| &family.id == family_id) else {
+        let Some(family) = families.get(family_id.as_str()).copied() else {
             continue;
         };
         let child_x = x.get(child_id.as_str()).copied().unwrap_or(0.0) + NODE_W * 0.5;
-        let parents: Vec<&str> = [family.husband_id.as_deref(), family.wife_id.as_deref()]
+        let parents: Vec<&'a str> = [family.husband_id.as_deref(), family.wife_id.as_deref()]
             .into_iter()
             .flatten()
             .filter(|id| x.contains_key(id))
@@ -254,7 +267,7 @@ fn layer_targets_from_children<'a>(
         for (index, parent) in parents.iter().enumerate() {
             let offset = (index as f32 - (count - 1.0) * 0.5) * (NODE_W + SPOUSE_GAP);
             let desired = child_x + offset - NODE_W * 0.5;
-            let entry = targets.entry(parent).or_insert((0.0, 0));
+            let entry = targets.entry(*parent).or_insert((0.0, 0));
             entry.0 += desired;
             entry.1 += 1;
         }
@@ -266,20 +279,17 @@ fn layer_targets_from_children<'a>(
 }
 
 fn layer_targets_from_parents<'a>(
-    tree: &'a FamilyTree,
-    layers: &[Vec<&'a str>],
+    child_links: &'a [(String, String)],
+    families: &HashMap<&'a str, &'a Family>,
+    children: &HashSet<&'a str>,
     x: &HashMap<&'a str, f32>,
-    depth: usize,
 ) -> HashMap<&'a str, f32> {
-    let mut targets: HashMap<&str, (f32, usize)> = HashMap::new();
-    let Some(children) = layers.get(depth) else {
-        return HashMap::new();
-    };
-    for (family_id, child_id) in &tree.child_links {
-        if !children.contains(&child_id.as_str()) {
+    let mut targets: HashMap<&'a str, (f32, usize)> = HashMap::new();
+    for (family_id, child_id) in child_links {
+        if !children.contains(child_id.as_str()) {
             continue;
         }
-        let Some(family) = tree.families.iter().find(|family| &family.id == family_id) else {
+        let Some(family) = families.get(family_id.as_str()).copied() else {
             continue;
         };
         let parents: Vec<f32> = [family.husband_id.as_deref(), family.wife_id.as_deref()]
@@ -464,6 +474,41 @@ mod tests {
         let scene = build_pedigree_scene(&tree, "root", 4, false);
         assert!(scene.unions.iter().all(|union| !union.children.is_empty()));
         assert_eq!(scene.unions.len(), 2, "only the two ancestry families draw");
+    }
+
+    #[test]
+    fn missing_family_links_are_ignored() {
+        let mut tree = tree();
+        tree.child_links
+            .push(("missing".to_string(), "root".to_string()));
+        let scene = build_pedigree_scene(&tree, "root", 4, false);
+        assert!(
+            scene.nodes.iter().any(|node| node.person_id == "father"),
+            "valid families still lay out"
+        );
+        assert!(
+            scene
+                .unions
+                .iter()
+                .all(|union| union.family_id != "missing"),
+            "a child link without a family draws nothing"
+        );
+    }
+
+    #[test]
+    fn missing_parent_ids_are_ignored() {
+        let mut tree = tree();
+        tree.families.push(family("f3", "ghost", "gm2"));
+        tree.child_links
+            .push(("f3".to_string(), "father".to_string()));
+        let scene = build_pedigree_scene(&tree, "root", 4, false);
+        assert!(
+            scene
+                .nodes
+                .iter()
+                .all(|node| node.person_id != "ghost" && node.person_id != "gm2"),
+            "parents missing from people are skipped"
+        );
     }
 
     #[test]
