@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::db::media::{MediaSummary, summary};
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 
 /// An album row with its owner name and media count.
@@ -67,18 +68,16 @@ fn person_name(
 }
 
 /// Lists general and per-person albums with their media counts.
-pub fn list_albums(conn: &Connection, surname_first: bool) -> Result<Vec<AlbumSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT a.id, a.name, a.description, a.person_id,
+pub fn list_albums(conn: &Connection, surname_first: bool) -> DbResult<Vec<AlbumSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.id, a.name, a.description, a.person_id,
                     p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix,
                     (SELECT COUNT(*) FROM album_media am WHERE am.album_id = a.id)
              FROM albums a LEFT JOIN people p ON p.id = a.person_id
              ORDER BY a.person_id IS NOT NULL,
                       p.surname COLLATE NOCASE, p.given_name COLLATE NOCASE,
                       a.name COLLATE NOCASE, a.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             let person_id: Option<String> = row.get(3)?;
@@ -102,15 +101,13 @@ pub fn list_albums(conn: &Connection, surname_first: bool) -> Result<Vec<AlbumSu
                 person_name,
                 media_count: row.get(9)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads one album for editing.
-pub fn load_album(conn: &Connection, id: &str) -> Result<Option<AlbumRecord>, String> {
+pub fn load_album(conn: &Connection, id: &str) -> DbResult<Option<AlbumRecord>> {
     conn.query_row(
         "SELECT id, name, description, person_id, created_at FROM albums WHERE id = ?1",
         params![id],
@@ -125,12 +122,12 @@ pub fn load_album(conn: &Connection, id: &str) -> Result<Option<AlbumRecord>, St
         },
     )
     .optional()
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Inserts or updates an album.
-pub fn save_album(conn: &Connection, draft: &AlbumDraft) -> Result<String, String> {
-    let name = clean(&draft.name).ok_or_else(|| "album name is required".to_string())?;
+pub fn save_album(conn: &Connection, draft: &AlbumDraft) -> DbResult<String> {
+    let name = clean(&draft.name).ok_or_else(|| DbError::validation("album name is required"))?;
     let description = clean(&draft.description);
     if let Some(person_id) = &draft.person_id {
         ensure_exists(conn, "people", person_id)?;
@@ -148,49 +145,42 @@ pub fn save_album(conn: &Connection, draft: &AlbumDraft) -> Result<String, Strin
             params![name, draft.person_id, id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if duplicate.is_some() {
-        return Err("an album with this name already exists".to_string());
+        return Err(DbError::conflict("an album with this name already exists"));
     }
 
     let changed = match &draft.id {
-        Some(existing) => conn
-            .execute(
-                "UPDATE albums
+        Some(existing) => conn.execute(
+            "UPDATE albums
                  SET name = ?1, description = ?2, person_id = ?3,
                      updated_at = datetime('now')
                  WHERE id = ?4",
-                params![name, description, draft.person_id, existing],
-            )
-            .map_err(|error| error.to_string())?,
-        None => conn
-            .execute(
-                "INSERT INTO albums (id, name, description, person_id)
+            params![name, description, draft.person_id, existing],
+        )?,
+        None => conn.execute(
+            "INSERT INTO albums (id, name, description, person_id)
                  VALUES (?1, ?2, ?3, ?4)",
-                params![id, name, description, draft.person_id],
-            )
-            .map_err(|error| error.to_string())?,
+            params![id, name, description, draft.person_id],
+        )?,
     };
     if changed == 0 {
-        return Err(format!("no album with id {id}"));
+        return Err(DbError::not_found("album", id));
     }
     Ok(id)
 }
 
 /// Deletes an album and its memberships.
-pub fn delete_album(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM albums WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_album(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM albums WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no album with id {id}"));
+        return Err(DbError::not_found("album", id));
     }
     Ok(())
 }
 
 /// Lists the ordered media in one album.
-pub fn list_album_media(conn: &Connection, album_id: &str) -> Result<Vec<MediaSummary>, String> {
+pub fn list_album_media(conn: &Connection, album_id: &str) -> DbResult<Vec<MediaSummary>> {
     list_album_media_with_base(conn, album_id, None)
 }
 
@@ -199,16 +189,14 @@ pub fn list_album_media_with_base(
     conn: &Connection,
     album_id: &str,
     base_dir: Option<&Path>,
-) -> Result<Vec<MediaSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT m.id, m.file_path, m.format, m.caption,
+) -> DbResult<Vec<MediaSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.id, m.file_path, m.format, m.caption,
                     (SELECT COUNT(*) FROM media_links l WHERE l.media_id = m.id)
              FROM album_media am JOIN media m ON m.id = am.media_id
              WHERE am.album_id = ?1
              ORDER BY am.sort_order, am.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![album_id], |row| {
             Ok(summary(
@@ -219,15 +207,13 @@ pub fn list_album_media_with_base(
                 row.get(4)?,
                 base_dir,
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Appends a media record to an album; existing membership is left unchanged.
-pub fn add_to_album(conn: &Connection, album_id: &str, media_id: &str) -> Result<(), String> {
+pub fn add_to_album(conn: &Connection, album_id: &str, media_id: &str) -> DbResult<()> {
     ensure_exists(conn, "albums", album_id)?;
     ensure_exists(conn, "media", media_id)?;
     conn.execute(
@@ -235,21 +221,18 @@ pub fn add_to_album(conn: &Connection, album_id: &str, media_id: &str) -> Result
          VALUES (?1, ?2,
                  COALESCE((SELECT MAX(sort_order) + 1 FROM album_media WHERE album_id = ?1), 0))",
         params![album_id, media_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Removes one media record from an album.
-pub fn remove_from_album(conn: &Connection, album_id: &str, media_id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "DELETE FROM album_media WHERE album_id = ?1 AND media_id = ?2",
-            params![album_id, media_id],
-        )
-        .map_err(|error| error.to_string())?;
+pub fn remove_from_album(conn: &Connection, album_id: &str, media_id: &str) -> DbResult<()> {
+    let changed = conn.execute(
+        "DELETE FROM album_media WHERE album_id = ?1 AND media_id = ?2",
+        params![album_id, media_id],
+    )?;
     if changed == 0 {
-        return Err("media is not in this album".to_string());
+        return Err(DbError::validation("media is not in this album"));
     }
     Ok(())
 }
@@ -260,33 +243,28 @@ pub fn move_album_media(
     album_id: &str,
     media_id: &str,
     before_id: Option<&str>,
-) -> Result<(), String> {
+) -> DbResult<()> {
     if before_id == Some(media_id) {
         return Ok(());
     }
-    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
-        .map_err(|error| error.to_string())?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let mut ids: Vec<String> = {
-        let mut stmt = tx
-            .prepare(
-                "SELECT media_id FROM album_media
+        let mut stmt = tx.prepare(
+            "SELECT media_id FROM album_media
                  WHERE album_id = ?1 ORDER BY sort_order, rowid",
-            )
-            .map_err(|error| error.to_string())?;
-        stmt.query_map(params![album_id], |row| row.get(0))
-            .map_err(|error| error.to_string())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|error| error.to_string())?
+        )?;
+        stmt.query_map(params![album_id], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let Some(index) = ids.iter().position(|id| id == media_id) else {
-        return Err("media is not in this album".to_string());
+        return Err(DbError::validation("media is not in this album"));
     };
     ids.remove(index);
     let target = match before_id {
         Some(before) => ids
             .iter()
             .position(|id| id == before)
-            .ok_or_else(|| "target media is not in this album".to_string())?,
+            .ok_or_else(|| DbError::validation("target media is not in this album"))?,
         None => ids.len(),
     };
     ids.insert(target, media_id.to_string());
@@ -295,10 +273,9 @@ pub fn move_album_media(
             "UPDATE album_media SET sort_order = ?1
              WHERE album_id = ?2 AND media_id = ?3",
             params![index as i64, album_id, id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
-    tx.commit().map_err(|error| error.to_string())
+    tx.commit().map_err(DbError::from)
 }
 
 /// Lists the albums containing one media record.
@@ -306,10 +283,9 @@ pub fn albums_for_media(
     conn: &Connection,
     media_id: &str,
     surname_first: bool,
-) -> Result<Vec<AlbumSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT a.id, a.name, a.description, a.person_id,
+) -> DbResult<Vec<AlbumSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.id, a.name, a.description, a.person_id,
                     p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix,
                     (SELECT COUNT(*) FROM album_media am2 WHERE am2.album_id = a.id)
              FROM albums a
@@ -319,8 +295,7 @@ pub fn albums_for_media(
              ORDER BY a.person_id IS NOT NULL,
                       p.surname COLLATE NOCASE, p.given_name COLLATE NOCASE,
                       a.name COLLATE NOCASE, a.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![media_id], |row| {
             let person_id: Option<String> = row.get(3)?;
@@ -344,21 +319,18 @@ pub fn albums_for_media(
                 person_name,
                 media_count: row.get(9)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-fn ensure_exists(conn: &Connection, table: &str, id: &str) -> Result<(), String> {
+fn ensure_exists(conn: &Connection, table: &'static str, id: &str) -> DbResult<()> {
     let sql = format!("SELECT 1 FROM {table} WHERE id = ?1");
     let found: Option<i64> = conn
         .query_row(&sql, params![id], |row| row.get(0))
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if found.is_none() {
-        return Err(format!("no {table} record with id {id}"));
+        return Err(DbError::not_found(table, id));
     }
     Ok(())
 }
@@ -397,7 +369,10 @@ mod tests {
         let general = save_album(&conn, &draft("Trips", None)).expect("general album");
         let personal = save_album(&conn, &draft("Portraits", Some("p1"))).expect("person album");
         assert!(
-            save_album(&conn, &draft("trips", None)).is_err(),
+            matches!(
+                save_album(&conn, &draft("trips", None)),
+                Err(DbError::Conflict(_))
+            ),
             "album names are unique per owner"
         );
 

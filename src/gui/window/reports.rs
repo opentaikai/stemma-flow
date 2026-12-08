@@ -2331,8 +2331,8 @@ impl TreeWindow {
                     path: media.resolved_path,
                 })
                 .collect(),
-            Err(message) => {
-                self.app.set_status(UiStatus::Error(message));
+            Err(error) => {
+                self.app.set_status(super::error_status(error));
                 Vec::new()
             }
         };
@@ -2501,8 +2501,8 @@ impl TreeWindow {
             .list_albums(self.session.tree_settings.surname_first)
         {
             Ok(albums) => albums,
-            Err(message) => {
-                self.app.set_status(UiStatus::Error(message));
+            Err(error) => {
+                self.app.set_status(super::error_status(error));
                 Vec::new()
             }
         };

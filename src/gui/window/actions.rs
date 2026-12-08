@@ -1562,8 +1562,8 @@ impl TreeWindow {
                     self.load_media_draft(&id);
                 }
             }
-            Err(message) => {
-                self.media.error = Some(message);
+            Err(error) => {
+                self.media.error = Some(super::error_text(&error));
                 self.media.loaded = true;
             }
         }
@@ -1588,8 +1588,8 @@ impl TreeWindow {
                     self.media.album_media.clear();
                 }
             }
-            Err(message) => {
-                self.media.album_error = Some(message);
+            Err(error) => {
+                self.media.album_error = Some(super::error_text(&error));
                 self.media.albums_loaded = true;
             }
         }
@@ -1605,7 +1605,7 @@ impl TreeWindow {
                 self.media.album_media = list;
                 self.media.album_error = None;
             }
-            Err(message) => self.media.album_error = Some(message),
+            Err(error) => self.media.album_error = Some(super::error_text(&error)),
         }
     }
 
@@ -1644,7 +1644,7 @@ impl TreeWindow {
                 self.media.media_albums.clear();
                 self.media.editing = false;
             }
-            (Err(message), _) | (_, Err(message)) => self.media.error = Some(message),
+            (Err(error), _) | (_, Err(error)) => self.media.error = Some(super::error_text(&error)),
         }
     }
 
@@ -1665,7 +1665,7 @@ impl TreeWindow {
                     self.media.loaded = false;
                     self.reload_media();
                 }
-                Err(message) => self.media.error = Some(message),
+                Err(error) => self.media.error = Some(super::error_text(&error)),
             },
             MediaEvent::Delete(id) => match self.app.delete_media(&id) {
                 Ok(()) => {
@@ -1681,7 +1681,7 @@ impl TreeWindow {
                     self.reload_albums();
                     self.reload_album_media();
                 }
-                Err(message) => self.media.error = Some(message),
+                Err(error) => self.media.error = Some(super::error_text(&error)),
             },
             MediaEvent::Browse => {
                 if let Some(path) = dialogs::pick_media_path() {
@@ -1703,7 +1703,7 @@ impl TreeWindow {
                         self.load_media_draft(&id);
                     }
                 }
-                Err(message) => self.media.error = Some(message),
+                Err(error) => self.media.error = Some(super::error_text(&error)),
             },
             MediaEvent::ClearPortrait { person_id } => {
                 match self.app.set_portrait(&person_id, None) {
@@ -1712,7 +1712,7 @@ impl TreeWindow {
                             self.load_media_draft(&id);
                         }
                     }
-                    Err(message) => self.media.error = Some(message),
+                    Err(error) => self.media.error = Some(super::error_text(&error)),
                 }
             }
             MediaEvent::Tasks { media_id, title } => {
@@ -1733,7 +1733,7 @@ impl TreeWindow {
                         self.media.loaded = false;
                         self.load_media_draft(&media_id);
                     }
-                    Err(message) => self.media.error = Some(message),
+                    Err(error) => self.media.error = Some(super::error_text(&error)),
                 }
             }
             MediaEvent::SelectAlbum(id) => {
@@ -1767,7 +1767,7 @@ impl TreeWindow {
                     self.reload_album_media();
                     self.reload_media_albums();
                 }
-                Err(message) => self.media.album_error = Some(message),
+                Err(error) => self.media.album_error = Some(super::error_text(&error)),
             },
             MediaEvent::DeleteAlbum(id) => match self.app.delete_album(&id) {
                 Ok(()) => {
@@ -1782,7 +1782,7 @@ impl TreeWindow {
                     self.reload_albums();
                     self.reload_media_albums();
                 }
-                Err(message) => self.media.album_error = Some(message),
+                Err(error) => self.media.album_error = Some(super::error_text(&error)),
             },
             MediaEvent::AddToAlbum { album_id, media_id } => {
                 match self.app.add_media_to_album(&album_id, &media_id) {
@@ -1792,7 +1792,7 @@ impl TreeWindow {
                         self.reload_album_media();
                         self.reload_media_albums();
                     }
-                    Err(message) => self.media.album_error = Some(message),
+                    Err(error) => self.media.album_error = Some(super::error_text(&error)),
                 }
             }
             MediaEvent::RemoveFromAlbum { album_id, media_id } => {
@@ -1803,7 +1803,7 @@ impl TreeWindow {
                         self.reload_album_media();
                         self.reload_media_albums();
                     }
-                    Err(message) => self.media.album_error = Some(message),
+                    Err(error) => self.media.album_error = Some(super::error_text(&error)),
                 }
             }
             MediaEvent::MoveInAlbum {
@@ -1815,7 +1815,7 @@ impl TreeWindow {
                 .move_media_in_album(&album_id, &media_id, before_id.as_deref())
             {
                 Ok(()) => self.reload_album_media(),
-                Err(message) => self.media.album_error = Some(message),
+                Err(error) => self.media.album_error = Some(super::error_text(&error)),
             },
         }
     }
@@ -1823,7 +1823,7 @@ impl TreeWindow {
     pub(super) fn open_media_repair(&mut self) {
         match self.app.list_media() {
             Ok(media) => self.media_repair.set_missing(media),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -1837,7 +1837,7 @@ impl TreeWindow {
                     if let Some(path) = dialogs::pick_media_path() {
                         match self.app.relink_media(&id, &path.to_string_lossy()) {
                             Ok(()) => self.refresh_media_repair(),
-                            Err(message) => self.media_repair.error = Some(message),
+                            Err(error) => self.media_repair.error = Some(super::error_text(&error)),
                         }
                     }
                 }
@@ -1862,8 +1862,8 @@ impl TreeWindow {
     pub(super) fn apply_media_repair_matches(&mut self, matches: &[MediaRepairMatch]) {
         let mut errors = Vec::new();
         for item in matches {
-            if let Err(message) = self.app.relink_media(&item.media_id, &item.new_path) {
-                errors.push(format!("{}: {message}", item.old_path));
+            if let Err(error) = self.app.relink_media(&item.media_id, &item.new_path) {
+                errors.push(format!("{}: {}", item.old_path, super::error_text(&error)));
             }
         }
         self.refresh_media_repair();
@@ -1881,7 +1881,7 @@ impl TreeWindow {
                 self.reload_media_albums();
                 self.media_repair.set_missing(media);
             }
-            Err(message) => self.media_repair.error = Some(message),
+            Err(error) => self.media_repair.error = Some(super::error_text(&error)),
         }
     }
 
@@ -1927,7 +1927,7 @@ impl TreeWindow {
                 self.session.tree_settings.root_person_id = person_id.map(str::to_string);
                 self.reload_rows();
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -1972,7 +1972,7 @@ impl TreeWindow {
                 state.attached = attached;
                 state.error = None;
             }
-            (Err(message), _) | (_, Err(message)) => state.error = Some(message),
+            (Err(error), _) | (_, Err(error)) => state.error = Some(super::error_text(&error)),
         }
     }
 
@@ -1991,8 +1991,8 @@ impl TreeWindow {
                         self.load_media_attach(&mut state);
                         self.media_attach = Some(state);
                     }
-                    Err(message) => {
-                        state.error = Some(message);
+                    Err(error) => {
+                        state.error = Some(super::error_text(&error));
                         self.media_attach = Some(state);
                     }
                 }
@@ -2004,8 +2004,8 @@ impl TreeWindow {
                         self.load_media_attach(&mut state);
                         self.media_attach = Some(state);
                     }
-                    Err(message) => {
-                        state.error = Some(message);
+                    Err(error) => {
+                        state.error = Some(super::error_text(&error));
                         self.media_attach = Some(state);
                     }
                 }
@@ -2015,14 +2015,14 @@ impl TreeWindow {
                     let draft = media_draft_for_path(&path);
                     match self.app.save_media(&draft) {
                         Ok(media_id) => {
-                            if let Err(message) = self.app.attach_media(&media_id, &state.owner) {
-                                state.error = Some(message);
+                            if let Err(error) = self.app.attach_media(&media_id, &state.owner) {
+                                state.error = Some(super::error_text(&error));
                             } else {
                                 self.media.loaded = false;
                                 self.load_media_attach(&mut state);
                             }
                         }
-                        Err(message) => state.error = Some(message),
+                        Err(error) => state.error = Some(super::error_text(&error)),
                     }
                 }
                 self.media_attach = Some(state);
