@@ -66,13 +66,6 @@ impl DbError {
 /// Result alias used by the storage and domain layer.
 pub type DbResult<T> = std::result::Result<T, DbError>;
 
-/// Temporary bridge while unconverted callers still return `String`.
-impl From<DbError> for String {
-    fn from(error: DbError) -> Self {
-        error.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,11 +112,5 @@ mod tests {
         ));
         assert!(matches!(error, DbError::Sqlite(_)));
         assert!(error.to_string().contains("database is locked"));
-    }
-
-    #[test]
-    fn converts_into_a_string_for_unconverted_callers() {
-        let message: String = DbError::not_found("source", "s1").into();
-        assert_eq!(message, "no source with id s1");
     }
 }

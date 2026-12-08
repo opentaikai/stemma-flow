@@ -9,6 +9,7 @@ use crate::db;
 use crate::db::media::inferred_format;
 use crate::db::names::{AlternateName, list_all_alternate_names};
 use crate::db::places::{PlaceSummary, list_places};
+use crate::db::{DbError, DbResult};
 use crate::model::dataclean::NameParts;
 use crate::model::name::format_name;
 use crate::model::search_replace::{
@@ -55,8 +56,8 @@ pub fn preview(
     conn: &Connection,
     request: &ReplaceRequest,
     surname_first: bool,
-) -> Result<ReplacePlan, String> {
-    let tree = db::load_family_tree(conn).map_err(|error| error.to_string())?;
+) -> DbResult<ReplacePlan> {
+    let tree = db::load_family_tree(conn)?;
     let alternates = list_all_alternate_names(conn)?;
     let places = list_places(conn)?;
     let notes = load_note_sources(conn)?;
@@ -111,8 +112,8 @@ pub fn apply_plan(
     conn: &mut Connection,
     plan: &ReplacePlan,
     selection: &ReplaceSelection,
-) -> Result<ReplaceReport, String> {
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+) -> DbResult<ReplaceReport> {
+    let tx = super::write_transaction(conn)?;
     let mut report = ReplaceReport::default();
 
     for change in &plan.changes {
@@ -126,9 +127,7 @@ pub fn apply_plan(
                     "UPDATE people SET {column} = ?1, updated_at = datetime('now')
                      WHERE id = ?2 AND {column} = ?3"
                 );
-                let changed = tx
-                    .execute(&sql, params![change.after, person_id, change.before])
-                    .map_err(|error| error.to_string())?;
+                let changed = tx.execute(&sql, params![change.after, person_id, change.before])?;
                 if changed == 0 {
                     return Err(changed_since_preview("person"));
                 }
@@ -143,35 +142,30 @@ pub fn apply_plan(
                     "UPDATE alternate_names SET {column} = ?1
                      WHERE id = ?2 AND {column} = ?3"
                 );
-                let changed = tx
-                    .execute(&sql, params![change.after, alternate_id, change.before])
-                    .map_err(|error| error.to_string())?;
+                let changed =
+                    tx.execute(&sql, params![change.after, alternate_id, change.before])?;
                 if changed == 0 {
                     return Err(changed_since_preview("alternate name"));
                 }
                 report.alternate_names += 1;
             }
             ReplaceTarget::Place { place_id } => {
-                let changed = tx
-                    .execute(
-                        "UPDATE places SET name = ?1, updated_at = datetime('now')
+                let changed = tx.execute(
+                    "UPDATE places SET name = ?1, updated_at = datetime('now')
                          WHERE id = ?2 AND name = ?3",
-                        params![change.after, place_id, change.before],
-                    )
-                    .map_err(|error| error.to_string())?;
+                    params![change.after, place_id, change.before],
+                )?;
                 if changed == 0 {
                     return Err(changed_since_preview("place"));
                 }
                 report.places += 1;
             }
             ReplaceTarget::Note { note_id } => {
-                let changed = tx
-                    .execute(
-                        "UPDATE notes SET body = ?1, updated_at = datetime('now')
+                let changed = tx.execute(
+                    "UPDATE notes SET body = ?1, updated_at = datetime('now')
                          WHERE id = ?2 AND body = ?3",
-                        params![change.after, note_id, change.before],
-                    )
-                    .map_err(|error| error.to_string())?;
+                    params![change.after, note_id, change.before],
+                )?;
                 if changed == 0 {
                     return Err(changed_since_preview("note"));
                 }
@@ -185,8 +179,7 @@ pub fn apply_plan(
                         params![media_id, change.before],
                         |row| row.get(0),
                     )
-                    .optional()
-                    .map_err(|error| error.to_string())?;
+                    .optional()?;
                 let Some(current_format) = current_format else {
                     return Err(changed_since_preview("media"));
                 };
@@ -197,18 +190,16 @@ pub fn apply_plan(
                 } else {
                     current_format
                 };
-                let changed = tx
-                    .execute(
-                        "UPDATE media SET file_path = ?1, format = ?2
+                let changed = tx.execute(
+                    "UPDATE media SET file_path = ?1, format = ?2
                          WHERE id = ?3 AND file_path = ?4",
-                        params![
-                            change.after,
-                            (!format.is_empty()).then_some(format),
-                            media_id,
-                            change.before
-                        ],
-                    )
-                    .map_err(|error| error.to_string())?;
+                    params![
+                        change.after,
+                        (!format.is_empty()).then_some(format),
+                        media_id,
+                        change.before
+                    ],
+                )?;
                 if changed == 0 {
                     return Err(changed_since_preview("media"));
                 }
@@ -217,12 +208,14 @@ pub fn apply_plan(
         }
     }
 
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(report)
 }
 
-fn changed_since_preview(kind: &str) -> String {
-    format!("{kind} changed since the preview; run the preview again")
+fn changed_since_preview(kind: &str) -> DbError {
+    DbError::conflict(format!(
+        "{kind} changed since the preview; run the preview again"
+    ))
 }
 
 fn name_owner(
@@ -267,10 +260,9 @@ fn media_owner(caption: &Option<String>, file_path: &str) -> String {
         })
 }
 
-fn load_note_sources(conn: &Connection) -> Result<Vec<NoteSource>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT n.id, n.body,
+fn load_note_sources(conn: &Connection) -> DbResult<Vec<NoteSource>> {
+    let mut stmt = conn.prepare(
+        "SELECT n.id, n.body,
                     coalesce(
                         (SELECT trim(coalesce(p.name_prefix, '') || ' ' ||
                                      p.given_name || ' ' || coalesce(p.middle_name, '') || ' ' ||
@@ -295,20 +287,17 @@ fn load_note_sources(conn: &Connection) -> Result<Vec<NoteSource>, String> {
                         (SELECT p.name FROM places p WHERE p.id = n.place_id)
                     )
              FROM notes n ORDER BY n.rowid",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
     let mut notes = Vec::new();
     for row in rows {
-        let (id, body, owner) = row.map_err(|error| error.to_string())?;
+        let (id, body, owner) = row?;
         let owner = owner
             .map(|owner| owner.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|owner| !owner.is_empty())
@@ -460,7 +449,7 @@ mod tests {
         .expect("outside edit");
         let selection = ReplaceSelection::select_all(&plan);
         let error = apply_plan(&mut conn, &plan, &selection).expect_err("stale plan");
-        assert!(error.contains("changed since the preview"));
+        assert!(error.to_string().contains("changed since the preview"));
         let note: String = conn
             .query_row("SELECT body FROM notes WHERE id = 'n1'", [], |row| {
                 row.get(0)

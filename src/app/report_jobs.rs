@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::error::AppError;
 use crate::model::print_profile::ReportKind;
 use crate::report::administrative::AdministrativeReport;
 use crate::report::ahnentafel_list::AhnentafelListReport;
@@ -99,8 +100,8 @@ impl ReportPayload {
     }
 
     /// Writes the report and returns the number of bytes written.
-    pub(super) fn write(&self, path: &Path) -> Result<usize, String> {
-        match self {
+    pub(super) fn write(&self, path: &Path) -> Result<usize, AppError> {
+        let written = match self {
             Self::ResearchLog(report) => research_log::write_html(path, report),
             Self::GroupRoster(report) => group_roster::write_html(path, report),
             Self::PhotoTree(report) => photo_tree::write_html(path, report),
@@ -121,7 +122,8 @@ impl ReportPayload {
             Self::CombinedChart(report) => hourglass::write_html(path, report),
             Self::WallChart(report) => wall_chart::write_html(path, report),
             Self::Book(report) => book::write_html(path, report),
-        }
+        };
+        written.map_err(AppError::Unavailable)
     }
 
     /// Report identity used by the generic completion event and status bar.

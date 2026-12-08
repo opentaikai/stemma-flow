@@ -610,15 +610,6 @@ fn open_connection_switches_rollback_journal_to_wal() -> rusqlite::Result<()> {
 }
 
 #[test]
-fn recognizes_sqlite_lock_errors() {
-    assert!(super::is_lock_error("database is locked"));
-    assert!(super::is_lock_error("database table is locked: people"));
-    assert!(super::is_lock_error("database is busy"));
-    assert!(!super::is_lock_error("no such table: people"));
-    assert!(!super::is_lock_error(""));
-}
-
-#[test]
 fn writers_wait_for_a_concurrent_lock() -> rusqlite::Result<()> {
     let path = std::env::temp_dir().join(format!("stemma-flow-{}.db", uuid::Uuid::new_v4()));
     {

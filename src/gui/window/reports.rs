@@ -1,6 +1,7 @@
 //! Report dialogs and report builders.
 
 use crate::app::UiStatus;
+use crate::error::AppError;
 use crate::gui::administrative_lists as administrative_lists_ui;
 use crate::gui::administrative_lists::AdministrativeListsState;
 use crate::gui::ahnentafel_list as ahnentafel_list_ui;
@@ -107,14 +108,14 @@ impl TreeWindow {
         let timestamp = match crate::backup::timestamp_suffix() {
             Ok(timestamp) => timestamp,
             Err(error) => {
-                self.app.set_status(UiStatus::Error(error.to_string()));
+                self.app.set_status(UiStatus::Error(error));
                 return;
             }
         };
         let default_name = name(&timestamp);
         match crate::report::svg::standalone(&html) {
             Ok(svg) => self.app.begin_svg_export(default_name, svg),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(UiStatus::Error(error)),
         }
     }
 
@@ -149,7 +150,7 @@ impl TreeWindow {
                         self.app.begin_photo_tree_export(report);
                     }
                 }
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -158,14 +159,14 @@ impl TreeWindow {
         &self,
         root_id: &str,
         generations: usize,
-    ) -> Result<crate::report::photo_tree::PhotoTreeReport, String> {
+    ) -> Result<crate::report::photo_tree::PhotoTreeReport, AppError> {
         let root = self
             .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
-            .ok_or_else(|| "root person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("root person not found"))?;
         let mut scene = crate::gui::layout::build_pedigree_scene(
             &self.session.tree,
             root_id,
@@ -229,7 +230,7 @@ impl TreeWindow {
             .list_albums(self.session.tree_settings.surname_first)
         {
             Ok(albums) => self.reports.scrapbook.open_with(albums),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -240,7 +241,7 @@ impl TreeWindow {
         if let Some(ids) = scrapbook_ui::show(ctx, &mut self.reports.scrapbook) {
             match self.build_scrapbook_report(&ids) {
                 Ok(report) => self.app.begin_scrapbook_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -248,7 +249,7 @@ impl TreeWindow {
     pub(super) fn build_scrapbook_report(
         &self,
         album_ids: &[String],
-    ) -> Result<crate::report::scrapbook::ScrapbookReport, String> {
+    ) -> Result<crate::report::scrapbook::ScrapbookReport, AppError> {
         let albums = self
             .app
             .list_albums(self.session.tree_settings.surname_first)?;
@@ -277,7 +278,7 @@ impl TreeWindow {
             });
         }
         if sections.is_empty() {
-            return Err("select at least one album".to_string());
+            return Err(AppError::validation("select at least one album"));
         }
         Ok(crate::report::scrapbook::ScrapbookReport {
             tree_name: self.tree_name(),
@@ -320,7 +321,7 @@ impl TreeWindow {
                         self.app.begin_pedigree_export(report);
                     }
                 }
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -330,14 +331,14 @@ impl TreeWindow {
         root_id: &str,
         generations: usize,
         include_photos: bool,
-    ) -> Result<crate::report::pedigree::PedigreeReport, String> {
+    ) -> Result<crate::report::pedigree::PedigreeReport, AppError> {
         let root = self
             .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
-            .ok_or_else(|| "root person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("root person not found"))?;
         let scene = crate::gui::layout::build_pedigree_scene(
             &self.session.tree,
             root_id,
@@ -454,7 +455,7 @@ impl TreeWindow {
         if let Some(family_id) = family_sheet_ui::show(ctx, &mut self.reports.family_sheet) {
             match self.build_family_sheet_report(&family_id) {
                 Ok(report) => self.app.begin_family_sheet_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -462,14 +463,14 @@ impl TreeWindow {
     pub(super) fn build_family_sheet_report(
         &self,
         family_id: &str,
-    ) -> Result<crate::report::family_group::FamilyGroupSheetReport, String> {
+    ) -> Result<crate::report::family_group::FamilyGroupSheetReport, AppError> {
         let family = self
             .session
             .tree
             .families
             .iter()
             .find(|family| family.id == family_id)
-            .ok_or_else(|| "family not found".to_string())?;
+            .ok_or_else(|| AppError::validation("family not found"))?;
         let portraits = self.app.portrait_paths().unwrap_or_default();
         let husband = family
             .husband_id
@@ -644,7 +645,7 @@ impl TreeWindow {
             } = event;
             match self.build_individual_summary_report(&person_id, include_notes) {
                 Ok(report) => self.app.begin_individual_summary_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -653,14 +654,14 @@ impl TreeWindow {
         &self,
         person_id: &str,
         include_notes: bool,
-    ) -> Result<crate::report::individual_summary::IndividualSummaryReport, String> {
+    ) -> Result<crate::report::individual_summary::IndividualSummaryReport, AppError> {
         let person = self
             .session
             .tree
             .people
             .iter()
             .find(|person| person.id == person_id)
-            .ok_or_else(|| "person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("person not found"))?;
         let dates = self.session.dates.get(person_id);
         let links = inspector::connections(
             &self.session.tree,
@@ -778,17 +779,17 @@ impl TreeWindow {
         if individual_list_ui::show(ctx, &mut self.reports.individual_list, &preview).is_some() {
             match self.build_individual_list_report() {
                 Ok(report) => self.app.begin_individual_list_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
 
     pub(super) fn build_individual_list_report(
         &mut self,
-    ) -> Result<crate::report::individual_list::IndividualListReport, String> {
+    ) -> Result<crate::report::individual_list::IndividualListReport, AppError> {
         let columns = self.visible_people_columns();
         if columns.is_empty() {
-            return Err("enable at least one people column".to_string());
+            return Err(AppError::validation("enable at least one people column"));
         }
         let headings = columns
             .iter()
@@ -861,7 +862,7 @@ impl TreeWindow {
         ) {
             match self.build_ahnentafel_list_report(&event.root_id, event.generations) {
                 Ok(report) => self.app.begin_ahnentafel_list_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -870,14 +871,14 @@ impl TreeWindow {
         &self,
         root_id: &str,
         generations: usize,
-    ) -> Result<crate::report::ahnentafel_list::AhnentafelListReport, String> {
+    ) -> Result<crate::report::ahnentafel_list::AhnentafelListReport, AppError> {
         let root = self
             .session
             .tree
             .people
             .iter()
             .find(|person| person.id == root_id)
-            .ok_or_else(|| "root person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("root person not found"))?;
         let numbers = crate::model::pedigree::ahnentafel_numbers(&self.session.tree, root_id);
         let limit = 1u32.checked_shl(generations as u32).unwrap_or(u32::MAX);
         let mut entries: Vec<_> = self
@@ -976,7 +977,7 @@ impl TreeWindow {
                 target_id.as_deref(),
             ) {
                 Ok(report) => self.app.begin_descendant_list_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -988,7 +989,7 @@ impl TreeWindow {
         mode: crate::report::descendant_list::DescendantListMode,
         numbering: crate::model::descendant_list::DescendantNumbering,
         target_id: Option<&str>,
-    ) -> Result<crate::report::descendant_list::DescendantListReport, String> {
+    ) -> Result<crate::report::descendant_list::DescendantListReport, AppError> {
         use crate::report::descendant_list::DescendantListMode;
         let root = self
             .session
@@ -996,7 +997,7 @@ impl TreeWindow {
             .people
             .iter()
             .find(|person| person.id == root_id)
-            .ok_or_else(|| "root person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("root person not found"))?;
         let numbers = match mode {
             DescendantListMode::Indented => crate::model::descendant_list::descendant_entries(
                 &self.session.tree,
@@ -1005,14 +1006,17 @@ impl TreeWindow {
                 numbering,
             ),
             DescendantListMode::Direct => {
-                let target_id = target_id.ok_or_else(|| "select a descendant".to_string())?;
+                let target_id =
+                    target_id.ok_or_else(|| AppError::validation("select a descendant"))?;
                 crate::model::descendant_list::direct_line(
                     &self.session.tree,
                     root_id,
                     target_id,
                     numbering,
                 )
-                .ok_or_else(|| "selected person is not a descendant of the root".to_string())?
+                .ok_or_else(|| {
+                    AppError::validation("selected person is not a descendant of the root")
+                })?
             }
         };
         let target_name = (mode == DescendantListMode::Direct)
@@ -1125,7 +1129,7 @@ impl TreeWindow {
         ) {
             match self.build_kinship_report(&event.subject_id, event.only_relatives) {
                 Ok(report) => self.app.begin_kinship_report_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -1134,14 +1138,14 @@ impl TreeWindow {
         &self,
         subject_id: &str,
         only_relatives: bool,
-    ) -> Result<crate::report::kinship::KinshipReport, String> {
+    ) -> Result<crate::report::kinship::KinshipReport, AppError> {
         let subject = self
             .session
             .tree
             .people
             .iter()
             .find(|person| person.id == subject_id)
-            .ok_or_else(|| "subject person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("subject person not found"))?;
         let mut rows: Vec<(bool, String, crate::report::kinship::KinshipRow)> = Vec::new();
         for person in &self.session.tree.people {
             if person.id == subject_id {
@@ -1203,7 +1207,7 @@ impl TreeWindow {
         &self,
         from_id: &str,
         to_id: &str,
-    ) -> Result<crate::report::relationship::RelationshipReport, String> {
+    ) -> Result<crate::report::relationship::RelationshipReport, AppError> {
         use crate::model::relationship::PathKind;
         let from = self
             .session
@@ -1211,17 +1215,17 @@ impl TreeWindow {
             .people
             .iter()
             .find(|person| person.id == from_id)
-            .ok_or_else(|| "first person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("first person not found"))?;
         let to = self
             .session
             .tree
             .people
             .iter()
             .find(|person| person.id == to_id)
-            .ok_or_else(|| "second person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("second person not found"))?;
         let result =
             crate::model::relationship::relationship_between(&self.session.tree, from_id, to_id)
-                .ok_or_else(|| "no relationship result".to_string())?;
+                .ok_or_else(|| AppError::validation("no relationship result"))?;
         let hops = result
             .path
             .iter()
@@ -1279,7 +1283,7 @@ impl TreeWindow {
         if let Some(event) = calendar_report_ui::show(ctx, &mut self.reports.calendar_report) {
             match self.build_calendar_report(event.mode, event.year, event.orientation) {
                 Ok(report) => self.app.begin_calendar_report_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -1289,9 +1293,9 @@ impl TreeWindow {
         mode: crate::report::calendar::CalendarMode,
         year: i32,
         orientation: crate::report::calendar::CalendarOrientation,
-    ) -> Result<crate::report::calendar::CalendarReport, String> {
+    ) -> Result<crate::report::calendar::CalendarReport, AppError> {
         let today = crate::model::date_calc::to_naive(&crate::model::date_calc::today())
-            .ok_or_else(|| "today is out of range".to_string())?;
+            .ok_or_else(|| AppError::validation("today is out of range"))?;
         self.build_calendar_report_at(mode, year, today, orientation)
     }
 
@@ -1301,7 +1305,7 @@ impl TreeWindow {
         year: i32,
         today: chrono::NaiveDate,
         orientation: crate::report::calendar::CalendarOrientation,
-    ) -> Result<crate::report::calendar::CalendarReport, String> {
+    ) -> Result<crate::report::calendar::CalendarReport, AppError> {
         use crate::model::calendar::{CalendarEventKind, upcoming};
         use crate::report::calendar::{CalendarEntry, CalendarMode};
         let events = self.calendar_events();
@@ -1444,8 +1448,8 @@ impl TreeWindow {
     }
 
     pub(super) fn open_timeline(&mut self) {
-        let groups = self.app.list_groups().unwrap_or_else(|message| {
-            self.app.set_status(UiStatus::Error(message));
+        let groups = self.app.list_groups().unwrap_or_else(|error| {
+            self.app.set_status(super::error_status(error));
             Vec::new()
         });
         let person = self.default_report_root();
@@ -1468,7 +1472,7 @@ impl TreeWindow {
                 event.group_id.as_deref(),
             ) {
                 Ok(report) => self.app.begin_timeline_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -1478,30 +1482,30 @@ impl TreeWindow {
         mode: crate::report::timeline::TimelineMode,
         person_id: Option<&str>,
         group_id: Option<&str>,
-    ) -> Result<crate::report::timeline::TimelineReport, String> {
+    ) -> Result<crate::report::timeline::TimelineReport, AppError> {
         use crate::report::timeline::TimelineMode;
         let (subject_name, member_ids) = match mode {
             TimelineMode::Person => {
-                let person_id = person_id.ok_or_else(|| "select a person".to_string())?;
+                let person_id = person_id.ok_or_else(|| AppError::validation("select a person"))?;
                 let person = self
                     .session
                     .tree
                     .people
                     .iter()
                     .find(|person| person.id == person_id)
-                    .ok_or_else(|| "person not found".to_string())?;
+                    .ok_or_else(|| AppError::validation("person not found"))?;
                 (
                     inspector::person_label(person, self.session.tree_settings.surname_first),
                     vec![person.id.clone()],
                 )
             }
             TimelineMode::Group => {
-                let group_id = group_id.ok_or_else(|| "select a group".to_string())?;
+                let group_id = group_id.ok_or_else(|| AppError::validation("select a group"))?;
                 let groups = self.app.list_groups()?;
                 let group = groups
                     .iter()
                     .find(|group| group.id == group_id)
-                    .ok_or_else(|| "group not found".to_string())?;
+                    .ok_or_else(|| AppError::validation("group not found"))?;
                 let member_ids = match &group.rule {
                     Some(rule) => crate::gui::groups::rule_members(&self.session.rows, rule)
                         .into_iter()
@@ -1684,7 +1688,7 @@ impl TreeWindow {
         {
             match self.build_administrative_report(mode) {
                 Ok(report) => self.app.begin_administrative_list_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -1692,7 +1696,7 @@ impl TreeWindow {
     pub(super) fn build_administrative_report(
         &self,
         mode: crate::report::administrative::AdministrativeMode,
-    ) -> Result<crate::report::administrative::AdministrativeReport, String> {
+    ) -> Result<crate::report::administrative::AdministrativeReport, AppError> {
         use crate::report::administrative::AdministrativeReport;
         let tree_name = self.tree_name();
         let generated_at =
@@ -1919,7 +1923,7 @@ impl TreeWindow {
         if let Some(mode) = cleanup_report_ui::show(ctx, &mut self.reports.cleanup_report) {
             match self.build_cleanup_report(mode) {
                 Ok(report) => self.app.begin_cleanup_report_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -1960,14 +1964,14 @@ impl TreeWindow {
                 self.reports.audit_report.total = total;
                 self.reports.audit_report.error = None;
             }
-            Err(error) => self.reports.audit_report.error = Some(error.to_string()),
+            Err(error) => self.reports.audit_report.error = Some(super::error_text(&error)),
         }
     }
 
     pub(super) fn build_cleanup_report(
         &self,
         mode: crate::report::cleanup::CleanupMode,
-    ) -> Result<crate::report::cleanup::CleanupReport, String> {
+    ) -> Result<crate::report::cleanup::CleanupReport, AppError> {
         use crate::report::cleanup::{CleanupMode, CleanupReport};
         let tree_name = self.tree_name();
         let generated_at =
@@ -2146,7 +2150,7 @@ impl TreeWindow {
                         self.app.begin_fan_chart_export(report);
                     }
                 }
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -2157,7 +2161,7 @@ impl TreeWindow {
         generations: usize,
         span_degrees: f64,
         start_angle: f64,
-    ) -> Result<crate::report::fan_chart::FanChartReport, String> {
+    ) -> Result<crate::report::fan_chart::FanChartReport, AppError> {
         use crate::report::fan_chart::{FanChartPerson, FanChartReport};
         let root = self
             .session
@@ -2165,7 +2169,7 @@ impl TreeWindow {
             .people
             .iter()
             .find(|person| person.id == root_id)
-            .ok_or_else(|| "root person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("root person not found"))?;
         let numbers = crate::model::pedigree::ahnentafel_numbers(&self.session.tree, root_id);
         let limit = 1u32.checked_shl(generations as u32).unwrap_or(u32::MAX);
         let people = self
@@ -2245,7 +2249,7 @@ impl TreeWindow {
                         self.app.begin_combined_chart_export(report);
                     }
                 }
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -2256,7 +2260,7 @@ impl TreeWindow {
         root_id: &str,
         ancestor_generations: usize,
         descendant_generations: usize,
-    ) -> Result<crate::report::hourglass::CombinedChartReport, String> {
+    ) -> Result<crate::report::hourglass::CombinedChartReport, AppError> {
         use crate::report::hourglass::{CombinedChartReport, CombinedPerson};
         let root = self
             .session
@@ -2264,7 +2268,7 @@ impl TreeWindow {
             .people
             .iter()
             .find(|person| person.id == root_id)
-            .ok_or_else(|| "root person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("root person not found"))?;
         let combined = crate::model::hourglass::combined_tree(
             &self.session.tree,
             root_id,
@@ -2376,7 +2380,7 @@ impl TreeWindow {
                         self.app.begin_wall_chart_export(report);
                     }
                 }
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -2392,7 +2396,7 @@ impl TreeWindow {
         orientation: crate::report::wall_chart::WallOrientation,
         background: Option<PathBuf>,
         background_opacity: f64,
-    ) -> Result<crate::report::wall_chart::WallChartReport, String> {
+    ) -> Result<crate::report::wall_chart::WallChartReport, AppError> {
         use crate::report::wall_chart::{WallChartMode, WallChartPerson, WallChartReport};
         let root = self
             .session
@@ -2400,7 +2404,7 @@ impl TreeWindow {
             .people
             .iter()
             .find(|person| person.id == root_id)
-            .ok_or_else(|| "root person not found".to_string())?;
+            .ok_or_else(|| AppError::validation("root person not found"))?;
         let (scene, generations) = match mode {
             WallChartMode::Ancestors => (
                 crate::gui::layout::build_pedigree_scene(
@@ -2492,7 +2496,7 @@ impl TreeWindow {
         let books = match self.app.list_books() {
             Ok(books) => books,
             Err(error) => {
-                self.app.set_status(UiStatus::Error(error.to_string()));
+                self.app.set_status(super::error_status(error));
                 return;
             }
         };
@@ -2508,8 +2512,8 @@ impl TreeWindow {
         };
         let groups = match self.app.list_groups() {
             Ok(groups) => groups,
-            Err(message) => {
-                self.app.set_status(UiStatus::Error(message));
+            Err(error) => {
+                self.app.set_status(super::error_status(error));
                 Vec::new()
             }
         };
@@ -2561,13 +2565,13 @@ impl TreeWindow {
             self.session.tree_settings.surname_first,
         ) {
             if let Err(error) = self.app.save_books(&outcome.books) {
-                self.app.set_status(UiStatus::Error(error.to_string()));
+                self.app.set_status(super::error_status(error));
                 return;
             }
             match outcome.export {
                 Some(book) => match self.build_book_report(&book) {
                     Ok(report) => self.app.begin_book_export(report),
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 },
                 None => self.app.set_status(UiStatus::success("status.books_saved")),
             }
@@ -2577,7 +2581,7 @@ impl TreeWindow {
     pub(super) fn build_book_report(
         &self,
         book: &crate::model::book::BookDefinition,
-    ) -> Result<crate::report::book::BookReport, String> {
+    ) -> Result<crate::report::book::BookReport, AppError> {
         use crate::model::book::BookChapter;
         use crate::report::book::{BookChapterContent, BookReport};
         let albums = self
@@ -2621,7 +2625,12 @@ impl TreeWindow {
                     let album = albums
                         .iter()
                         .find(|album| &album.id == album_id)
-                        .ok_or_else(|| format!("chapter {}: photo album not found", index + 1))?;
+                        .ok_or_else(|| {
+                            AppError::validation(format!(
+                                "chapter {}: photo album not found",
+                                index + 1
+                            ))
+                        })?;
                     let report = self.build_scrapbook_report(std::slice::from_ref(album_id))?;
                     let (body, styles) = crate::report::book::fragment(
                         &crate::report::scrapbook::render_html(&report),
@@ -2632,7 +2641,9 @@ impl TreeWindow {
                     let group = groups
                         .iter()
                         .find(|group| &group.id == group_id)
-                        .ok_or_else(|| format!("chapter {}: group not found", index + 1))?;
+                        .ok_or_else(|| {
+                            AppError::validation(format!("chapter {}: group not found", index + 1))
+                        })?;
                     let report = self.build_group_roster_report(group_id)?;
                     let (body, styles) = crate::report::book::fragment(
                         &crate::report::group_roster::render_html(&report),
@@ -2664,12 +2675,12 @@ impl TreeWindow {
     fn build_group_roster_report(
         &self,
         group_id: &str,
-    ) -> Result<crate::report::group_roster::GroupRosterReport, String> {
+    ) -> Result<crate::report::group_roster::GroupRosterReport, AppError> {
         let groups = self.app.list_groups()?;
         let group = groups
             .iter()
             .find(|group| group.id == group_id)
-            .ok_or_else(|| "group not found".to_string())?;
+            .ok_or_else(|| AppError::validation("group not found"))?;
         let members = match &group.rule {
             Some(rule) => crate::gui::groups::rule_members(&self.session.rows, rule),
             None => self
@@ -2730,7 +2741,7 @@ impl TreeWindow {
                 event.include_chart,
             ) {
                 Ok(report) => self.app.begin_website_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -2740,7 +2751,7 @@ impl TreeWindow {
         title: &str,
         root_id: Option<&str>,
         include_chart: bool,
-    ) -> Result<crate::report::website::WebsiteReport, String> {
+    ) -> Result<crate::report::website::WebsiteReport, AppError> {
         use crate::report::website::{
             SiteFact, SiteFamily, SiteLink, SiteMedia, SitePerson, SitePlace, SiteRepository,
             SiteSource, SiteUsage, WebsiteReport,

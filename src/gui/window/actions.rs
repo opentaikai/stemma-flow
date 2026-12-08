@@ -162,7 +162,7 @@ impl TreeWindow {
                 self.app.activate_tree(path.clone());
                 self.note_recent(path, frame);
             }
-            Err(error) => self.file_prompt.error = Some(error.to_string()),
+            Err(error) => self.file_prompt.error = Some(super::error_text(&error)),
         }
     }
 
@@ -332,7 +332,7 @@ impl TreeWindow {
                     .preview_search_replace(&request, self.session.tree_settings.surname_first)
                 {
                     Ok(plan) => self.search_replace.set_plan(plan),
-                    Err(error) => self.search_replace.error = Some(error),
+                    Err(error) => self.search_replace.error = Some(super::error_text(&error)),
                 }
             }
             Some(SearchReplaceEvent::Apply(keys)) => {
@@ -364,7 +364,7 @@ impl TreeWindow {
                             self.inspector.person_editor = self.build_person_editor(&id);
                         }
                     }
-                    Err(error) => self.search_replace.error = Some(error),
+                    Err(error) => self.search_replace.error = Some(super::error_text(&error)),
                 }
             }
             None => {}
@@ -390,7 +390,7 @@ impl TreeWindow {
                 self.find.searched = true;
                 self.find.error = None;
             }
-            Err(error) => self.find.error = Some(error),
+            Err(error) => self.find.error = Some(super::error_text(&error)),
         }
     }
 
@@ -477,7 +477,7 @@ impl TreeWindow {
                     self.association_view.loaded = true;
                     self.association_view.mark_dirty();
                 }
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
         let events =
@@ -511,7 +511,7 @@ impl TreeWindow {
                         self.inspector.associations_owner = None;
                         self.sync_associations();
                     }
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 },
             }
         }
@@ -619,8 +619,8 @@ impl TreeWindow {
                 }
                 groups
             }
-            Err(message) => {
-                self.map.error = Some(message);
+            Err(error) => {
+                self.map.error = Some(super::error_text(&error));
                 Vec::new()
             }
         };
@@ -654,11 +654,11 @@ impl TreeWindow {
                 .list_group_members(&group.id, self.session.tree_settings.surname_first)
             {
                 Ok(members) => members.into_iter().map(|member| member.person_id).collect(),
-                Err(message) => {
+                Err(error) => {
                     self.map.active_group = None;
                     self.map.visible_ids = None;
                     self.map.needs_fit = true;
-                    self.map.error = Some(message);
+                    self.map.error = Some(super::error_text(&error));
                     return;
                 }
             },
@@ -911,8 +911,8 @@ impl TreeWindow {
                     self.load_group_draft(&id);
                 }
             }
-            Err(message) => {
-                self.research.groups.error = Some(message);
+            Err(error) => {
+                self.research.groups.error = Some(super::error_text(&error));
                 self.research.groups.loaded = true;
             }
         }
@@ -946,8 +946,8 @@ impl TreeWindow {
                 self.research.groups.members.clear();
                 self.research.groups.editing = false;
             }
-            Err(message) => {
-                self.research.groups.error = Some(message);
+            Err(error) => {
+                self.research.groups.error = Some(super::error_text(&error));
             }
         }
     }
@@ -1036,8 +1036,8 @@ impl TreeWindow {
                 self.research.problems.error = None;
                 self.research.problems.loaded = true;
             }
-            Err(message) => {
-                self.research.problems.error = Some(message);
+            Err(error) => {
+                self.research.problems.error = Some(super::error_text(&error));
                 self.research.problems.loaded = true;
             }
         }
@@ -1053,21 +1053,21 @@ impl TreeWindow {
                     self.research.problems.dismissed.insert(key);
                     self.research.problems.error = None;
                 }
-                Err(message) => self.research.problems.error = Some(message),
+                Err(error) => self.research.problems.error = Some(super::error_text(&error)),
             },
             ProblemsEvent::Restore(key) => match self.app.restore_problem(&key) {
                 Ok(()) => {
                     self.research.problems.dismissed.remove(&key);
                     self.research.problems.error = None;
                 }
-                Err(message) => self.research.problems.error = Some(message),
+                Err(error) => self.research.problems.error = Some(super::error_text(&error)),
             },
             ProblemsEvent::ResetDismissals => match self.app.clear_problem_dismissals() {
                 Ok(()) => {
                     self.research.problems.dismissed.clear();
                     self.research.problems.error = None;
                 }
-                Err(message) => self.research.problems.error = Some(message),
+                Err(error) => self.research.problems.error = Some(super::error_text(&error)),
             },
         }
     }
@@ -1166,7 +1166,7 @@ impl TreeWindow {
             .list_bookmarks(self.session.tree_settings.surname_first)
         {
             Ok(bookmarks) => self.session.bookmarks = bookmarks,
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -1192,7 +1192,7 @@ impl TreeWindow {
                 self.reload_bookmarks();
                 self.refresh_editor_bookmark(person_id);
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -1202,7 +1202,7 @@ impl TreeWindow {
                 self.reload_bookmarks();
                 self.refresh_editor_bookmark(person_id);
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -1242,8 +1242,8 @@ impl TreeWindow {
                     self.load_label_draft(&id);
                 }
             }
-            Err(message) => {
-                self.research.labels.error = Some(message);
+            Err(error) => {
+                self.research.labels.error = Some(super::error_text(&error));
                 self.research.labels.loaded = true;
             }
         }
@@ -1268,7 +1268,7 @@ impl TreeWindow {
                 self.research.labels.members.clear();
                 self.research.labels.editing = false;
             }
-            Err(message) => self.research.labels.error = Some(message),
+            Err(error) => self.research.labels.error = Some(super::error_text(&error)),
         }
     }
 
@@ -1359,7 +1359,7 @@ impl TreeWindow {
                     self.refresh_person_badges();
                     self.refresh_editor_memberships();
                 }
-                Err(message) => self.research.labels.error = Some(message),
+                Err(error) => self.research.labels.error = Some(super::error_text(&error)),
             },
             LabelEvent::Delete(id) => match self.app.delete_label(&id) {
                 Ok(()) => {
@@ -1372,7 +1372,7 @@ impl TreeWindow {
                     self.refresh_person_badges();
                     self.refresh_editor_memberships();
                 }
-                Err(message) => self.research.labels.error = Some(message),
+                Err(error) => self.research.labels.error = Some(super::error_text(&error)),
             },
             LabelEvent::AddMember(person_id) => {
                 let Some(label_id) = self.research.labels.selected.clone() else {
@@ -1385,7 +1385,7 @@ impl TreeWindow {
                         self.refresh_person_badges();
                         self.refresh_editor_memberships();
                     }
-                    Err(message) => self.research.labels.error = Some(message),
+                    Err(error) => self.research.labels.error = Some(super::error_text(&error)),
                 }
             }
             LabelEvent::RemoveMember(person_id) => {
@@ -1399,7 +1399,7 @@ impl TreeWindow {
                         self.refresh_person_badges();
                         self.refresh_editor_memberships();
                     }
-                    Err(message) => self.research.labels.error = Some(message),
+                    Err(error) => self.research.labels.error = Some(super::error_text(&error)),
                 }
             }
         }
@@ -1426,7 +1426,7 @@ impl TreeWindow {
                     self.refresh_person_badges();
                     self.refresh_editor_memberships();
                 }
-                Err(message) => self.research.groups.error = Some(message),
+                Err(error) => self.research.groups.error = Some(super::error_text(&error)),
             },
             GroupEvent::Delete(id) => match self.app.delete_group(&id) {
                 Ok(()) => {
@@ -1441,7 +1441,7 @@ impl TreeWindow {
                     self.refresh_person_badges();
                     self.refresh_editor_memberships();
                 }
-                Err(message) => self.research.groups.error = Some(message),
+                Err(error) => self.research.groups.error = Some(super::error_text(&error)),
             },
             GroupEvent::Print => self.print_group_roster(),
             GroupEvent::AddMember(person_id) => {
@@ -1455,7 +1455,7 @@ impl TreeWindow {
                         self.refresh_person_badges();
                         self.refresh_editor_memberships();
                     }
-                    Err(message) => self.research.groups.error = Some(message),
+                    Err(error) => self.research.groups.error = Some(super::error_text(&error)),
                 }
             }
             GroupEvent::RemoveMember(person_id) => {
@@ -1469,7 +1469,7 @@ impl TreeWindow {
                         self.refresh_person_badges();
                         self.refresh_editor_memberships();
                     }
-                    Err(message) => self.research.groups.error = Some(message),
+                    Err(error) => self.research.groups.error = Some(super::error_text(&error)),
                 }
             }
         }
@@ -1948,7 +1948,7 @@ impl TreeWindow {
         ) {
             match self.build_relationship_report(&from, &to) {
                 Ok(report) => self.app.begin_relationship_report_export(report),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
     }
@@ -2057,7 +2057,9 @@ impl TreeWindow {
                 let result = if self.fact_types.builtin {
                     match draft.key.clone() {
                         Some(key) => self.app.save_fact_roles(&key, &draft.roles).map(|()| key),
-                        None => Err("built-in fact type has no key".to_string()),
+                        None => Err(crate::error::AppError::validation(
+                            "built-in fact type has no key",
+                        )),
                     }
                 } else {
                     self.app.save_fact_type(&draft)
@@ -2071,7 +2073,7 @@ impl TreeWindow {
                         self.places.loaded = false;
                         self.reload_scene_quiet();
                     }
-                    Err(message) => self.fact_types.error = Some(message),
+                    Err(error) => self.fact_types.error = Some(super::error_text(&error)),
                 }
             }
             FactTypesEvent::Delete(key) => match self.app.delete_fact_type(&key) {
@@ -2084,7 +2086,7 @@ impl TreeWindow {
                     self.places.loaded = false;
                     self.reload_scene_quiet();
                 }
-                Err(message) => self.fact_types.error = Some(message),
+                Err(error) => self.fact_types.error = Some(super::error_text(&error)),
             },
         }
     }
@@ -2099,8 +2101,8 @@ impl TreeWindow {
                     self.load_fact_type_draft(&key);
                 }
             }
-            Err(message) => {
-                self.fact_types.error = Some(message);
+            Err(error) => {
+                self.fact_types.error = Some(super::error_text(&error));
                 self.fact_types.loaded = true;
             }
         }
@@ -2123,7 +2125,7 @@ impl TreeWindow {
                 self.fact_types.builtin = false;
                 self.fact_types.editing = false;
             }
-            Err(message) => self.fact_types.error = Some(message),
+            Err(error) => self.fact_types.error = Some(super::error_text(&error)),
         }
     }
 
@@ -2312,7 +2314,7 @@ impl TreeWindow {
     pub(super) fn open_data_clean(&mut self) {
         match self.app.data_clean_plan() {
             Ok(plan) => self.data_clean.set_plan(plan),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -2344,7 +2346,7 @@ impl TreeWindow {
                         self.inspector.person_editor = next;
                     }
                 }
-                Err(message) => self.data_clean.error = Some(message),
+                Err(error) => self.data_clean.error = Some(super::error_text(&error)),
             }
         }
     }
@@ -2387,8 +2389,8 @@ impl TreeWindow {
                 self.apply_pending_changes();
                 self.refresh_clean_person_editor();
             }
-            Err(message) => {
-                self.place_clean.error = Some(message);
+            Err(error) => {
+                self.place_clean.error = Some(super::error_text(&error));
                 self.place_clean.open = true;
             }
         }
@@ -2420,16 +2422,16 @@ impl TreeWindow {
         {
             match event {
                 GeocodeEvent::Start(requests) => {
-                    if let Err(message) = self.app.begin_geocode(requests) {
+                    if let Err(error) = self.app.begin_geocode(requests) {
                         self.geocode.running = false;
-                        self.geocode.error = Some(message);
+                        self.geocode.error = Some(super::error_text(&error));
                     }
                 }
                 GeocodeEvent::Cancel => self.app.cancel_geocode(),
                 GeocodeEvent::Apply(results) => self.apply_geocode(results),
                 GeocodeEvent::ClearCache => {
-                    if let Err(message) = self.app.clear_geocode_cache() {
-                        self.geocode.error = Some(message);
+                    if let Err(error) = self.app.clear_geocode_cache() {
+                        self.geocode.error = Some(super::error_text(&error));
                     }
                 }
                 GeocodeEvent::OpenSettings => self.show_settings = true,
@@ -2448,7 +2450,7 @@ impl TreeWindow {
                 self.map.loaded = false;
                 self.reload_places();
             }
-            Err(message) => self.geocode.error = Some(message),
+            Err(error) => self.geocode.error = Some(super::error_text(&error)),
         }
     }
 
@@ -2676,7 +2678,7 @@ impl TreeWindow {
                 self.inspector.pending_participants = None;
                 self.reload_scene_quiet();
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 }

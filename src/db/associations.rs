@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 
 /// One stored association, with the associate's display name.
@@ -78,18 +79,16 @@ fn clean_relationship(value: &str) -> String {
 pub fn list_all_associations(
     conn: &Connection,
     surname_first: bool,
-) -> Result<Vec<AssociationViewRow>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT a.id, a.person_id, a.associate_id, a.relationship,
+) -> DbResult<Vec<AssociationViewRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.id, a.person_id, a.associate_id, a.relationship,
                     p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix,
                     q.name_prefix, q.given_name, q.middle_name, q.surname, q.name_suffix
              FROM associations a
              JOIN people p ON p.id = a.person_id
              JOIN people q ON q.id = a.associate_id
              ORDER BY a.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             let name = |offset: usize| {
@@ -115,10 +114,8 @@ pub fn list_all_associations(
                 person_name: name(4)?,
                 associate_name: name(9)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -127,17 +124,15 @@ pub fn list_associations(
     conn: &Connection,
     person_id: &str,
     surname_first: bool,
-) -> Result<Vec<AssociationRecord>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT a.id, a.person_id, a.associate_id, a.relationship,
+) -> DbResult<Vec<AssociationRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.id, a.person_id, a.associate_id, a.relationship,
                     p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
              FROM associations a
              JOIN people p ON p.id = a.associate_id
              WHERE a.person_id = ?1
              ORDER BY a.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![person_id], |row| {
             let associate_name = format_name(
@@ -159,10 +154,8 @@ pub fn list_associations(
                     associate_name
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut rows = rows;
     rows.sort_by(|left, right| {
         left.relationship
@@ -183,17 +176,15 @@ pub fn list_event_associations(
     conn: &Connection,
     event_id: &str,
     surname_first: bool,
-) -> Result<Vec<EventAssociationRecord>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT a.id, a.event_id, a.associate_id, a.relationship,
+) -> DbResult<Vec<EventAssociationRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.id, a.event_id, a.associate_id, a.relationship,
                     p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
              FROM event_associations a
              JOIN people p ON p.id = a.associate_id
              WHERE a.event_id = ?1
              ORDER BY a.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![event_id], |row| {
             let name = format_name(
@@ -215,10 +206,8 @@ pub fn list_event_associations(
                     name
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -226,19 +215,18 @@ pub fn list_event_associations(
 pub fn save_event_association(
     conn: &Connection,
     draft: &EventAssociationDraft,
-) -> Result<String, String> {
+) -> DbResult<String> {
     if draft.event_id.trim().is_empty() || draft.associate_id.trim().is_empty() {
-        return Err("choose an event and person".to_string());
+        return Err(DbError::validation("choose an event and person"));
     }
     let relationship = clean_relationship(&draft.relationship);
     for (table, id) in [("events", &draft.event_id), ("people", &draft.associate_id)] {
         let sql = format!("SELECT 1 FROM {table} WHERE id = ?1");
         let found: Option<i64> = conn
             .query_row(&sql, params![id], |row| row.get(0))
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         if found.is_none() {
-            return Err(format!("no {table} record with id {id}"));
+            return Err(DbError::not_found(table, id));
         }
     }
     let id = draft
@@ -258,35 +246,41 @@ pub fn save_event_association(
         ),
     };
     match result {
-        Ok(0) => return Err("no event association with that id".to_string()),
+        Ok(0) => return Err(DbError::conflict("no event association with that id")),
         Ok(_) => {}
-        Err(error) if error.to_string().contains("UNIQUE") => {
-            return Err("that event association already exists".to_string());
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ffi::ErrorCode::ConstraintViolation)
+            ) =>
+        {
+            return Err(DbError::conflict("that event association already exists"));
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(DbError::from(error)),
     }
     Ok(id)
 }
 
 /// Inserts or updates an association.
-pub fn save_association(conn: &mut Connection, draft: &AssociationDraft) -> Result<String, String> {
+pub fn save_association(conn: &mut Connection, draft: &AssociationDraft) -> DbResult<String> {
     if draft.person_id == draft.associate_id {
-        return Err("a person cannot be associated with themselves".to_string());
+        return Err(DbError::validation(
+            "a person cannot be associated with themselves",
+        ));
     }
     if draft.associate_id.trim().is_empty() {
-        return Err("choose a person to associate".to_string());
+        return Err(DbError::validation("choose a person to associate"));
     }
     let relationship = clean_relationship(&draft.relationship);
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn)?;
     for id in [&draft.person_id, &draft.associate_id] {
         let exists: Option<i64> = tx
             .query_row("SELECT 1 FROM people WHERE id = ?1", params![id], |row| {
                 row.get(0)
             })
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         if exists.is_none() {
-            return Err(format!("no person with id {id}"));
+            return Err(DbError::not_found("person", id));
         }
     }
 
@@ -308,24 +302,27 @@ pub fn save_association(conn: &mut Connection, draft: &AssociationDraft) -> Resu
         ),
     };
     match result {
-        Ok(0) => return Err("no association with that id".to_string()),
+        Ok(0) => return Err(DbError::conflict("no association with that id")),
         Ok(_) => {}
-        Err(error) if error.to_string().contains("UNIQUE") => {
-            return Err("that association already exists".to_string());
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ffi::ErrorCode::ConstraintViolation)
+            ) =>
+        {
+            return Err(DbError::conflict("that association already exists"));
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(DbError::from(error)),
     }
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(id)
 }
 
 /// Deletes one association.
-pub fn delete_association(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM associations WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_association(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM associations WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no association with id {id}"));
+        return Err(DbError::not_found("association", id));
     }
     Ok(())
 }
@@ -404,7 +401,9 @@ mod tests {
         duplicate.associate_id = "p2".to_string();
         duplicate.relationship = "Friend".to_string();
         assert_eq!(
-            save_association(&mut conn, &duplicate).expect_err("duplicate"),
+            save_association(&mut conn, &duplicate)
+                .expect_err("duplicate")
+                .to_string(),
             "that association already exists"
         );
     }

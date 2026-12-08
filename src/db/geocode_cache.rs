@@ -1,5 +1,6 @@
 //! Tree-local cache of geocoding lookups.
 
+use crate::db::{DbError, DbResult};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// A cached positive or negative geocoding result.
@@ -12,7 +13,7 @@ pub struct CachedGeocode {
 }
 
 /// Loads a cached result for a normalized query.
-pub fn get(conn: &Connection, query: &str) -> Result<Option<CachedGeocode>, String> {
+pub fn get(conn: &Connection, query: &str) -> DbResult<Option<CachedGeocode>> {
     conn.query_row(
         "SELECT display_name, latitude, longitude, found
          FROM geocode_cache WHERE query = ?1",
@@ -27,11 +28,11 @@ pub fn get(conn: &Connection, query: &str) -> Result<Option<CachedGeocode>, Stri
         },
     )
     .optional()
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Inserts or replaces a cached result and refreshes its timestamp.
-pub fn put(conn: &Connection, query: &str, entry: &CachedGeocode) -> Result<(), String> {
+pub fn put(conn: &Connection, query: &str, entry: &CachedGeocode) -> DbResult<()> {
     conn.execute(
         "INSERT INTO geocode_cache (query, display_name, latitude, longitude, found)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -48,15 +49,14 @@ pub fn put(conn: &Connection, query: &str, entry: &CachedGeocode) -> Result<(), 
             entry.longitude,
             entry.found as i64
         ],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
 /// Removes every cached lookup for the tree, returning the row count.
-pub fn clear(conn: &Connection) -> Result<usize, String> {
+pub fn clear(conn: &Connection) -> DbResult<usize> {
     conn.execute("DELETE FROM geocode_cache", [])
-        .map_err(|error| error.to_string())
+        .map_err(DbError::from)
 }
 
 #[cfg(test)]

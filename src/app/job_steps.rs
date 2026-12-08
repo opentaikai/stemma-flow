@@ -28,7 +28,7 @@ pub(super) fn run_import(db_path: Option<PathBuf>, source: PathBuf) -> JobEvent 
     };
     match perform_import(&db_path, &source) {
         Ok(report) => JobEvent::Imported(report),
-        Err(message) => JobEvent::Failed(message),
+        Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
@@ -38,7 +38,7 @@ pub(super) fn run_import_new(source: PathBuf, target: PathBuf) -> JobEvent {
             report,
             path: target,
         },
-        Err(message) => JobEvent::Failed(message),
+        Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
@@ -52,7 +52,7 @@ pub(super) fn run_export(
     };
     match perform_export(&db_path, &dest, &options) {
         Ok(bytes) => JobEvent::Exported { bytes, path: dest },
-        Err(message) => JobEvent::Failed(message),
+        Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
@@ -70,7 +70,7 @@ pub(super) fn run_backup(db_path: Option<PathBuf>) -> JobEvent {
         None => JobEvent::Cancelled,
         Some(dest) => match backup::backup_tree(&db_path, &dest) {
             Ok(report) => JobEvent::BackedUp { path: dest, report },
-            Err(message) => JobEvent::Failed(message),
+            Err(error) => JobEvent::Failed(error.to_string()),
         },
     }
 }
@@ -89,7 +89,7 @@ pub(super) fn run_restore() -> JobEvent {
         None => JobEvent::Cancelled,
         Some(dest) => match backup::restore_backup(&archive, &dest) {
             Ok(report) => JobEvent::Restored { path: dest, report },
-            Err(message) => JobEvent::Failed(message),
+            Err(error) => JobEvent::Failed(error.to_string()),
         },
     }
 }
@@ -148,7 +148,7 @@ pub(super) fn run_audit_log(
         Ok(_) => JobEvent::AuditLogExported {
             rows: report.rows.len(),
         },
-        Err(message) => JobEvent::Failed(message),
+        Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
@@ -214,7 +214,7 @@ pub(super) fn run_share_bundle(
                 database_bytes: report.database_bytes,
             }
         }
-        Err(message) => JobEvent::Failed(message),
+        Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
@@ -237,7 +237,7 @@ pub(super) fn run_website(report: Box<WebsiteReport>) -> JobEvent {
                 bytes: stats.bytes,
             }
         }
-        Err(message) => JobEvent::Failed(message),
+        Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
@@ -283,7 +283,7 @@ pub(super) fn run_maintenance(
             report,
             backup_path,
         },
-        Err(message) => JobEvent::Failed(message),
+        Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
@@ -307,7 +307,7 @@ pub(super) fn run_report(
                 bytes,
                 count: payload.count(),
             },
-            Err(message) => JobEvent::Failed(message),
+            Err(error) => JobEvent::Failed(error.to_string()),
         },
     }
 }

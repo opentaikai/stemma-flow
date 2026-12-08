@@ -2,6 +2,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 
 /// One bookmarked person with a display name.
@@ -12,17 +13,12 @@ pub struct BookmarkPerson {
 }
 
 /// Lists bookmarks in insertion order.
-pub fn list_bookmarks(
-    conn: &Connection,
-    surname_first: bool,
-) -> Result<Vec<BookmarkPerson>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
+pub fn list_bookmarks(conn: &Connection, surname_first: bool) -> DbResult<Vec<BookmarkPerson>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
              FROM bookmarks b JOIN people p ON p.id = b.person_id
              ORDER BY b.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             let name = format_name(
@@ -41,27 +37,23 @@ pub fn list_bookmarks(
                     name
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Returns whether a person is bookmarked.
-pub fn is_bookmarked(conn: &Connection, person_id: &str) -> Result<bool, String> {
-    let found: i64 = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE person_id = ?1)",
-            params![person_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+pub fn is_bookmarked(conn: &Connection, person_id: &str) -> DbResult<bool> {
+    let found: i64 = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE person_id = ?1)",
+        params![person_id],
+        |row| row.get(0),
+    )?;
     Ok(found != 0)
 }
 
 /// Adds or removes a bookmark, returning the new bookmarked state.
-pub fn toggle_bookmark(conn: &Connection, person_id: &str) -> Result<bool, String> {
+pub fn toggle_bookmark(conn: &Connection, person_id: &str) -> DbResult<bool> {
     if is_bookmarked(conn, person_id)? {
         remove_bookmark(conn, person_id)?;
         return Ok(false);
@@ -70,32 +62,29 @@ pub fn toggle_bookmark(conn: &Connection, person_id: &str) -> Result<bool, Strin
     conn.execute(
         "INSERT OR IGNORE INTO bookmarks (person_id) VALUES (?1)",
         params![person_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(true)
 }
 
 /// Removes a bookmark when present.
-pub fn remove_bookmark(conn: &Connection, person_id: &str) -> Result<(), String> {
+pub fn remove_bookmark(conn: &Connection, person_id: &str) -> DbResult<()> {
     conn.execute(
         "DELETE FROM bookmarks WHERE person_id = ?1",
         params![person_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
-fn ensure_person(conn: &Connection, person_id: &str) -> Result<(), String> {
+fn ensure_person(conn: &Connection, person_id: &str) -> DbResult<()> {
     let found: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM people WHERE id = ?1",
             params![person_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if found.is_none() {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     }
     Ok(())
 }

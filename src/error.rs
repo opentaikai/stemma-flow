@@ -53,13 +53,6 @@ impl From<rusqlite::Error> for AppError {
     }
 }
 
-/// Temporary bridge while most app methods still return `String`.
-impl From<AppError> for String {
-    fn from(error: AppError) -> Self {
-        error.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,11 +90,5 @@ mod tests {
         assert!(locked.is_lock());
         assert!(!AppError::JobBusy.is_lock());
         assert!(!AppError::validation("not a lock").is_lock());
-    }
-
-    #[test]
-    fn converts_into_a_string_for_unconverted_callers() {
-        let message: String = AppError::JobBusy.into();
-        assert_eq!(message, "Another operation is running");
     }
 }

@@ -43,19 +43,19 @@ impl StemmaApp {
     }
 
     /// Lists fact types with role/event counts.
-    pub(crate) fn list_fact_types(&self) -> Result<Vec<FactTypeSummary>, String> {
+    pub(crate) fn list_fact_types(&self) -> Result<Vec<FactTypeSummary>, AppError> {
         let conn = self.tree.conn()?;
         Ok(fact_store::list_fact_type_summaries(&conn)?)
     }
 
     /// Loads one fact type and its roles.
-    pub(crate) fn load_fact_type(&self, key: &str) -> Result<Option<FactTypeRecord>, String> {
+    pub(crate) fn load_fact_type(&self, key: &str) -> Result<Option<FactTypeRecord>, AppError> {
         let conn = self.tree.conn()?;
         Ok(fact_store::load_fact_type(&conn, key)?)
     }
 
     /// Inserts or updates a custom fact type.
-    pub(crate) fn save_fact_type(&mut self, draft: &FactTypeDraft) -> Result<String, String> {
+    pub(crate) fn save_fact_type(&mut self, draft: &FactTypeDraft) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let key = fact_store::save_fact_type(&mut conn, draft)?;
         drop(conn);
@@ -68,7 +68,7 @@ impl StemmaApp {
         &mut self,
         key: &str,
         roles: &[FactRoleDraft],
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         fact_store::save_fact_roles(&mut conn, key, roles)?;
         drop(conn);
@@ -77,7 +77,7 @@ impl StemmaApp {
     }
 
     /// Deletes an unused custom fact type.
-    pub(crate) fn delete_fact_type(&mut self, key: &str) -> Result<(), String> {
+    pub(crate) fn delete_fact_type(&mut self, key: &str) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         fact_store::delete_fact_type(&mut conn, key)?;
         drop(conn);
