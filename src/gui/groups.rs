@@ -437,6 +437,7 @@ mod tests {
             &HashMap::new(),
             None,
             false,
+            true,
         );
         let members = rule_members(
             &rows,

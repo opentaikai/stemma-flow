@@ -18,6 +18,8 @@ use crate::gui::theme;
 use crate::gui::watchlist;
 use crate::model::descendant_view::descendant_tree;
 use crate::model::family_view::{candidate_families, family_tree};
+use crate::model::people_columns::{PeopleColumn, column_visible};
+use crate::model::relationship::RelationshipIndex;
 use egui::Align2;
 use egui::FontId;
 use egui::PointerButton;
@@ -125,6 +127,24 @@ impl TreeWindow {
         self.reload_data(false);
     }
 
+    /// Rebuilds the people grid rows from the loaded tree data.
+    pub(super) fn recompute_rows(&mut self) {
+        let include_relationships = column_visible(
+            &self.config.people_columns,
+            PeopleColumn::RelationshipToRoot,
+        );
+        self.session.rows = watchlist::rows(
+            &self.session.tree,
+            &self.session.dates,
+            &self.session.extras,
+            &self.inspector.person_facts,
+            self.session.tree_settings.root_person_id.as_deref(),
+            self.session.tree_settings.surname_first,
+            include_relationships,
+        );
+        self.watch.mark_dirty();
+    }
+
     /// Refreshes only the changed people, leaving the canvas geometry intact.
     pub(super) fn refresh_people(&mut self, ids: std::collections::BTreeSet<String>) {
         if ids.is_empty() {
@@ -150,7 +170,7 @@ impl TreeWindow {
         };
         let root_id = self.session.tree_settings.root_person_id.clone();
         let surname_first = self.session.tree_settings.surname_first;
-        let mut refreshed = Vec::with_capacity(loaded.len());
+        let mut changed = Vec::with_capacity(loaded.len());
         for (person, vitals) in loaded {
             if let Some(slot) = self
                 .session
@@ -162,8 +182,20 @@ impl TreeWindow {
                 *slot = person.clone();
             }
             self.session.dates.insert(person.id.clone(), vitals);
+            changed.push(person);
+        }
+        // Build the index after the mutations so it borrows the updated tree.
+        let include_relationships = column_visible(
+            &self.config.people_columns,
+            PeopleColumn::RelationshipToRoot,
+        );
+        let relationships = root_id
+            .as_deref()
+            .filter(|_| include_relationships)
+            .map(|_| RelationshipIndex::new(&self.session.tree));
+        let mut refreshed = Vec::with_capacity(changed.len());
+        for person in changed {
             refreshed.push(watchlist::person_row(
-                &self.session.tree,
                 &person,
                 self.session.dates.get(&person.id),
                 self.session.extras.get(&person.id),
@@ -174,6 +206,7 @@ impl TreeWindow {
                     .unwrap_or(&[]),
                 root_id.as_deref(),
                 surname_first,
+                relationships.as_ref(),
             ));
         }
         for row in refreshed {
@@ -258,14 +291,7 @@ impl TreeWindow {
         self.session.marriages = marriages;
         self.inspector.person_facts = facts;
         self.session.tree_settings = settings;
-        self.session.rows = watchlist::rows(
-            &self.session.tree,
-            &self.session.dates,
-            &self.session.extras,
-            &self.inspector.person_facts,
-            self.session.tree_settings.root_person_id.as_deref(),
-            self.session.tree_settings.surname_first,
-        );
+        self.recompute_rows();
         self.couple_rows = crate::model::couples::couples(
             &self.session.tree,
             &self.session.marriages,

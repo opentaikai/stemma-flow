@@ -1627,6 +1627,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
+        window.config.people_columns = crate::model::people_columns::default_columns();
         let id_for = |window: &TreeWindow, given: &str| {
             window
                 .session

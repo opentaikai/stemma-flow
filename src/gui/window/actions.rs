@@ -238,9 +238,20 @@ impl TreeWindow {
             WatchEvent::AddPerson => self.add_person(),
             WatchEvent::Delete(person_id) => self.delete_person(&person_id),
             WatchEvent::ColumnsChanged(columns) => {
+                let before = crate::model::people_columns::column_visible(
+                    &self.config.people_columns,
+                    crate::model::people_columns::PeopleColumn::RelationshipToRoot,
+                );
                 self.config.people_columns = columns;
+                let after = crate::model::people_columns::column_visible(
+                    &self.config.people_columns,
+                    crate::model::people_columns::PeopleColumn::RelationshipToRoot,
+                );
                 if let Err(error) = self.config.save() {
                     self.app.set_status(UiStatus::Error(error));
+                }
+                if before != after {
+                    self.recompute_rows();
                 }
             }
             WatchEvent::SetRoot(person_id) => self.set_root_person(Some(&person_id)),

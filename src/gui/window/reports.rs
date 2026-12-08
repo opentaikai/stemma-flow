@@ -816,21 +816,7 @@ impl TreeWindow {
     }
 
     fn visible_people_columns(&self) -> Vec<crate::model::people_columns::PeopleColumn> {
-        let mut columns: Vec<_> = self
-            .config
-            .people_columns
-            .iter()
-            .filter(|column| column.visible)
-            .map(|column| column.column)
-            .collect();
-        if columns.is_empty() {
-            columns = crate::model::people_columns::default_columns()
-                .into_iter()
-                .filter(|column| column.visible)
-                .map(|column| column.column)
-                .collect();
-        }
-        columns
+        crate::model::people_columns::effective_visible_columns(&self.config.people_columns)
     }
 
     fn individual_list_filter(&self) -> Vec<String> {
@@ -1146,16 +1132,13 @@ impl TreeWindow {
             .iter()
             .find(|person| person.id == subject_id)
             .ok_or_else(|| AppError::validation("subject person not found"))?;
+        let relationships = crate::model::relationship::RelationshipIndex::new(&self.session.tree);
         let mut rows: Vec<(bool, String, crate::report::kinship::KinshipRow)> = Vec::new();
         for person in &self.session.tree.people {
             if person.id == subject_id {
                 continue;
             }
-            let Some(kinship) = crate::model::relationship::relationship_to_root(
-                &self.session.tree,
-                subject_id,
-                &person.id,
-            ) else {
+            let Some(kinship) = relationships.kinship(subject_id, &person.id) else {
                 continue;
             };
             let unrelated = matches!(kinship, crate::model::relationship::Kinship::Unrelated);
