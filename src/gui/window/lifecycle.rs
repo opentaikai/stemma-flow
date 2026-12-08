@@ -142,6 +142,7 @@ impl TreeWindow {
             self.session.tree_settings.surname_first,
             include_relationships,
         );
+        self.session.rebuild_row_index();
         self.watch.mark_dirty();
     }
 
@@ -172,21 +173,12 @@ impl TreeWindow {
         let surname_first = self.session.tree_settings.surname_first;
         let mut changed = Vec::with_capacity(loaded.len());
         for (person, vitals) in loaded {
-            if let Some(slot) = self
-                .session
-                .tree
-                .people
-                .iter_mut()
-                .find(|slot| slot.id == person.id)
-            {
+            if let Some(slot) = self.session.person_mut(&person.id) {
                 *slot = person.clone();
             }
             self.session.dates.insert(person.id.clone(), vitals);
             changed.push(person);
         }
-        // In-place row updates keep positions stable, but rebuild so the
-        // index invariant is easy to audit after any tree mutation.
-        self.session.rebuild_person_index();
         // Build the relationship index after the mutations so it borrows the
         // updated tree.
         let include_relationships = column_visible(
@@ -214,15 +206,10 @@ impl TreeWindow {
             ));
         }
         for row in refreshed {
-            if let Some(slot) = self
-                .session
-                .rows
-                .iter_mut()
-                .find(|existing| existing.id == row.id)
-            {
+            if let Some(slot) = self.session.row_mut(&row.id) {
                 *slot = row;
             } else {
-                self.session.rows.push(row);
+                self.session.push_row(row);
             }
         }
         self.couple_rows = crate::model::couples::couples(
@@ -232,7 +219,7 @@ impl TreeWindow {
         );
         self.couples.mark_dirty();
         self.watch.mark_dirty();
-        self.refresh_person_badges();
+        self.refresh_person_badges_for(&ids);
         self.reload_bookmarks();
         self.refresh_group_member_counts();
         self.research.problems.loaded = false;

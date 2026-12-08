@@ -4742,6 +4742,102 @@ mod tests {
     }
 
     #[test]
+    fn detail_edits_refresh_only_the_changed_person_badges() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n\
+             0 @I1@ INDI\n1 NAME Ada /King/\n\
+             0 @I2@ INDI\n1 NAME Bo /King/\n0 TRLR\n",
+        );
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let id_for = |window: &TreeWindow, given: &str| {
+            window
+                .session
+                .rows
+                .iter()
+                .find(|row| row.given_name == given)
+                .expect("person")
+                .id
+                .clone()
+        };
+        let ada = id_for(&window, "Ada");
+        let bo = id_for(&window, "Bo");
+
+        window
+            .app
+            .save_group(&crate::db::groups::GroupDraft {
+                name: "Ada branch".to_string(),
+                rule: Some(crate::model::person_search::PersonSearchCriteria {
+                    name: "Ada".to_string(),
+                    ..crate::model::person_search::PersonSearchCriteria::default()
+                }),
+                ..crate::db::groups::GroupDraft::default()
+            })
+            .expect("rule group");
+        let manual_id = window
+            .app
+            .save_group(&crate::db::groups::GroupDraft {
+                name: "Manual".to_string(),
+                ..crate::db::groups::GroupDraft::default()
+            })
+            .expect("manual group");
+        window
+            .app
+            .add_group_member(&manual_id, &ada)
+            .expect("group member");
+        let label_id = window
+            .app
+            .save_label(&crate::db::labels::LabelDraft {
+                name: "Brick wall".to_string(),
+                color: 0x33aa66,
+                ..crate::db::labels::LabelDraft::default()
+            })
+            .expect("label");
+        window
+            .app
+            .add_label_member(&label_id, &ada)
+            .expect("label member");
+        window.refresh_person_badges();
+        assert_eq!(
+            window
+                .session
+                .person_badges
+                .get(&ada)
+                .expect("badges")
+                .len(),
+            3
+        );
+
+        window.app.set_selected_person(Some(ada.clone()));
+        window.sync_inspector_form();
+        window.inspector.form.given_name = "Zoe".to_string();
+        let details = window.inspector.form.to_details();
+        window.edit_person(&details);
+
+        let badges = window.session.person_badges.get(&ada).expect("badges");
+        assert!(
+            !badges.iter().any(|badge| badge.name == "Ada branch"),
+            "the rule no longer matches"
+        );
+        assert!(badges.iter().any(|badge| badge.name == "Manual"));
+        assert!(badges.iter().any(|badge| badge.name == "Brick wall"));
+        assert!(
+            window
+                .session
+                .person_badges
+                .get(&bo)
+                .is_none_or(Vec::is_empty),
+            "other people keep their badges"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
     fn submitting_a_parent_relation_links_both_people() {
         let db_file = temp_path("db");
         import_people(

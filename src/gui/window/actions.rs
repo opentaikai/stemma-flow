@@ -1341,6 +1341,69 @@ impl TreeWindow {
         self.session.person_badges = map;
     }
 
+    /// Recomputes badges for the people that changed without rebuilding the
+    /// whole map or re-listing every group.
+    pub(super) fn refresh_person_badges_for(&mut self, ids: &std::collections::BTreeSet<String>) {
+        use crate::model::person_badge::{BadgeKind, PersonBadge};
+        if ids.is_empty() {
+            return;
+        }
+        let Ok(groups) = self.app.list_groups() else {
+            return;
+        };
+        for id in ids {
+            let mut badges: Vec<PersonBadge> = {
+                let Some(row) = self.session.row(id) else {
+                    continue;
+                };
+                let document = row.search_document();
+                let mut badges = Vec::new();
+                // Rule groups badge their matches; manual groups list their
+                // stored members. Manual membership in a rule group is not a
+                // badge, matching the full rebuild.
+                if let Ok(manual) = self.app.list_groups_for_person(id) {
+                    for group in manual.into_iter().filter(|group| group.rule.is_none()) {
+                        badges.push(PersonBadge {
+                            name: group.name,
+                            color: group.color,
+                            kind: BadgeKind::Group,
+                        });
+                    }
+                }
+                for group in &groups {
+                    if let Some(rule) = &group.rule
+                        && document.matches(rule)
+                    {
+                        badges.push(PersonBadge {
+                            name: group.name.clone(),
+                            color: group.color,
+                            kind: BadgeKind::Group,
+                        });
+                    }
+                }
+                if let Ok(labels) = self.app.list_labels_for_person(id) {
+                    for label in labels {
+                        badges.push(PersonBadge {
+                            name: label.name,
+                            color: Some(label.color),
+                            kind: BadgeKind::Label,
+                        });
+                    }
+                }
+                badges
+            };
+            badges.sort_by_key(PersonBadge::sort_key);
+            let mut seen = std::collections::HashSet::new();
+            badges.retain(|badge| seen.insert(badge.name.to_lowercase()));
+            self.session
+                .person_badges
+                .insert(id.clone(), badges.clone());
+            if let Some(row) = self.session.row_mut(id) {
+                row.badges = badges;
+            }
+        }
+    }
+
     pub(super) fn person_group_summaries(&self, person_id: &str) -> Vec<GroupSummary> {
         let mut groups = self
             .app
