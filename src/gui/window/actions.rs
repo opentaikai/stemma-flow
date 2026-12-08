@@ -106,23 +106,33 @@ impl TreeWindow {
             return;
         };
         match event {
-            FilePromptEvent::Request(request) => match request {
-                FilePromptRequest::CreateTree(path) => self.create_new_tree_at(path, frame),
-                FilePromptRequest::OpenTree(path) => self.open_tree_prompt_at(path, frame),
-                FilePromptRequest::ImportGedcom(source) => {
-                    self.file_prompt.close();
-                    self.app.begin_import(source);
+            FilePromptEvent::Request(request) => {
+                let FilePromptRequest {
+                    kind,
+                    primary,
+                    secondary,
+                } = request;
+                match kind {
+                    FilePromptKind::NewTree => self.create_new_tree_at(primary, frame),
+                    FilePromptKind::OpenTree => self.open_tree_prompt_at(primary, frame),
+                    FilePromptKind::ImportGedcom => {
+                        self.file_prompt.close();
+                        self.app.begin_import(primary);
+                    }
+                    FilePromptKind::ImportNewTree => {
+                        let Some(target) = secondary else {
+                            return;
+                        };
+                        self.file_prompt.close();
+                        self.app.begin_import_new(primary, target);
+                    }
+                    FilePromptKind::ExportGedcom => {
+                        self.file_prompt.close();
+                        self.app
+                            .begin_export_with_options(self.export_options, primary);
+                    }
                 }
-                FilePromptRequest::ImportNewTree { source, target } => {
-                    self.file_prompt.close();
-                    self.app.begin_import_new(source, target);
-                }
-                FilePromptRequest::ExportGedcom(destination) => {
-                    self.file_prompt.close();
-                    self.app
-                        .begin_export_with_options(self.export_options, destination);
-                }
-            },
+            }
             FilePromptEvent::BrowsePrimary => self.browse_file_prompt_primary(),
             FilePromptEvent::BrowseSecondary => self.browse_file_prompt_secondary(),
             FilePromptEvent::Cancel => {

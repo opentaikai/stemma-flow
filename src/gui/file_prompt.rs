@@ -168,13 +168,25 @@ impl FilePrompt {
                 if primary.exists() {
                     Err(tr("file_prompt.target_exists").to_string())
                 } else {
-                    Ok(FilePromptRequest::CreateTree(primary))
+                    Ok(FilePromptRequest {
+                        kind,
+                        primary,
+                        secondary: None,
+                    })
                 }
             }
-            FilePromptKind::OpenTree => Ok(FilePromptRequest::OpenTree(primary)),
+            FilePromptKind::OpenTree => Ok(FilePromptRequest {
+                kind,
+                primary,
+                secondary: None,
+            }),
             FilePromptKind::ImportGedcom => {
                 if primary.is_file() {
-                    Ok(FilePromptRequest::ImportGedcom(primary))
+                    Ok(FilePromptRequest {
+                        kind,
+                        primary,
+                        secondary: None,
+                    })
                 } else {
                     Err(tr("file_prompt.source_missing").to_string())
                 }
@@ -191,12 +203,17 @@ impl FilePrompt {
                 if target.exists() {
                     return Err(tr("file_prompt.target_exists").to_string());
                 }
-                Ok(FilePromptRequest::ImportNewTree {
-                    source: primary,
-                    target,
+                Ok(FilePromptRequest {
+                    kind,
+                    primary,
+                    secondary: Some(target),
                 })
             }
-            FilePromptKind::ExportGedcom => Ok(FilePromptRequest::ExportGedcom(primary)),
+            FilePromptKind::ExportGedcom => Ok(FilePromptRequest {
+                kind,
+                primary,
+                secondary: None,
+            }),
         }
     }
 }
@@ -212,12 +229,11 @@ fn default_database_path() -> String {
 
 /// A validated file action.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FilePromptRequest {
-    CreateTree(PathBuf),
-    OpenTree(PathBuf),
-    ImportGedcom(PathBuf),
-    ImportNewTree { source: PathBuf, target: PathBuf },
-    ExportGedcom(PathBuf),
+pub struct FilePromptRequest {
+    pub kind: FilePromptKind,
+    pub primary: PathBuf,
+    /// Target path for `ImportNewTree`; unused for the other modes.
+    pub secondary: Option<PathBuf>,
 }
 
 /// What the modal asks the window to do.
@@ -362,6 +378,25 @@ mod tests {
 
         prompt.set_secondary(source.clone());
         assert!(prompt.request().is_err(), "an existing target is rejected");
+        let _ = std::fs::remove_file(source);
+    }
+
+    #[test]
+    fn import_new_request_carries_source_and_target() {
+        let mut prompt = FilePrompt::default();
+        prompt.import_new_tree();
+        let source =
+            std::env::temp_dir().join(format!("stemma-prompt-{}.ged", uuid::Uuid::new_v4()));
+        let target =
+            std::env::temp_dir().join(format!("stemma-prompt-{}.db", uuid::Uuid::new_v4()));
+        std::fs::write(&source, "0 HEAD\n0 TRLR\n").expect("write source");
+        prompt.set_primary(source.clone());
+        prompt.set_secondary(target.clone());
+
+        let request = prompt.request().expect("valid import-new request");
+        assert_eq!(request.kind, FilePromptKind::ImportNewTree);
+        assert_eq!(request.primary, source);
+        assert_eq!(request.secondary, Some(target));
         let _ = std::fs::remove_file(source);
     }
 
