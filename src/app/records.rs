@@ -136,9 +136,9 @@ impl StemmaApp {
     }
 
     /// Counts the tree's records and event types.
-    pub(crate) fn tree_statistics(&self) -> Result<TreeStatistics, String> {
+    pub(crate) fn tree_statistics(&self) -> Result<TreeStatistics, AppError> {
         let conn = self.tree.conn()?;
-        statistics_store::load(&conn)
+        Ok(statistics_store::load(&conn)?)
     }
 
     /// Loads one source for editing.
@@ -182,28 +182,28 @@ impl StemmaApp {
     }
 
     /// Lists every static group with member counts.
-    pub(crate) fn list_groups(&self) -> Result<Vec<GroupSummary>, String> {
+    pub(crate) fn list_groups(&self) -> Result<Vec<GroupSummary>, AppError> {
         let conn = self.tree.conn()?;
-        group_store::list_groups(&conn)
+        Ok(group_store::list_groups(&conn)?)
     }
 
     /// Lists groups containing one person.
     pub(crate) fn list_groups_for_person(
         &self,
         person_id: &str,
-    ) -> Result<Vec<GroupSummary>, String> {
+    ) -> Result<Vec<GroupSummary>, AppError> {
         let conn = self.tree.conn()?;
-        group_store::list_groups_for_person(&conn, person_id)
+        Ok(group_store::list_groups_for_person(&conn, person_id)?)
     }
 
     /// Loads one group for editing.
-    pub(crate) fn load_group(&self, id: &str) -> Result<Option<GroupRecord>, String> {
+    pub(crate) fn load_group(&self, id: &str) -> Result<Option<GroupRecord>, AppError> {
         let conn = self.tree.conn()?;
-        group_store::load_group(&conn, id)
+        Ok(group_store::load_group(&conn, id)?)
     }
 
     /// Inserts or updates a group.
-    pub(crate) fn save_group(&mut self, draft: &GroupDraft) -> Result<String, String> {
+    pub(crate) fn save_group(&mut self, draft: &GroupDraft) -> Result<String, AppError> {
         let conn = self.tree.conn()?;
         let id = group_store::save_group(&conn, draft)?;
         drop(conn);
@@ -212,7 +212,7 @@ impl StemmaApp {
     }
 
     /// Deletes one group and its memberships.
-    pub(crate) fn delete_group(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_group(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         group_store::delete_group(&conn, id)?;
         drop(conn);
@@ -236,37 +236,37 @@ impl StemmaApp {
     pub(crate) fn list_bookmarks(
         &self,
         surname_first: bool,
-    ) -> Result<Vec<BookmarkPerson>, String> {
+    ) -> Result<Vec<BookmarkPerson>, AppError> {
         let conn = self.tree.conn()?;
-        bookmark_store::list_bookmarks(&conn, surname_first)
+        Ok(bookmark_store::list_bookmarks(&conn, surname_first)?)
     }
 
     /// Adds or removes a person bookmark.
-    pub(crate) fn toggle_bookmark(&mut self, person_id: &str) -> Result<bool, String> {
+    pub(crate) fn toggle_bookmark(&mut self, person_id: &str) -> Result<bool, AppError> {
         let conn = self.tree.conn()?;
-        bookmark_store::toggle_bookmark(&conn, person_id)
+        Ok(bookmark_store::toggle_bookmark(&conn, person_id)?)
     }
 
     /// Removes a person bookmark when present.
-    pub(crate) fn remove_bookmark(&mut self, person_id: &str) -> Result<(), String> {
+    pub(crate) fn remove_bookmark(&mut self, person_id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
-        bookmark_store::remove_bookmark(&conn, person_id)
+        Ok(bookmark_store::remove_bookmark(&conn, person_id)?)
     }
 
     /// Lists every coloured person label with member counts.
-    pub(crate) fn list_labels(&self) -> Result<Vec<LabelSummary>, String> {
+    pub(crate) fn list_labels(&self) -> Result<Vec<LabelSummary>, AppError> {
         let conn = self.tree.conn()?;
-        label_store::list_labels(&conn)
+        Ok(label_store::list_labels(&conn)?)
     }
 
     /// Loads one label for editing.
-    pub(crate) fn load_label(&self, id: &str) -> Result<Option<LabelRecord>, String> {
+    pub(crate) fn load_label(&self, id: &str) -> Result<Option<LabelRecord>, AppError> {
         let conn = self.tree.conn()?;
-        label_store::load_label(&conn, id)
+        Ok(label_store::load_label(&conn, id)?)
     }
 
     /// Inserts or updates a label.
-    pub(crate) fn save_label(&mut self, draft: &LabelDraft) -> Result<String, String> {
+    pub(crate) fn save_label(&mut self, draft: &LabelDraft) -> Result<String, AppError> {
         let conn = self.tree.conn()?;
         let id = label_store::save_label(&conn, draft)?;
         drop(conn);
@@ -275,7 +275,7 @@ impl StemmaApp {
     }
 
     /// Deletes one label and its assignments.
-    pub(crate) fn delete_label(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_label(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         label_store::delete_label(&conn, id)?;
         drop(conn);
@@ -288,24 +288,24 @@ impl StemmaApp {
         &self,
         label_id: &str,
         surname_first: bool,
-    ) -> Result<Vec<LabelMember>, String> {
+    ) -> Result<Vec<LabelMember>, AppError> {
         let conn = self.tree.conn()?;
-        label_store::list_members(&conn, label_id, surname_first)
+        Ok(label_store::list_members(&conn, label_id, surname_first)?)
     }
 
     /// Lists labels carried by one person.
     pub(crate) fn list_labels_for_person(
         &self,
         person_id: &str,
-    ) -> Result<Vec<LabelSummary>, String> {
+    ) -> Result<Vec<LabelSummary>, AppError> {
         let conn = self.tree.conn()?;
-        label_store::list_labels_for_person(&conn, person_id)
+        Ok(label_store::list_labels_for_person(&conn, person_id)?)
     }
 
     /// Loads every person-label assignment for badge building.
-    pub(crate) fn list_all_person_labels(&self) -> Result<Vec<PersonLabel>, String> {
+    pub(crate) fn list_all_person_labels(&self) -> Result<Vec<PersonLabel>, AppError> {
         let conn = self.tree.conn()?;
-        label_store::list_all_person_labels(&conn)
+        Ok(label_store::list_all_person_labels(&conn)?)
     }
 
     /// Adds a person to a label.
@@ -313,7 +313,7 @@ impl StemmaApp {
         &mut self,
         label_id: &str,
         person_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         label_store::add_member(&conn, label_id, person_id)?;
         Ok(())
@@ -324,7 +324,7 @@ impl StemmaApp {
         &mut self,
         label_id: &str,
         person_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         label_store::remove_member(&conn, label_id, person_id)?;
         Ok(())
@@ -335,9 +335,9 @@ impl StemmaApp {
         &self,
         group_id: &str,
         surname_first: bool,
-    ) -> Result<Vec<GroupMember>, String> {
+    ) -> Result<Vec<GroupMember>, AppError> {
         let conn = self.tree.conn()?;
-        group_store::list_members(&conn, group_id, surname_first)
+        Ok(group_store::list_members(&conn, group_id, surname_first)?)
     }
 
     /// Adds a person to a group.
@@ -345,7 +345,7 @@ impl StemmaApp {
         &mut self,
         group_id: &str,
         person_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         group_store::add_member(&conn, group_id, person_id)?;
         drop(conn);
@@ -358,7 +358,7 @@ impl StemmaApp {
         &mut self,
         group_id: &str,
         person_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         group_store::remove_member(&conn, group_id, person_id)?;
         drop(conn);
@@ -440,9 +440,9 @@ impl StemmaApp {
     pub(crate) fn list_all_associations(
         &self,
         surname_first: bool,
-    ) -> Result<Vec<AssociationViewRow>, String> {
+    ) -> Result<Vec<AssociationViewRow>, AppError> {
         let conn = self.tree.conn()?;
-        associations::list_all_associations(&conn, surname_first)
+        Ok(associations::list_all_associations(&conn, surname_first)?)
     }
 
     /// Lists the outgoing associations of a person.
@@ -450,13 +450,20 @@ impl StemmaApp {
         &self,
         person_id: &str,
         surname_first: bool,
-    ) -> Result<Vec<AssociationRecord>, String> {
+    ) -> Result<Vec<AssociationRecord>, AppError> {
         let conn = self.tree.conn()?;
-        associations::list_associations(&conn, person_id, surname_first)
+        Ok(associations::list_associations(
+            &conn,
+            person_id,
+            surname_first,
+        )?)
     }
 
     /// Adds or updates a person association.
-    pub(crate) fn save_association(&mut self, draft: &AssociationDraft) -> Result<String, String> {
+    pub(crate) fn save_association(
+        &mut self,
+        draft: &AssociationDraft,
+    ) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let id = associations::save_association(&mut conn, draft)?;
         drop(conn);
@@ -465,7 +472,7 @@ impl StemmaApp {
     }
 
     /// Deletes one person association.
-    pub(crate) fn delete_association(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_association(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         associations::delete_association(&conn, id)?;
         drop(conn);
@@ -474,13 +481,13 @@ impl StemmaApp {
     }
 
     /// Lists the notes attached to one record.
-    pub(crate) fn list_notes(&self, owner: &NoteOwner) -> Result<Vec<Note>, String> {
+    pub(crate) fn list_notes(&self, owner: &NoteOwner) -> Result<Vec<Note>, AppError> {
         let conn = self.tree.conn()?;
-        note_store::list_notes(&conn, owner)
+        Ok(note_store::list_notes(&conn, owner)?)
     }
 
     /// Adds a note to one record.
-    pub(crate) fn add_note(&mut self, owner: &NoteOwner, body: &str) -> Result<(), String> {
+    pub(crate) fn add_note(&mut self, owner: &NoteOwner, body: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         note_store::add_note(&conn, owner, body)?;
         drop(conn);
@@ -489,7 +496,7 @@ impl StemmaApp {
     }
 
     /// Updates an existing note.
-    pub(crate) fn update_note(&mut self, id: &str, body: &str) -> Result<(), String> {
+    pub(crate) fn update_note(&mut self, id: &str, body: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         note_store::update_note(&conn, id, body)?;
         drop(conn);
@@ -498,7 +505,7 @@ impl StemmaApp {
     }
 
     /// Deletes one note.
-    pub(crate) fn delete_note(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_note(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         note_store::delete_note(&conn, id)?;
         drop(conn);

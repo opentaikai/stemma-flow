@@ -15,6 +15,7 @@ use crate::model::report_format::ReportFormat;
 
 use super::job_steps;
 use super::{Job, JobEvent, JobOutcome, MaintenanceResult, StemmaApp, UiStatus};
+use crate::error::AppError;
 
 impl StemmaApp {
     /// Streams `source` into the active tree on a worker thread.
@@ -60,12 +61,12 @@ impl StemmaApp {
     }
 
     /// Starts a cache-first place geocoding batch.
-    pub(crate) fn begin_geocode(&mut self, requests: Vec<GeocodeRequest>) -> Result<(), String> {
+    pub(crate) fn begin_geocode(&mut self, requests: Vec<GeocodeRequest>) -> Result<(), AppError> {
         if self.jobs.busy {
-            return Err("Another operation is running".to_string());
+            return Err(AppError::JobBusy);
         }
         if self.tree.active_db.is_none() {
-            return Err("No tree is open".to_string());
+            return Err(AppError::NoTree);
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.jobs.geocode_cancel = Some(cancel.clone());
@@ -96,7 +97,7 @@ impl StemmaApp {
     }
 
     /// Removes every cached geocoding result from the active tree.
-    pub(crate) fn clear_geocode_cache(&mut self) -> Result<usize, String> {
+    pub(crate) fn clear_geocode_cache(&mut self) -> Result<usize, AppError> {
         let conn = self.tree.conn()?;
         let removed = db::geocode_cache::clear(&conn)?;
         drop(conn);
@@ -111,9 +112,9 @@ impl StemmaApp {
     pub(crate) fn apply_geocode_results(
         &mut self,
         results: &[GeocodeResult],
-    ) -> Result<usize, String> {
+    ) -> Result<usize, AppError> {
         let mut conn = self.tree.conn_mut()?;
-        let tx = db::write_transaction(&mut conn).map_err(|error| error.to_string())?;
+        let tx = db::write_transaction(&mut conn)?;
         let mut changed = 0;
         for result in results {
             if let Some((latitude, longitude)) = result.coordinates() {
@@ -121,7 +122,7 @@ impl StemmaApp {
                 changed += 1;
             }
         }
-        tx.commit().map_err(|error| error.to_string())?;
+        tx.commit()?;
         drop(conn);
         self.set_status(UiStatus::success_plural(
             "status.coordinates_updated",

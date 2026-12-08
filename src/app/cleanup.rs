@@ -7,6 +7,7 @@ use crate::db::names::{self as name_store};
 use crate::db::places::{self as place_store};
 use crate::db::problems as problem_store;
 use crate::db::search_replace::{self as replace_store, ReplaceReport, ReplaceSelection};
+use crate::error::AppError;
 use crate::model::dataclean::{DataCleanPlan, build_plan};
 use crate::model::search_replace::{ReplacePlan, ReplaceRequest};
 
@@ -18,15 +19,20 @@ impl StemmaApp {
         &self,
         query: &str,
         surname_first: bool,
-    ) -> Result<FindResults, String> {
+    ) -> Result<FindResults, AppError> {
         let conn = self.tree.conn()?;
-        find_store::find_everywhere(&conn, query, surname_first, find_store::HITS_PER_KIND)
+        Ok(find_store::find_everywhere(
+            &conn,
+            query,
+            surname_first,
+            find_store::HITS_PER_KIND,
+        )?)
     }
 
     /// Builds a DataClean preview from the active tree.
-    pub(crate) fn data_clean_plan(&self) -> Result<DataCleanPlan, String> {
+    pub(crate) fn data_clean_plan(&self) -> Result<DataCleanPlan, AppError> {
         let conn = self.tree.conn()?;
-        let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
+        let tree = db::load_family_tree(&conn)?;
         let alternate_names = name_store::list_all_alternate_names(&conn)?;
         let places = place_store::list_places(&conn)?;
         Ok(build_plan(&tree.people, &alternate_names, &places))
@@ -37,7 +43,7 @@ impl StemmaApp {
         &mut self,
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
-    ) -> Result<DataCleanReport, String> {
+    ) -> Result<DataCleanReport, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
@@ -64,7 +70,7 @@ impl StemmaApp {
         &mut self,
         plan: &DataCleanPlan,
         selection: &DataCleanSelection,
-    ) -> Result<DataCleanReport, String> {
+    ) -> Result<DataCleanReport, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let report = dataclean_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
@@ -84,9 +90,9 @@ impl StemmaApp {
         &self,
         request: &ReplaceRequest,
         surname_first: bool,
-    ) -> Result<ReplacePlan, String> {
+    ) -> Result<ReplacePlan, AppError> {
         let conn = self.tree.conn()?;
-        replace_store::preview(&conn, request, surname_first)
+        Ok(replace_store::preview(&conn, request, surname_first)?)
     }
 
     /// Applies selected replacement rows and bumps the scene generation.
@@ -94,7 +100,7 @@ impl StemmaApp {
         &mut self,
         plan: &ReplacePlan,
         selection: &ReplaceSelection,
-    ) -> Result<ReplaceReport, String> {
+    ) -> Result<ReplaceReport, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let report = replace_store::apply_plan(&mut conn, plan, selection)?;
         drop(conn);
@@ -109,26 +115,26 @@ impl StemmaApp {
     /// Loads the keys of problem alerts marked as not a problem.
     pub(crate) fn list_problem_dismissals(
         &self,
-    ) -> Result<std::collections::HashSet<String>, String> {
+    ) -> Result<std::collections::HashSet<String>, AppError> {
         let conn = self.tree.conn()?;
-        problem_store::list_dismissed(&conn)
+        Ok(problem_store::list_dismissed(&conn)?)
     }
 
     /// Marks one problem alert as not a problem.
-    pub(crate) fn dismiss_problem(&mut self, alert_key: &str) -> Result<(), String> {
+    pub(crate) fn dismiss_problem(&mut self, alert_key: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
-        problem_store::dismiss(&conn, alert_key)
+        Ok(problem_store::dismiss(&conn, alert_key)?)
     }
 
     /// Restores one dismissed problem alert.
-    pub(crate) fn restore_problem(&mut self, alert_key: &str) -> Result<(), String> {
+    pub(crate) fn restore_problem(&mut self, alert_key: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
-        problem_store::restore(&conn, alert_key)
+        Ok(problem_store::restore(&conn, alert_key)?)
     }
 
     /// Restores every dismissed problem alert.
-    pub(crate) fn clear_problem_dismissals(&mut self) -> Result<(), String> {
+    pub(crate) fn clear_problem_dismissals(&mut self) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
-        problem_store::clear(&conn)
+        Ok(problem_store::clear(&conn)?)
     }
 }

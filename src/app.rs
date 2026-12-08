@@ -444,13 +444,13 @@ mod tests {
     }
 
     #[test]
-    fn exported_file_imports_into_identical_connections() -> Result<(), String> {
+    fn exported_file_imports_into_identical_connections() -> Result<(), AppError> {
         let source = temp_path("ged");
         let seed_db = temp_path("db");
         let export_db = temp_path("db");
         let export_file = temp_path("ged");
 
-        std::fs::write(&source, SAMPLE).map_err(|error| error.to_string())?;
+        std::fs::write(&source, SAMPLE)?;
         let report = perform_import(&seed_db, &source)?;
         assert_eq!((report.people, report.families), (3, 1));
 
@@ -493,8 +493,8 @@ mod tests {
                 ..ExportOptions::default()
             },
         )?;
-        let first = std::fs::read(&export_file).map_err(|error| error.to_string())?;
-        let again = std::fs::read(&second_export).map_err(|error| error.to_string())?;
+        let first = std::fs::read(&export_file)?;
+        let again = std::fs::read(&second_export)?;
         assert_eq!(first, again, "re-export must be byte identical");
 
         for path in [&source, &seed_db, &export_db, &export_file, &second_export] {
@@ -640,11 +640,11 @@ mod tests {
     }
 
     #[test]
-    fn create_tree_initialises_an_empty_schema() -> Result<(), String> {
+    fn create_tree_initialises_an_empty_schema() -> Result<(), AppError> {
         let path = temp_path("db");
         create_tree(&path)?;
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
+        let conn = db::open_connection(&path)?;
+        let tree = db::load_family_tree(&conn)?;
         assert!(tree.people.is_empty(), "a fresh tree has no people");
         assert!(tree.families.is_empty(), "a fresh tree has no families");
         let _ = std::fs::remove_file(path);
@@ -652,7 +652,7 @@ mod tests {
     }
 
     #[test]
-    fn find_everywhere_opens_the_active_tree() -> Result<(), String> {
+    fn find_everywhere_opens_the_active_tree() -> Result<(), AppError> {
         let path = temp_path("db");
         create_tree(&path)?;
         let mut app = StemmaApp::new();
@@ -724,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn relinking_media_preserves_links_and_albums() -> Result<(), String> {
+    fn relinking_media_preserves_links_and_albums() -> Result<(), AppError> {
         let db_path = temp_path("db");
         create_tree(&db_path)?;
         let mut app = StemmaApp::new();
@@ -747,9 +747,9 @@ mod tests {
         app.add_media_to_album(&album_id, &media_id)?;
 
         let media_dir = db_path.with_file_name(format!("media-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&media_dir).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&media_dir)?;
         let file = media_dir.join("photo.jpg");
-        std::fs::write(&file, b"photo").map_err(|error| error.to_string())?;
+        std::fs::write(&file, b"photo")?;
         app.relink_media(&media_id, &file.to_string_lossy())?;
 
         let record = app.load_media(&media_id)?.expect("media exists");
@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn data_clean_preview_and_apply_update_names() -> Result<(), String> {
+    fn data_clean_preview_and_apply_update_names() -> Result<(), AppError> {
         let path = temp_path("db");
         create_tree(&path)?;
         let mut app = StemmaApp::new();
@@ -779,8 +779,8 @@ mod tests {
         let selection = DataCleanSelection::select_all(&plan);
         let report = app.apply_data_clean(&plan, &selection)?;
         assert_eq!(report.names_changed, 1);
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
+        let conn = db::open_connection(&path)?;
+        let tree = db::load_family_tree(&conn)?;
         assert_eq!(tree.people[0].given_name, "Ada");
         assert_eq!(tree.people[0].surname, "King");
         let _ = std::fs::remove_file(path);
@@ -788,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn search_replace_preview_and_apply_update_names() -> Result<(), String> {
+    fn search_replace_preview_and_apply_update_names() -> Result<(), AppError> {
         let path = temp_path("db");
         create_tree(&path)?;
         let mut app = StemmaApp::new();
@@ -809,8 +809,8 @@ mod tests {
         let report = app.apply_search_replace(&plan, &ReplaceSelection::select_all(&plan))?;
         assert_eq!(report.names, 1);
 
-        let conn = db::open_connection(&path).map_err(|error| error.to_string())?;
-        let tree = db::load_family_tree(&conn).map_err(|error| error.to_string())?;
+        let conn = db::open_connection(&path)?;
+        let tree = db::load_family_tree(&conn)?;
         assert_eq!(tree.people[0].given_name, "Jane");
         let _ = std::fs::remove_file(path);
         Ok(())
@@ -1046,8 +1046,8 @@ mod tests {
 
     /// Renders the family links as names so two databases with freshly
     /// generated UUIDs can be compared structurally.
-    fn connections_of(db_path: &Path) -> Result<String, String> {
-        let conn = db::open_connection(db_path).map_err(|error| error.to_string())?;
+    fn connections_of(db_path: &Path) -> Result<String, AppError> {
+        let conn = db::open_connection(db_path)?;
         let spouses: String = conn
             .query_row(
                 "SELECT GROUP_CONCAT(COALESCE(h.given_name, '-') || '<>' || COALESCE(w.given_name, '-'))
@@ -1057,16 +1057,14 @@ mod tests {
                 [],
                 |row| row.get(0),
             )
-            .map_err(|error| error.to_string())?;
-        let children: String = conn
-            .query_row(
-                "SELECT GROUP_CONCAT(p.given_name)
+            ?;
+        let children: String = conn.query_row(
+            "SELECT GROUP_CONCAT(p.given_name)
                  FROM family_children fc
                  JOIN people p ON p.id = fc.child_id",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
+            [],
+            |row| row.get(0),
+        )?;
         Ok(format!("{spouses}|{children}"))
     }
 }

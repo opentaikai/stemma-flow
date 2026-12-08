@@ -111,7 +111,7 @@ impl TreeWindow {
         };
         match self.app.alternate_names(person_id) {
             Ok(list) => names.names = list,
-            Err(message) => names.error = Some(message),
+            Err(error) => names.error = Some(super::error_text(&error)),
         }
         let mut citations = crate::gui::citations::CitationsState {
             person_id: Some(person_id.to_string()),
@@ -201,7 +201,7 @@ impl TreeWindow {
     fn refresh_editor_names(&self, editor: &mut PersonEditor) {
         match self.app.alternate_names(&editor.person_id) {
             Ok(names) => editor.names.names = names,
-            Err(message) => editor.names.error = Some(message),
+            Err(error) => editor.names.error = Some(super::error_text(&error)),
         }
     }
 
@@ -211,7 +211,7 @@ impl TreeWindow {
             .list_associations(&editor.person_id, self.session.tree_settings.surname_first)
         {
             Ok(associations) => editor.associations = associations,
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -228,7 +228,9 @@ impl TreeWindow {
             return Err(crate::i18n::tr("status.tree_busy").to_string());
         }
         let details = editor.form.to_details();
-        self.app.edit_person(&editor.person_id, &details)?;
+        self.app
+            .edit_person(&editor.person_id, &details)
+            .map_err(|error| super::error_text(&error))?;
         editor.saved_form = editor.form.clone();
         self.apply_pending_changes();
         self.refresh_editor_privacy(editor);
@@ -357,19 +359,19 @@ impl TreeWindow {
             InspectorAction::SetPersonPrivate(private) => {
                 match self.app.set_person_private(&person_id, private) {
                     Ok(()) => self.refresh_editor_privacy(editor),
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 }
             }
             InspectorAction::SetLivingOverride(value) => {
                 match self.app.set_living_override(&person_id, value) {
                     Ok(()) => self.refresh_editor_privacy(editor),
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 }
             }
             InspectorAction::SetEventPrivate { event_id, private } => {
                 match self.app.set_event_private(&event_id, private) {
                     Ok(()) => self.refresh_editor_privacy(editor),
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 }
             }
             InspectorAction::SaveAlternateName(draft) => {
@@ -379,12 +381,12 @@ impl TreeWindow {
                         editor.names.draft = crate::db::names::AlternateNameDraft::default();
                         self.refresh_editor_names(editor);
                     }
-                    Err(message) => editor.names.error = Some(message),
+                    Err(error) => editor.names.error = Some(super::error_text(&error)),
                 }
             }
             InspectorAction::DeleteAlternateName(id) => match self.app.delete_alternate_name(&id) {
                 Ok(()) => self.refresh_editor_names(editor),
-                Err(message) => editor.names.error = Some(message),
+                Err(error) => editor.names.error = Some(super::error_text(&error)),
             },
             InspectorAction::AddAssociation => {
                 self.inspector.pending_association =
@@ -398,7 +400,7 @@ impl TreeWindow {
             }
             InspectorAction::DeleteAssociation(id) => match self.app.delete_association(&id) {
                 Ok(()) => self.refresh_editor_associations(editor),
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             },
         }
     }
@@ -705,19 +707,19 @@ impl TreeWindow {
             InspectorAction::SetPersonPrivate(private) => {
                 match self.app.set_person_private(person_id, private) {
                     Ok(()) => self.reload_person_privacy(),
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 }
             }
             InspectorAction::SetLivingOverride(value) => {
                 match self.app.set_living_override(person_id, value) {
                     Ok(()) => self.reload_person_privacy(),
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 }
             }
             InspectorAction::SetEventPrivate { event_id, private } => {
                 match self.app.set_event_private(&event_id, private) {
                     Ok(()) => self.reload_person_privacy(),
-                    Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                    Err(error) => self.app.set_status(super::error_status(error)),
                 }
             }
             InspectorAction::AddAssociation => {
@@ -740,7 +742,7 @@ impl TreeWindow {
                     self.inspector.associations_owner = None;
                     self.sync_associations();
                 }
-                Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+                Err(error) => self.app.set_status(super::error_status(error)),
             },
             InspectorAction::ManageMedia { owner, title } => self.open_media(owner, title),
             InspectorAction::ManageTasks { owner, title } => self.open_tasks(owner, title),
@@ -753,12 +755,12 @@ impl TreeWindow {
                         self.inspector.names.draft =
                             crate::db::names::AlternateNameDraft::default();
                     }
-                    Err(message) => self.inspector.names.error = Some(message),
+                    Err(error) => self.inspector.names.error = Some(super::error_text(&error)),
                 }
             }
             InspectorAction::DeleteAlternateName(id) => match self.app.delete_alternate_name(&id) {
                 Ok(()) => self.inspector.names.loaded = false,
-                Err(message) => self.inspector.names.error = Some(message),
+                Err(error) => self.inspector.names.error = Some(super::error_text(&error)),
             },
         }
     }
@@ -766,7 +768,7 @@ impl TreeWindow {
     pub(super) fn open_notes(&mut self, owner: NoteOwner, title: String) {
         match self.app.list_notes(&owner) {
             Ok(notes) => self.inspector.notes.open(owner, title, notes),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -789,7 +791,7 @@ impl TreeWindow {
                 self.inspector.notes.finish_edit();
                 match self.app.list_notes(&owner) {
                     Ok(notes) => self.inspector.notes.replace_notes(notes),
-                    Err(message) => self.inspector.notes.error = Some(message),
+                    Err(error) => self.inspector.notes.error = Some(super::error_text(&error)),
                 }
                 match owner {
                     NoteOwner::Place(_) => self.places.loaded = false,
@@ -798,7 +800,7 @@ impl TreeWindow {
                     NoteOwner::Person(_) | NoteOwner::Family(_) => {}
                 }
             }
-            Err(message) => self.inspector.notes.error = Some(message),
+            Err(error) => self.inspector.notes.error = Some(super::error_text(&error)),
         }
     }
 
@@ -817,7 +819,7 @@ impl TreeWindow {
             .list_associations(&person_id, self.session.tree_settings.surname_first)
         {
             Ok(associations) => self.inspector.associations = associations,
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -839,8 +841,8 @@ impl TreeWindow {
                     self.association_view.loaded = false;
                     self.sync_associations();
                 }
-                Err(message) => {
-                    form.error = Some(message);
+                Err(error) => {
+                    form.error = Some(super::error_text(&error));
                     self.inspector.pending_association = Some(form);
                 }
             },
@@ -861,7 +863,7 @@ impl TreeWindow {
         };
         match self.app.alternate_names(&person_id) {
             Ok(names) => self.inspector.names.names = names,
-            Err(message) => self.inspector.names.error = Some(message),
+            Err(error) => self.inspector.names.error = Some(super::error_text(&error)),
         }
     }
 
@@ -869,8 +871,8 @@ impl TreeWindow {
         self.inspector.person_privacy = if let Some(id) = self.inspector.inspected.as_deref() {
             match self.app.person_privacy(id) {
                 Ok(privacy) => privacy,
-                Err(message) => {
-                    self.app.set_status(UiStatus::Error(message));
+                Err(error) => {
+                    self.app.set_status(super::error_status(error));
                     None
                 }
             }

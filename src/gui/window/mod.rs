@@ -380,7 +380,7 @@ impl App for TreeWindow {
                     .set_status(UiStatus::success("status.audit_mode_saved")),
                 Err(error) => {
                     self.session.tree_settings.audit_mode = audit_mode_before;
-                    self.app.set_status(UiStatus::Error(error.to_string()));
+                    self.app.set_status(error_status(error));
                 }
             }
         }
