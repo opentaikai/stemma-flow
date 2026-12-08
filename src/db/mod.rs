@@ -82,17 +82,6 @@ pub fn write_transaction(conn: &mut Connection) -> rusqlite::Result<Transaction<
     conn.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
-/// True when an error message describes SQLite writer contention.
-///
-/// The UI swaps these for a localized "tree is busy" hint instead of showing
-/// the raw `database is locked` text.
-pub fn is_lock_error(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    message.contains("database is locked")
-        || message.contains("database is busy")
-        || message.contains("database table is locked")
-}
-
 /// Everything the canvas needs to lay out a family tree, in rowid order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FamilyTree {
