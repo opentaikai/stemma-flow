@@ -13,6 +13,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::db;
+use crate::error::AppError;
 
 /// Marker stored in every manifest.
 pub const BACKUP_FORMAT: &str = "stemma-flow-backup";
@@ -104,24 +105,22 @@ struct MediaEntry {
 }
 
 /// Local timestamp suffix used in backup and restored file names.
-pub fn timestamp_suffix() -> Result<String, String> {
-    let conn = Connection::open_in_memory().map_err(|error| error.to_string())?;
-    conn.query_row(
+pub fn timestamp_suffix() -> Result<String, AppError> {
+    let conn = Connection::open_in_memory()?;
+    Ok(conn.query_row(
         "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime')",
         [],
         |row| row.get(0),
-    )
-    .map_err(|error| error.to_string())
+    )?)
 }
 
-pub fn timestamp_text() -> Result<String, String> {
-    let conn = Connection::open_in_memory().map_err(|error| error.to_string())?;
-    conn.query_row(
+pub fn timestamp_text() -> Result<String, AppError> {
+    let conn = Connection::open_in_memory()?;
+    Ok(conn.query_row(
         "SELECT strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime')",
         [],
         |row| row.get(0),
-    )
-    .map_err(|error| error.to_string())
+    )?)
 }
 
 /// Default backup name for a tree database.
@@ -148,23 +147,26 @@ fn file_stem(path: &Path) -> String {
 }
 
 /// Creates a backup ZIP at `dest`.
-pub fn backup_tree(db_path: &Path, dest: &Path) -> Result<BackupReport, String> {
+pub fn backup_tree(db_path: &Path, dest: &Path) -> Result<BackupReport, AppError> {
     if !db_path.is_file() {
-        return Err(format!("no tree database at {}", db_path.display()));
+        return Err(AppError::validation(format!(
+            "no tree database at {}",
+            db_path.display()
+        )));
     }
     let parent = dest
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    fs::create_dir_all(parent)?;
     let work = parent.join(format!(".stemma-flow-backup-{}", Uuid::new_v4()));
-    fs::create_dir_all(&work).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&work)?;
     let result = write_backup(db_path, dest, &work);
     let _ = fs::remove_dir_all(&work);
     result
 }
 
-fn write_backup(db_path: &Path, dest: &Path, work: &Path) -> Result<BackupReport, String> {
+fn write_backup(db_path: &Path, dest: &Path, work: &Path) -> Result<BackupReport, AppError> {
     let snapshot_path = work.join(DATABASE_ENTRY);
     snapshot_database(db_path, &snapshot_path)?;
     let schema_version = read_schema_version(&snapshot_path)?;
@@ -222,40 +224,41 @@ fn write_backup(db_path: &Path, dest: &Path, work: &Path) -> Result<BackupReport
         database: DATABASE_ENTRY.to_string(),
         media: entries,
     };
-    let manifest_text = toml::to_string_pretty(&manifest).map_err(|error| error.to_string())?;
+    let manifest_text =
+        toml::to_string_pretty(&manifest).map_err(|error| AppError::manifest(error.to_string()))?;
 
     let zip_path = work.join("backup.zip");
-    let file = File::create(&zip_path).map_err(|error| error.to_string())?;
+    let file = File::create(&zip_path)?;
     let mut zip = ZipWriter::new(file);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
     zip.start_file(DATABASE_ENTRY, deflated)
-        .map_err(|error| error.to_string())?;
-    let mut database = File::open(&snapshot_path).map_err(|error| error.to_string())?;
-    io::copy(&mut database, &mut zip).map_err(|error| error.to_string())?;
+        .map_err(|error| AppError::archive(error.to_string()))?;
+    let mut database = File::open(&snapshot_path)?;
+    io::copy(&mut database, &mut zip)?;
 
     for (source, archive_path) in archive_paths
         .iter()
         .filter_map(|(source, path)| path.as_ref().map(|path| (source, path)))
     {
         zip.start_file(archive_path, stored)
-            .map_err(|error| error.to_string())?;
-        let mut media_file = File::open(source).map_err(|error| error.to_string())?;
-        io::copy(&mut media_file, &mut zip).map_err(|error| error.to_string())?;
+            .map_err(|error| AppError::archive(error.to_string()))?;
+        let mut media_file = File::open(source)?;
+        io::copy(&mut media_file, &mut zip)?;
     }
 
     zip.start_file(MANIFEST_ENTRY, deflated)
-        .map_err(|error| error.to_string())?;
-    zip.write_all(manifest_text.as_bytes())
-        .map_err(|error| error.to_string())?;
-    zip.finish().map_err(|error| error.to_string())?;
+        .map_err(|error| AppError::archive(error.to_string()))?;
+    zip.write_all(manifest_text.as_bytes())?;
+    zip.finish()
+        .map_err(|error| AppError::archive(error.to_string()))?;
 
     #[cfg(windows)]
     if dest.exists() {
-        fs::remove_file(dest).map_err(|error| error.to_string())?;
+        fs::remove_file(dest)?;
     }
-    fs::rename(&zip_path, dest).map_err(|error| error.to_string())?;
+    fs::rename(&zip_path, dest)?;
     let database_bytes = fs::metadata(&snapshot_path)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
@@ -266,16 +269,12 @@ fn write_backup(db_path: &Path, dest: &Path, work: &Path) -> Result<BackupReport
     })
 }
 
-fn media_rows(db_path: &Path) -> Result<Vec<(String, String)>, String> {
-    let conn = Connection::open(db_path).map_err(|error| error.to_string())?;
-    let mut stmt = conn
-        .prepare("SELECT id, file_path FROM media ORDER BY rowid")
-        .map_err(|error| error.to_string())?;
+fn media_rows(db_path: &Path) -> Result<Vec<(String, String)>, AppError> {
+    let conn = Connection::open(db_path)?;
+    let mut stmt = conn.prepare("SELECT id, file_path FROM media ORDER BY rowid")?;
     let rows = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -293,9 +292,12 @@ pub fn share_folder(
     name: &str,
     timestamp: &str,
     include_audit: bool,
-) -> Result<ShareReport, String> {
+) -> Result<ShareReport, AppError> {
     if !db_path.is_file() {
-        return Err(format!("no tree database at {}", db_path.display()));
+        return Err(AppError::validation(format!(
+            "no tree database at {}",
+            db_path.display()
+        )));
     }
     let safe_name = sanitize_filename(name);
     let safe_name = if safe_name.is_empty() {
@@ -304,16 +306,16 @@ pub fn share_folder(
         safe_name
     };
     let directory = parent.join(format!("{safe_name}-share-{timestamp}"));
-    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    fs::create_dir_all(parent)?;
     match fs::create_dir(&directory) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(format!(
+            return Err(AppError::validation(format!(
                 "share bundle already exists: {}",
                 directory.display()
-            ));
+            )));
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(AppError::from(error)),
     }
     let result = write_share_folder(db_path, &directory, &safe_name, include_audit);
     if result.is_err() {
@@ -334,7 +336,7 @@ fn write_share_folder(
     directory: &Path,
     name: &str,
     include_audit: bool,
-) -> Result<ShareReport, String> {
+) -> Result<ShareReport, AppError> {
     let database_name = format!("{name}.db");
     let snapshot_path = directory.join(&database_name);
     snapshot_database(db_path, &snapshot_path)?;
@@ -361,8 +363,8 @@ fn write_share_folder(
     share_report(directory, &snapshot_path, media.included, media.missing)
 }
 
-fn clear_audit_history(path: &Path) -> Result<(), String> {
-    let conn = Connection::open(path).map_err(|error| error.to_string())?;
+fn clear_audit_history(path: &Path) -> Result<(), AppError> {
+    let conn = Connection::open(path)?;
     for table in ["audit_logs", "person_drafts"] {
         let exists: bool = conn
             .query_row(
@@ -370,30 +372,27 @@ fn clear_audit_history(path: &Path) -> Result<(), String> {
                 params![table],
                 |_| Ok(()),
             )
-            .optional()
-            .map_err(|error| error.to_string())?
+            .optional()?
             .is_some();
         if exists {
-            conn.execute(&format!("DELETE FROM {table}"), [])
-                .map_err(|error| error.to_string())?;
+            conn.execute(&format!("DELETE FROM {table}"), [])?;
         }
     }
     Ok(())
 }
 
-fn read_schema_version(snapshot_path: &Path) -> Result<i64, String> {
-    let conn = Connection::open(snapshot_path).map_err(|error| error.to_string())?;
-    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| error.to_string())
+fn read_schema_version(snapshot_path: &Path) -> Result<i64, AppError> {
+    let conn = Connection::open(snapshot_path)?;
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
 }
 
 fn copy_media(
     db_path: &Path,
     directory: &Path,
     media: Vec<(String, String)>,
-) -> Result<MediaCopy, String> {
+) -> Result<MediaCopy, AppError> {
     let media_dir = directory.join("media");
-    fs::create_dir_all(&media_dir).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&media_dir)?;
     let mut bundle_paths: BTreeMap<PathBuf, Option<String>> = BTreeMap::new();
     let mut entries = Vec::with_capacity(media.len());
     let mut missing: BTreeMap<PathBuf, String> = BTreeMap::new();
@@ -425,8 +424,7 @@ fn copy_media(
                         sanitize_filename(file_name)
                     ));
                     let stored = portable_path(&relative);
-                    fs::copy(&resolved, directory.join(&relative))
-                        .map_err(|error| error.to_string())?;
+                    fs::copy(&resolved, directory.join(&relative))?;
                     bundle_paths.insert(key, Some(stored.clone()));
                     Some(stored)
                 } else {
@@ -455,22 +453,21 @@ fn copy_media(
     })
 }
 
-fn rewrite_media_paths(snapshot_path: &Path, updates: &[(String, String)]) -> Result<(), String> {
+fn rewrite_media_paths(snapshot_path: &Path, updates: &[(String, String)]) -> Result<(), AppError> {
     if updates.is_empty() {
         return Ok(());
     }
-    let mut conn = Connection::open(snapshot_path).map_err(|error| error.to_string())?;
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let mut conn = Connection::open(snapshot_path)?;
+    let tx = conn.transaction()?;
     for (id, path) in updates {
         tx.execute(
             "UPDATE media SET file_path = ?1 WHERE id = ?2",
             params![path, id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
-    tx.commit().map_err(|error| error.to_string())?;
-    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-        .map_err(|error| error.to_string())
+    tx.commit()?;
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    Ok(())
 }
 
 fn write_share_manifest(
@@ -479,7 +476,7 @@ fn write_share_manifest(
     schema_version: i64,
     audit_included: bool,
     media: Vec<ShareMediaEntry>,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let manifest = ShareManifest {
         format: SHARE_FORMAT.to_string(),
         version: SHARE_VERSION,
@@ -490,9 +487,10 @@ fn write_share_manifest(
         audit_included,
         media,
     };
-    let manifest_text = toml::to_string_pretty(&manifest).map_err(|error| error.to_string())?;
-    fs::write(directory.join("share-manifest.toml"), manifest_text)
-        .map_err(|error| error.to_string())
+    let manifest_text =
+        toml::to_string_pretty(&manifest).map_err(|error| AppError::manifest(error.to_string()))?;
+    fs::write(directory.join("share-manifest.toml"), manifest_text)?;
+    Ok(())
 }
 
 fn write_share_readme(
@@ -501,7 +499,7 @@ fn write_share_readme(
     included: usize,
     missing: usize,
     audit_included: bool,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let audit = if audit_included {
         "Research change history and drafts are included."
     } else {
@@ -511,7 +509,8 @@ fn write_share_readme(
         "Stemma Flow family tree share\n=============================\n\nOpen \"{database_name}\" in Stemma Flow.\nKeep the \"media\" folder next to the database; its paths are relative.\nMissing media stay in the database as relative \"missing/...\" placeholders.\n{audit}\nGenerated: {}\nMedia included: {included}\nMedia missing: {missing}\n",
         timestamp_text()?,
     );
-    fs::write(directory.join("README.txt"), readme).map_err(|error| error.to_string())
+    fs::write(directory.join("README.txt"), readme)?;
+    Ok(())
 }
 
 fn share_report(
@@ -519,10 +518,8 @@ fn share_report(
     snapshot_path: &Path,
     included: usize,
     missing: Vec<String>,
-) -> Result<ShareReport, String> {
-    let database_bytes = fs::metadata(snapshot_path)
-        .map_err(|error| error.to_string())?
-        .len();
+) -> Result<ShareReport, AppError> {
+    let database_bytes = fs::metadata(snapshot_path)?.len();
     Ok(ShareReport {
         path: directory.to_path_buf(),
         database_bytes,
@@ -532,11 +529,11 @@ fn share_report(
     })
 }
 
-fn bundle_bytes(path: &Path) -> Result<u64, String> {
+fn bundle_bytes(path: &Path) -> Result<u64, AppError> {
     let mut total = 0;
-    for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let metadata = entry.metadata().map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
         total += if metadata.is_dir() {
             bundle_bytes(&entry.path())?
         } else {
@@ -568,44 +565,39 @@ fn missing_media_path(id: &str, stored: &str) -> String {
     portable_path(&relative)
 }
 
-fn snapshot_database(db_path: &Path, dest: &Path) -> Result<(), String> {
-    let source = db::open_connection(db_path).map_err(|error| error.to_string())?;
-    let mut snapshot = Connection::open(dest).map_err(|error| error.to_string())?;
+fn snapshot_database(db_path: &Path, dest: &Path) -> Result<(), AppError> {
+    let source = db::open_connection(db_path)?;
+    let mut snapshot = Connection::open(dest)?;
     {
-        let backup = rusqlite::backup::Backup::new(&source, &mut snapshot)
-            .map_err(|error| error.to_string())?;
-        backup
-            .run_to_completion(128, Duration::from_millis(1), None)
-            .map_err(|error| error.to_string())?;
+        let backup = rusqlite::backup::Backup::new(&source, &mut snapshot)?;
+        backup.run_to_completion(128, Duration::from_millis(1), None)?;
     }
-    snapshot
-        .execute_batch("PRAGMA journal_mode = DELETE;")
-        .map_err(|error| error.to_string())?;
+    snapshot.execute_batch("PRAGMA journal_mode = DELETE;")?;
     Ok(())
 }
 
 /// Restores `archive` into a new database at `dest_db`.
-pub fn restore_backup(archive: &Path, dest_db: &Path) -> Result<RestoreReport, String> {
+pub fn restore_backup(archive: &Path, dest_db: &Path) -> Result<RestoreReport, AppError> {
     if dest_db.exists() {
-        return Err(format!(
+        return Err(AppError::validation(format!(
             "restore destination already exists: {}",
             dest_db.display()
-        ));
+        )));
     }
     let media_dir = restored_media_dir(dest_db);
     if media_dir.exists() {
-        return Err(format!(
+        return Err(AppError::validation(format!(
             "restore media folder already exists: {}",
             media_dir.display()
-        ));
+        )));
     }
     let parent = dest_db
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    fs::create_dir_all(parent)?;
     let work = parent.join(format!(".stemma-flow-restore-{}", Uuid::new_v4()));
-    fs::create_dir_all(&work).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&work)?;
     let result = read_backup(archive, dest_db, &media_dir, &work);
     let _ = fs::remove_dir_all(&work);
     if result.is_err() {
@@ -620,42 +612,41 @@ fn read_backup(
     dest_db: &Path,
     media_dir: &Path,
     work: &Path,
-) -> Result<RestoreReport, String> {
-    let file = File::open(archive).map_err(|error| error.to_string())?;
-    let mut zip = ZipArchive::new(file).map_err(|error| error.to_string())?;
+) -> Result<RestoreReport, AppError> {
+    let file = File::open(archive)?;
+    let mut zip = ZipArchive::new(file).map_err(|error| AppError::archive(error.to_string()))?;
     let manifest = read_manifest(&mut zip)?;
     if manifest.format != BACKUP_FORMAT {
-        return Err("not a stemma-flow backup".to_string());
+        return Err(AppError::manifest("not a stemma-flow backup"));
     }
     if manifest.version > BACKUP_VERSION {
-        return Err(format!(
+        return Err(AppError::manifest(format!(
             "backup version {} is newer than this app supports",
             manifest.version
-        ));
+        )));
     }
     if manifest.schema_version > db::schema::SCHEMA_VERSION {
-        return Err(format!(
+        return Err(AppError::manifest(format!(
             "backup schema {} is newer than this app supports",
             manifest.schema_version
-        ));
+        )));
     }
     if manifest.database != DATABASE_ENTRY {
-        return Err("backup database entry is invalid".to_string());
+        return Err(AppError::manifest("backup database entry is invalid"));
     }
 
     let temp_db = work.join(DATABASE_ENTRY);
     copy_entry(&mut zip, DATABASE_ENTRY, &temp_db)?;
     {
-        let conn = db::open_connection(&temp_db).map_err(|error| error.to_string())?;
-        db::init_db(&conn).map_err(|error| error.to_string())?;
-        let check: String = conn
-            .query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .map_err(|error| error.to_string())?;
+        let conn = db::open_connection(&temp_db)?;
+        db::init_db(&conn)?;
+        let check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
         if check != "ok" {
-            return Err("backup database failed its integrity check".to_string());
+            return Err(AppError::archive(
+                "backup database failed its integrity check",
+            ));
         }
-        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-            .map_err(|error| error.to_string())?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     }
 
     let mut targets = BTreeMap::new();
@@ -668,12 +659,16 @@ fn read_backup(
             continue;
         }
         let Some(name) = safe_media_name(archive_path) else {
-            return Err(format!("unsafe media path in backup: {archive_path}"));
+            return Err(AppError::manifest(format!(
+                "unsafe media path in backup: {archive_path}"
+            )));
         };
         if let Some(existing) = target_names.get(&name)
             && existing != archive_path
         {
-            return Err(format!("duplicate media file name in backup: {name}"));
+            return Err(AppError::manifest(format!(
+                "duplicate media file name in backup: {name}"
+            )));
         }
         target_names.insert(name.clone(), archive_path.to_string());
         targets.insert(archive_path.to_string(), name);
@@ -681,17 +676,17 @@ fn read_backup(
 
     let staging_media = work.join("media");
     if !targets.is_empty() {
-        fs::create_dir_all(&staging_media).map_err(|error| error.to_string())?;
+        fs::create_dir_all(&staging_media)?;
         for (archive_path, name) in &targets {
             let target = staging_media.join(name);
             copy_entry(&mut zip, archive_path, &target)?;
         }
-        fs::rename(&staging_media, media_dir).map_err(|error| error.to_string())?;
+        fs::rename(&staging_media, media_dir)?;
     }
 
     let mut restored_paths = BTreeMap::new();
     for (archive_path, name) in &targets {
-        let path = std::path::absolute(media_dir.join(name)).map_err(|error| error.to_string())?;
+        let path = std::path::absolute(media_dir.join(name))?;
         let stored = crate::media_path::store(dest_db.parent(), &path.to_string_lossy());
         for entry in &manifest.media {
             if entry.archive_path.as_deref() == Some(archive_path.as_str()) {
@@ -700,47 +695,47 @@ fn read_backup(
         }
     }
     if !restored_paths.is_empty() {
-        let mut conn = db::open_connection(&temp_db).map_err(|error| error.to_string())?;
-        let tx = conn.transaction().map_err(|error| error.to_string())?;
+        let mut conn = db::open_connection(&temp_db)?;
+        let tx = conn.transaction()?;
         for (id, path) in &restored_paths {
             tx.execute(
                 "UPDATE media SET file_path = ?1 WHERE id = ?2",
                 params![path, id],
-            )
-            .map_err(|error| error.to_string())?;
+            )?;
         }
-        tx.commit().map_err(|error| error.to_string())?;
-        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-            .map_err(|error| error.to_string())?;
+        tx.commit()?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     }
 
     if dest_db.exists() {
         let _ = fs::remove_dir_all(media_dir);
-        return Err(format!(
+        return Err(AppError::validation(format!(
             "restore destination already exists: {}",
             dest_db.display()
-        ));
+        )));
     }
-    fs::rename(&temp_db, dest_db).map_err(|error| error.to_string())?;
+    fs::rename(&temp_db, dest_db)?;
     Ok(RestoreReport {
         media_restored: restored_paths.len(),
         media_missing: manifest.media.iter().filter(|entry| entry.missing).count(),
     })
 }
 
-fn read_manifest(zip: &mut ZipArchive<File>) -> Result<BackupManifest, String> {
+fn read_manifest(zip: &mut ZipArchive<File>) -> Result<BackupManifest, AppError> {
     let mut manifest = String::new();
     zip.by_name(MANIFEST_ENTRY)
-        .map_err(|error| error.to_string())?
-        .read_to_string(&mut manifest)
-        .map_err(|error| error.to_string())?;
-    toml::from_str(&manifest).map_err(|error| format!("invalid backup manifest: {error}"))
+        .map_err(|error| AppError::archive(error.to_string()))?
+        .read_to_string(&mut manifest)?;
+    toml::from_str(&manifest)
+        .map_err(|error| AppError::manifest(format!("invalid backup manifest: {error}")))
 }
 
-fn copy_entry(zip: &mut ZipArchive<File>, name: &str, target: &Path) -> Result<(), String> {
-    let mut entry = zip.by_name(name).map_err(|error| error.to_string())?;
-    let mut file = File::create(target).map_err(|error| error.to_string())?;
-    io::copy(&mut entry, &mut file).map_err(|error| error.to_string())?;
+fn copy_entry(zip: &mut ZipArchive<File>, name: &str, target: &Path) -> Result<(), AppError> {
+    let mut entry = zip
+        .by_name(name)
+        .map_err(|error| AppError::archive(error.to_string()))?;
+    let mut file = File::create(target)?;
+    io::copy(&mut entry, &mut file)?;
     Ok(())
 }
 
@@ -973,7 +968,8 @@ mod tests {
         assert!(entry.missing);
         let error = share_folder(&db_path, &parent, "Tree", "20260101", false)
             .expect_err("existing bundle is not overwritten");
-        assert!(error.contains("already exists"), "{error}");
+        assert!(matches!(error, AppError::Validation(_)));
+        assert!(error.to_string().contains("already exists"), "{error}");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -989,7 +985,8 @@ mod tests {
         fs::write(existing.join("sentinel.txt"), b"keep").expect("sentinel");
         let error = share_folder(&db_path, &parent, "Tree", "20260101", false)
             .expect_err("existing bundle is rejected");
-        assert!(error.contains("already exists"), "{error}");
+        assert!(matches!(error, AppError::Validation(_)));
+        assert!(error.to_string().contains("already exists"), "{error}");
         assert_eq!(
             fs::read(existing.join("sentinel.txt")).expect("sentinel survives"),
             b"keep"
@@ -1348,7 +1345,9 @@ mod tests {
         let bogus = dir.join("bogus.zip");
         fs::write(&bogus, b"not a zip").expect("bogus file");
         let dest = dir.join("restored.db");
-        assert!(restore_backup(&bogus, &dest).is_err());
+        let error = restore_backup(&bogus, &dest).expect_err("bogus archive is rejected");
+        assert!(matches!(error, AppError::Archive(_)));
+        assert!(!error.to_string().is_empty());
 
         let db_path = dir.join("tree.db");
         seed(&db_path);
@@ -1358,9 +1357,41 @@ mod tests {
             restore_backup(&archive, &dest).is_ok(),
             "first restore succeeds"
         );
+        let error =
+            restore_backup(&archive, &dest).expect_err("overwriting an existing database fails");
+        assert!(matches!(error, AppError::Validation(_)));
+        assert!(error.to_string().contains("already exists"), "{error}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_tree_database_is_a_validation_error() {
+        let dir = temp_dir();
+        let error = backup_tree(&dir.join("missing.db"), &dir.join("out.zip"))
+            .expect_err("missing database is rejected");
+        assert!(matches!(error, AppError::Validation(_)));
+        assert!(error.to_string().contains("no tree database at"), "{error}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn malformed_manifest_is_a_manifest_error() {
+        let dir = temp_dir();
+        let archive = dir.join("bad-manifest.zip");
+        let file = File::create(&archive).expect("archive");
+        let mut zip = ZipWriter::new(file);
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file(MANIFEST_ENTRY, deflated)
+            .expect("manifest entry");
+        zip.write_all(b"not valid toml [").expect("manifest bytes");
+        zip.finish().expect("zip finish");
+
+        let error = restore_backup(&archive, &dir.join("restored.db"))
+            .expect_err("malformed manifest is rejected");
+        assert!(matches!(error, AppError::Manifest(_)));
         assert!(
-            restore_backup(&archive, &dest).is_err(),
-            "restore refuses to overwrite an existing database"
+            error.to_string().contains("invalid backup manifest"),
+            "{error}"
         );
         let _ = fs::remove_dir_all(dir);
     }
@@ -1380,7 +1411,8 @@ mod tests {
         };
         write_test_archive(&archive, &manifest, b"not a database");
         let error = restore_backup(&archive, &dir.join("restored.db")).expect_err("newer version");
-        assert!(error.contains("newer"), "{error}");
+        assert!(matches!(error, AppError::Manifest(_)));
+        assert!(error.to_string().contains("newer"), "{error}");
 
         let archive = dir.join("newer-schema.zip");
         let manifest = BackupManifest {
@@ -1394,7 +1426,8 @@ mod tests {
         };
         write_test_archive(&archive, &manifest, b"not a database");
         let error = restore_backup(&archive, &dir.join("restored.db")).expect_err("newer schema");
-        assert!(error.contains("schema"), "{error}");
+        assert!(matches!(error, AppError::Manifest(_)));
+        assert!(error.to_string().contains("schema"), "{error}");
         let _ = fs::remove_dir_all(dir);
     }
 
