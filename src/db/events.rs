@@ -2,6 +2,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::db::{DbError, DbResult};
 use crate::model::date;
 
 /// An event loaded for editing from the place list.
@@ -29,40 +30,43 @@ pub struct PlaceEventDraft {
 }
 
 /// Loads one event with its fact label and place name.
-pub fn load_event(conn: &Connection, event_id: &str) -> Result<Option<PlaceEventRecord>, String> {
-    conn.query_row(
-        "SELECT e.id, e.event_type, COALESCE(ft.label, e.event_type), e.date,
+pub fn load_event(conn: &Connection, event_id: &str) -> DbResult<Option<PlaceEventRecord>> {
+    let record = conn
+        .query_row(
+            "SELECT e.id, e.event_type, COALESCE(ft.label, e.event_type), e.date,
                 e.place_id, pl.name, e.description, e.private,
                 e.person_id, e.family_id
          FROM events e
          LEFT JOIN fact_types ft ON ft.key = e.event_type
          LEFT JOIN places pl ON pl.id = e.place_id
          WHERE e.id = ?1",
-        params![event_id],
-        |row| {
-            Ok(PlaceEventRecord {
-                id: row.get(0)?,
-                event_type: row.get(1)?,
-                event_label: row.get(2)?,
-                date: row.get(3)?,
-                place_id: row.get(4)?,
-                place_name: row.get(5)?,
-                description: row.get(6)?,
-                private: row.get::<_, i64>(7)? != 0,
-                person_id: row.get(8)?,
-                family_id: row.get(9)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(|error| error.to_string())
+            params![event_id],
+            |row| {
+                Ok(PlaceEventRecord {
+                    id: row.get(0)?,
+                    event_type: row.get(1)?,
+                    event_label: row.get(2)?,
+                    date: row.get(3)?,
+                    place_id: row.get(4)?,
+                    place_name: row.get(5)?,
+                    description: row.get(6)?,
+                    private: row.get::<_, i64>(7)? != 0,
+                    person_id: row.get(8)?,
+                    family_id: row.get(9)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(record)
 }
 
 /// Updates the editable event fields; an empty date or description clears it.
-pub fn save_event(conn: &Connection, draft: &PlaceEventDraft) -> Result<(), String> {
+pub fn save_event(conn: &Connection, draft: &PlaceEventDraft) -> DbResult<()> {
     let date = match draft.date.trim() {
         "" => None,
-        text => Some(date::canonicalize(text).map_err(|error| error.to_string())?),
+        text => {
+            Some(date::canonicalize(text).map_err(|error| DbError::validation(error.to_string()))?)
+        }
     };
     let description = draft.description.trim();
     let description = if description.is_empty() {
@@ -70,14 +74,12 @@ pub fn save_event(conn: &Connection, draft: &PlaceEventDraft) -> Result<(), Stri
     } else {
         Some(description)
     };
-    let changed = conn
-        .execute(
-            "UPDATE events SET date = ?1, description = ?2, private = ?3 WHERE id = ?4",
-            params![date, description, draft.private as i64, draft.id],
-        )
-        .map_err(|error| error.to_string())?;
+    let changed = conn.execute(
+        "UPDATE events SET date = ?1, description = ?2, private = ?3 WHERE id = ?4",
+        params![date, description, draft.private as i64, draft.id],
+    )?;
     if changed == 0 {
-        return Err(format!("no event with id {}", draft.id));
+        return Err(DbError::not_found("event", draft.id.clone()));
     }
     Ok(())
 }
@@ -189,7 +191,11 @@ mod tests {
             },
         )
         .expect_err("invalid date is rejected");
-        assert!(!error.is_empty(), "invalid date reports an error");
+        assert!(matches!(error, DbError::Validation(_)));
+        assert!(
+            !error.to_string().is_empty(),
+            "invalid date reports an error"
+        );
 
         let error = save_event(
             &conn,
@@ -201,7 +207,8 @@ mod tests {
             },
         )
         .expect_err("unknown event is rejected");
-        assert!(error.contains("missing"));
+        assert!(matches!(error, DbError::NotFound { .. }));
+        assert!(error.to_string().contains("missing"));
 
         let record = load_event(&conn, "e1")
             .expect("load succeeds")

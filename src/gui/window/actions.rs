@@ -788,7 +788,7 @@ impl TreeWindow {
             Ok(None) => {
                 self.places.error = Some(format!("Event {event_id} no longer exists"));
             }
-            Err(message) => self.places.error = Some(message),
+            Err(error) => self.places.error = Some(super::error_text(&error)),
         }
     }
 
@@ -818,8 +818,8 @@ impl TreeWindow {
                 self.inspector.inspected = None;
                 self.refresh_person_editor_after_event(person_id.as_deref());
             }
-            Err(message) => {
-                editor.error = Some(message);
+            Err(error) => {
+                editor.error = Some(super::error_text(&error));
                 self.event_editor = Some(editor);
             }
         }
@@ -2604,7 +2604,7 @@ impl TreeWindow {
                 self.app.set_selected_person(Some(person_id));
                 self.apply_pending_changes();
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -2615,7 +2615,7 @@ impl TreeWindow {
                 self.app.set_selected_person(Some(person_id));
                 self.apply_pending_changes();
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -2627,7 +2627,7 @@ impl TreeWindow {
                 self.research.groups.loaded = false;
                 self.apply_pending_changes();
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 

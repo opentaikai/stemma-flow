@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::db::facts::{FactTypeRole, load_fact_type};
+use crate::db::{DbError, DbResult};
 
 /// One additional person attached to an event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +62,7 @@ pub fn load_event_context(
     conn: &Connection,
     event_id: &str,
     surname_first: bool,
-) -> Result<Option<EventContext>, String> {
+) -> DbResult<Option<EventContext>> {
     let row = conn
         .query_row(
             "SELECT e.event_type, COALESCE(ft.label, e.event_type), e.date, pl.name,
@@ -118,8 +119,7 @@ pub fn load_event_context(
                 ))
             },
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some((
         event_type,
         event_label,
@@ -160,9 +160,8 @@ pub fn load_event_context(
     let roles = load_fact_type(conn, &event_type)?
         .map(|record| record.roles)
         .unwrap_or_default();
-    let mut stmt = conn
-        .prepare(
-            "SELECT ep.person_id, p.name_prefix, p.given_name, p.middle_name,
+    let mut stmt = conn.prepare(
+        "SELECT ep.person_id, p.name_prefix, p.given_name, p.middle_name,
                     p.surname, p.name_suffix,
                     ep.role_key, COALESCE(r.label, ep.role_key), ep.sort_order
              FROM event_participants ep
@@ -172,8 +171,7 @@ pub fn load_event_context(
              WHERE ep.event_id = ?2
              ORDER BY ep.sort_order, p.surname COLLATE NOCASE,
                       p.given_name COLLATE NOCASE, ep.person_id",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let participants = stmt
         .query_map(params![event_type, event_id], |row| {
             Ok(EventParticipant {
@@ -191,10 +189,8 @@ pub fn load_event_context(
                 role_label: row.get(7)?,
                 sort_order: row.get(8)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(Some(EventContext {
         event_id: event_id.to_string(),
@@ -216,10 +212,10 @@ pub fn save_event_participants(
     conn: &mut Connection,
     event_id: &str,
     participants: &[ParticipantDraft],
-) -> Result<(), String> {
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+) -> DbResult<()> {
+    let tx = super::write_transaction(conn)?;
     let context = load_event_context(&tx, event_id, false)?
-        .ok_or_else(|| format!("no event with id {event_id}"))?;
+        .ok_or_else(|| DbError::not_found("event", event_id))?;
     let roles: std::collections::HashSet<&str> = context
         .roles
         .iter()
@@ -230,16 +226,21 @@ pub fn save_event_participants(
     let mut seen = std::collections::HashSet::new();
     for participant in participants {
         if !seen.insert(participant.person_id.as_str()) {
-            return Err(format!("person {} is listed twice", participant.person_id));
+            return Err(DbError::validation(format!(
+                "person {} is listed twice",
+                participant.person_id
+            )));
         }
         if excluded.contains(participant.person_id.as_str()) {
-            return Err("the event principal cannot be a participant".to_string());
+            return Err(DbError::validation(
+                "the event principal cannot be a participant",
+            ));
         }
         if !roles.contains(participant.role_key.as_str()) {
-            return Err(format!(
+            return Err(DbError::validation(format!(
                 "role {} does not belong to {}",
                 participant.role_key, context.event_type
-            ));
+            )));
         }
         let exists: Option<i64> = tx
             .query_row(
@@ -247,18 +248,16 @@ pub fn save_event_participants(
                 params![participant.person_id],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         if exists.is_none() {
-            return Err(format!("no person with id {}", participant.person_id));
+            return Err(DbError::not_found("person", participant.person_id.clone()));
         }
     }
 
     tx.execute(
         "DELETE FROM event_participants WHERE event_id = ?1",
         params![event_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     for (index, participant) in participants.iter().enumerate() {
         tx.execute(
             "INSERT INTO event_participants (event_id, person_id, role_key, sort_order)
@@ -269,10 +268,10 @@ pub fn save_event_participants(
                 participant.role_key,
                 index as i64
             ],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
-    tx.commit().map_err(|error| error.to_string())
+    tx.commit()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -402,44 +401,41 @@ mod tests {
         let mut conn = connection();
         people(&conn);
         birth_roles(&mut conn);
-        assert!(
-            save_event_participants(
-                &mut conn,
-                "e1",
-                &[ParticipantDraft {
-                    person_id: "p1".to_string(),
-                    role_key: "WITNESS".to_string(),
-                }]
-            )
-            .is_err()
-        );
-        assert!(
-            save_event_participants(
-                &mut conn,
-                "e1",
-                &[
-                    ParticipantDraft {
-                        person_id: "p3".to_string(),
-                        role_key: "WITNESS".to_string(),
-                    },
-                    ParticipantDraft {
-                        person_id: "p3".to_string(),
-                        role_key: "GODPARENT".to_string(),
-                    },
-                ]
-            )
-            .is_err()
-        );
-        assert!(
-            save_event_participants(
-                &mut conn,
-                "e1",
-                &[ParticipantDraft {
+        let error = save_event_participants(
+            &mut conn,
+            "e1",
+            &[ParticipantDraft {
+                person_id: "p1".to_string(),
+                role_key: "WITNESS".to_string(),
+            }],
+        )
+        .expect_err("principal cannot participate");
+        assert!(matches!(error, DbError::Validation(_)));
+        let error = save_event_participants(
+            &mut conn,
+            "e1",
+            &[
+                ParticipantDraft {
                     person_id: "p3".to_string(),
-                    role_key: "MISSING".to_string(),
-                }]
-            )
-            .is_err()
-        );
+                    role_key: "WITNESS".to_string(),
+                },
+                ParticipantDraft {
+                    person_id: "p3".to_string(),
+                    role_key: "GODPARENT".to_string(),
+                },
+            ],
+        )
+        .expect_err("duplicate participant is rejected");
+        assert!(matches!(error, DbError::Validation(_)));
+        let error = save_event_participants(
+            &mut conn,
+            "e1",
+            &[ParticipantDraft {
+                person_id: "p3".to_string(),
+                role_key: "MISSING".to_string(),
+            }],
+        )
+        .expect_err("unknown role is rejected");
+        assert!(matches!(error, DbError::Validation(_)));
     }
 }
