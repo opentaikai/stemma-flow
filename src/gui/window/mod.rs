@@ -3693,7 +3693,10 @@ mod tests {
             .build_pedigree_report(&husband_id, 4, false)
             .expect("pedigree report");
         assert_eq!(pedigree.title, "Pedigree Chart");
-        assert!(pedigree.show_places);
+        assert_eq!(
+            pedigree.layout,
+            crate::report::photo_tree::ChartLayout::Pedigree
+        );
         assert!(!pedigree.include_photos);
         assert_eq!(pedigree.people.len(), 1);
         assert_eq!(pedigree.people[0].number, Some(1));

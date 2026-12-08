@@ -15,7 +15,7 @@ use crate::report::hourglass::{CombinedChartMode, CombinedChartReport, CombinedP
 use crate::report::individual_list::IndividualListReport;
 use crate::report::individual_summary::IndividualSummaryReport;
 use crate::report::kinship::KinshipReport;
-use crate::report::photo_tree::PhotoTreeReport;
+use crate::report::photo_tree::{ChartLayout, PhotoTreeReport};
 use crate::report::relationship::{RelationshipHop, RelationshipReport};
 use crate::report::research_log::ResearchLogReport;
 use crate::report::scrapbook::ScrapbookReport;
@@ -69,8 +69,16 @@ fn photo_tree() -> PhotoTreeReport {
         generations: 4,
         scene: empty_scene(),
         people: Vec::new(),
-        show_places: false,
+        layout: ChartLayout::PhotoTree,
         include_photos: false,
+    }
+}
+
+fn pedigree() -> PhotoTreeReport {
+    PhotoTreeReport {
+        title: text("pedigree"),
+        layout: ChartLayout::Pedigree,
+        ..photo_tree()
     }
 }
 
@@ -335,7 +343,7 @@ fn payloads() -> Vec<(ReportPayload, ReportKind)> {
             ReportKind::Scrapbook,
         ),
         (
-            ReportPayload::Pedigree(Box::new(photo_tree())),
+            ReportPayload::Pedigree(Box::new(pedigree())),
             ReportKind::PedigreeChart,
         ),
         (
