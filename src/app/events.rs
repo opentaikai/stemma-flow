@@ -10,6 +10,8 @@ use crate::db::repositories::{
     self as repository_store, RepositoryDraft, RepositoryRecord, RepositorySummary,
 };
 
+use crate::error::AppError;
+
 use super::{StemmaApp, UiStatus};
 
 impl StemmaApp {
@@ -18,9 +20,13 @@ impl StemmaApp {
         &self,
         event_id: &str,
         surname_first: bool,
-    ) -> Result<Option<EventContext>, String> {
+    ) -> Result<Option<EventContext>, AppError> {
         let conn = self.tree.conn()?;
-        participant_store::load_event_context(&conn, event_id, surname_first)
+        Ok(participant_store::load_event_context(
+            &conn,
+            event_id,
+            surname_first,
+        )?)
     }
 
     /// Replaces an event's participants.
@@ -28,7 +34,7 @@ impl StemmaApp {
         &mut self,
         event_id: &str,
         participants: &[ParticipantDraft],
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         participant_store::save_event_participants(&mut conn, event_id, participants)?;
         drop(conn);
@@ -111,13 +117,13 @@ impl StemmaApp {
     }
 
     /// Loads one event for editing from the place list.
-    pub(crate) fn load_event(&self, id: &str) -> Result<Option<PlaceEventRecord>, String> {
+    pub(crate) fn load_event(&self, id: &str) -> Result<Option<PlaceEventRecord>, AppError> {
         let conn = self.tree.conn()?;
-        event_store::load_event(&conn, id)
+        Ok(event_store::load_event(&conn, id)?)
     }
 
     /// Updates an event's date, description and privacy.
-    pub(crate) fn save_event(&mut self, draft: &PlaceEventDraft) -> Result<(), String> {
+    pub(crate) fn save_event(&mut self, draft: &PlaceEventDraft) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         event_store::save_event(&conn, draft)?;
         drop(conn);

@@ -12,7 +12,7 @@ use super::{StemmaApp, UiStatus};
 
 impl StemmaApp {
     /// Inserts an unlinked person into the active tree.
-    pub(crate) fn add_person(&mut self, details: &PersonDetails) -> Result<String, String> {
+    pub(crate) fn add_person(&mut self, details: &PersonDetails) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let person_id = people::insert_person(&mut conn, details)?;
         drop(conn);
@@ -51,7 +51,7 @@ impl StemmaApp {
     }
 
     /// Removes a person; FK cascades clean up events, citations and links.
-    pub(crate) fn delete_person(&mut self, person_id: &str) -> Result<(), String> {
+    pub(crate) fn delete_person(&mut self, person_id: &str) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         people::delete_person(&mut conn, person_id)?;
         drop(conn);
@@ -177,7 +177,7 @@ impl StemmaApp {
         child_id: &str,
         role: ParentRole,
         details: &PersonDetails,
-    ) -> Result<String, String> {
+    ) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let person_id = people::link_parent(&mut conn, child_id, role, details)?;
         drop(conn);
@@ -194,7 +194,7 @@ impl StemmaApp {
         &mut self,
         person_id: &str,
         details: &PersonDetails,
-    ) -> Result<String, String> {
+    ) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let spouse_id = people::link_spouse(&mut conn, person_id, details)?;
         drop(conn);
@@ -211,7 +211,7 @@ impl StemmaApp {
         &mut self,
         person_id: &str,
         details: &PersonDetails,
-    ) -> Result<String, String> {
+    ) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let child_id = people::link_child(&mut conn, person_id, details)?;
         drop(conn);
@@ -229,7 +229,7 @@ impl StemmaApp {
         child_id: &str,
         parent_id: &str,
         role: ParentRole,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         people::link_existing_parent(&mut conn, child_id, parent_id, role)?;
         drop(conn);
@@ -241,7 +241,7 @@ impl StemmaApp {
         &mut self,
         person_id: &str,
         spouse_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         people::link_existing_spouse(&mut conn, person_id, spouse_id)?;
         drop(conn);
@@ -253,14 +253,14 @@ impl StemmaApp {
         &mut self,
         parent_id: &str,
         child_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         people::link_existing_child(&mut conn, parent_id, child_id)?;
         drop(conn);
         self.finish_link()
     }
 
-    fn finish_link(&mut self) -> Result<(), String> {
+    fn finish_link(&mut self) -> Result<(), AppError> {
         self.tree.mark_tree_changed();
         self.set_status(UiStatus::success("status.linked_existing_person"));
         Ok(())

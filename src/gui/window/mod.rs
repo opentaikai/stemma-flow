@@ -60,13 +60,18 @@ const HINT_TEXT: &str = "Import a GEDCOM file to begin";
 const HINT_COLOR: Color32 = Color32::from_gray(150);
 const RECENT_TREES_KEY: &str = "recent_trees";
 
+/// Converts a typed app error into user-facing text, localizing lock contention.
+pub(super) fn error_text(error: &crate::error::AppError) -> String {
+    if error.is_lock() {
+        crate::i18n::tr("status.database_busy").to_string()
+    } else {
+        error.to_string()
+    }
+}
+
 /// Converts a typed app error into status text, localizing lock contention.
 pub(super) fn error_status(error: crate::error::AppError) -> UiStatus {
-    if error.is_lock() {
-        UiStatus::Error(crate::i18n::tr("status.database_busy").to_string())
-    } else {
-        UiStatus::Error(error.to_string())
-    }
+    UiStatus::Error(error_text(&error))
 }
 
 #[derive(Debug, Clone)]

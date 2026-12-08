@@ -890,7 +890,7 @@ impl TreeWindow {
             Ok(None) => self
                 .app
                 .set_status(UiStatus::Error(format!("no event with id {event_id}"))),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -911,8 +911,8 @@ impl TreeWindow {
                 participants,
             }) => match self.app.save_event_participants(&event_id, &participants) {
                 Ok(()) => self.reload_scene_quiet(),
-                Err(message) => {
-                    form.error = Some(message);
+                Err(error) => {
+                    form.error = Some(super::error_text(&error));
                     self.inspector.pending_participants = Some(form);
                 }
             },
@@ -1283,7 +1283,7 @@ impl TreeWindow {
         };
         match result {
             Ok(_) => self.apply_pending_changes(),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -1302,7 +1302,7 @@ impl TreeWindow {
         };
         match result {
             Ok(()) => self.apply_pending_changes(),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 }
