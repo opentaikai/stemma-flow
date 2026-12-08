@@ -353,7 +353,7 @@ impl<'a> SiteWriter<'a> {
                     &person.id,
                     &person.name,
                     &self.person_pages,
-                    "people/",
+                    "../people/",
                 );
                 body.push_str("</li>");
             }
@@ -439,21 +439,21 @@ impl<'a> SiteWriter<'a> {
                 tr("report.common.parents"),
                 &person.parents,
                 &self.person_pages,
-                "people/",
+                "../people/",
             );
             relative_section(
                 &mut body,
                 tr("report.common.spouses"),
                 &person.spouses,
                 &self.person_pages,
-                "people/",
+                "../people/",
             );
             relative_section(
                 &mut body,
                 tr("report.common.children"),
                 &person.children,
                 &self.person_pages,
-                "people/",
+                "../people/",
             );
             if !person.families.is_empty() {
                 let _ = write!(
