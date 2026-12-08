@@ -1065,7 +1065,7 @@ impl TreeWindow {
                 Err(error) => {
                     let message = error.to_string();
                     self.inspector.audit.error = Some(message.clone());
-                    self.app.set_status(UiStatus::Error(message));
+                    self.app.set_status(super::error_status(error));
                 }
             }
             return;
@@ -1078,7 +1078,7 @@ impl TreeWindow {
                 self.apply_pending_changes();
                 self.reload_person_privacy();
             }
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -1108,7 +1108,7 @@ impl TreeWindow {
             Err(error) => {
                 let message = error.to_string();
                 editor.audit.error = Some(message.clone());
-                self.app.set_status(UiStatus::Error(message));
+                self.app.set_status(super::error_status(error));
             }
         }
     }
@@ -1127,7 +1127,7 @@ impl TreeWindow {
             Err(error) => {
                 let message = error.to_string();
                 editor.audit.error = Some(message.clone());
-                self.app.set_status(UiStatus::Error(message));
+                self.app.set_status(super::error_status(error));
             }
         }
     }
@@ -1157,7 +1157,7 @@ impl TreeWindow {
             Err(error) => {
                 let message = error.to_string();
                 editor.audit.error = Some(message.clone());
-                self.app.set_status(UiStatus::Error(message));
+                self.app.set_status(super::error_status(error));
             }
         }
     }
@@ -1184,7 +1184,7 @@ impl TreeWindow {
             Err(error) => {
                 let message = error.to_string();
                 self.inspector.audit.error = Some(message.clone());
-                self.app.set_status(UiStatus::Error(message));
+                self.app.set_status(super::error_status(error));
             }
         }
     }
@@ -1215,7 +1215,7 @@ impl TreeWindow {
             Err(error) => {
                 let message = error.to_string();
                 self.inspector.audit.error = Some(message.clone());
-                self.app.set_status(UiStatus::Error(message));
+                self.app.set_status(super::error_status(error));
             }
         }
     }
