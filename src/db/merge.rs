@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::db::people::{self, PersonDetails};
+use crate::db::{DbError, DbResult};
 
 /// One person as shown in the merge comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,18 +92,14 @@ pub struct MergeReport {
 }
 
 /// Loads both profiles and their related-record counts.
-pub fn preview_merge(
-    conn: &Connection,
-    keep_id: &str,
-    merge_id: &str,
-) -> Result<MergePreview, String> {
+pub fn preview_merge(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<MergePreview> {
     if keep_id == merge_id {
-        return Err(MergeBlocker::SamePerson.message().to_string());
+        return Err(DbError::validation(MergeBlocker::SamePerson.message()));
     }
     let keep =
-        load_merge_person(conn, keep_id)?.ok_or_else(|| format!("no person with id {keep_id}"))?;
-    let merge = load_merge_person(conn, merge_id)?
-        .ok_or_else(|| format!("no person with id {merge_id}"))?;
+        load_merge_person(conn, keep_id)?.ok_or_else(|| DbError::not_found("person", keep_id))?;
+    let merge =
+        load_merge_person(conn, merge_id)?.ok_or_else(|| DbError::not_found("person", merge_id))?;
     let family_impact = FamilyImpact {
         spouse_families: keep
             .counts
@@ -124,26 +121,26 @@ pub fn preview_merge(
 }
 
 /// Merges `merge_id` into `keep_id` in one transaction.
-pub fn merge_people(conn: &mut Connection, draft: &MergeDraft) -> Result<MergeReport, String> {
+pub fn merge_people(conn: &mut Connection, draft: &MergeDraft) -> DbResult<MergeReport> {
     if draft.keep_id == draft.merge_id {
-        return Err(MergeBlocker::SamePerson.message().to_string());
+        return Err(DbError::validation(MergeBlocker::SamePerson.message()));
     }
     let mut report = MergeReport::default();
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn)?;
     if !person_exists(&tx, &draft.keep_id)? {
-        return Err(format!("no person with id {}", draft.keep_id));
+        return Err(DbError::not_found("person", draft.keep_id.clone()));
     }
     if !person_exists(&tx, &draft.merge_id)? {
-        return Err(format!("no person with id {}", draft.merge_id));
+        return Err(DbError::not_found("person", draft.merge_id.clone()));
     }
     if let Some(blocked) = direct_blocker(&tx, &draft.keep_id, &draft.merge_id)? {
-        return Err(blocked.message().to_string());
+        return Err(DbError::validation(blocked.message()));
     }
     let details = people::normalize_named(&draft.details)?;
     let keep_original = people::load_person_details(&tx, &draft.keep_id)?
-        .ok_or_else(|| format!("no person with id {}", draft.keep_id))?;
+        .ok_or_else(|| DbError::not_found("person", draft.keep_id.clone()))?;
     let merge_original = people::load_person_details(&tx, &draft.merge_id)?
-        .ok_or_else(|| format!("no person with id {}", draft.merge_id))?;
+        .ok_or_else(|| DbError::not_found("person", draft.merge_id.clone()))?;
 
     tx.execute(
         "UPDATE people
@@ -163,8 +160,7 @@ pub fn merge_people(conn: &mut Connection, draft: &MergeDraft) -> Result<MergeRe
             draft.living_override.map(|value| if value { 1 } else { 0 }),
             draft.keep_id,
         ],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     report.events_moved += merge_vital(
         &tx,
@@ -209,33 +205,29 @@ pub fn merge_people(conn: &mut Connection, draft: &MergeDraft) -> Result<MergeRe
         "UPDATE tree_settings SET value = ?1
          WHERE key = 'root_person_id' AND value = ?2",
         params![draft.keep_id, draft.merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
-    let deleted = tx
-        .execute("DELETE FROM people WHERE id = ?1", params![draft.merge_id])
-        .map_err(|error| error.to_string())?;
+    let deleted = tx.execute("DELETE FROM people WHERE id = ?1", params![draft.merge_id])?;
     if deleted == 0 {
-        return Err(format!("no person with id {}", draft.merge_id));
+        return Err(DbError::not_found("person", draft.merge_id.clone()));
     }
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(report)
 }
 
-fn load_merge_person(conn: &Connection, person_id: &str) -> Result<Option<MergePerson>, String> {
+fn load_merge_person(conn: &Connection, person_id: &str) -> DbResult<Option<MergePerson>> {
     let flags: Option<(i64, Option<i64>)> = conn
         .query_row(
             "SELECT private, living_override FROM people WHERE id = ?1",
             params![person_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some((private, living_override)) = flags else {
         return Ok(None);
     };
     let details = people::load_person_details(conn, person_id)?
-        .ok_or_else(|| format!("no person with id {person_id}"))?;
+        .ok_or_else(|| DbError::not_found("person", person_id))?;
     let counts = MergeCounts {
         alternate_names: count(
             conn,
@@ -292,12 +284,12 @@ fn load_merge_person(conn: &Connection, person_id: &str) -> Result<Option<MergeP
     }))
 }
 
-fn count(conn: &Connection, sql: &str, person_id: &str) -> Result<i64, String> {
+fn count(conn: &Connection, sql: &str, person_id: &str) -> DbResult<i64> {
     conn.query_row(sql, params![person_id], |row| row.get(0))
-        .map_err(|error| error.to_string())
+        .map_err(DbError::from)
 }
 
-fn person_exists(conn: &Connection, person_id: &str) -> Result<bool, String> {
+fn person_exists(conn: &Connection, person_id: &str) -> DbResult<bool> {
     conn.query_row(
         "SELECT 1 FROM people WHERE id = ?1",
         params![person_id],
@@ -305,14 +297,14 @@ fn person_exists(conn: &Connection, person_id: &str) -> Result<bool, String> {
     )
     .optional()
     .map(|found| found.is_some())
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 fn direct_blocker(
     conn: &Connection,
     keep_id: &str,
     merge_id: &str,
-) -> Result<Option<MergeBlocker>, String> {
+) -> DbResult<Option<MergeBlocker>> {
     let parent_child: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM family_children fc
@@ -323,8 +315,7 @@ fn direct_blocker(
             params![keep_id, merge_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if parent_child.is_some() {
         return Ok(Some(MergeBlocker::DirectParentChild));
     }
@@ -337,8 +328,7 @@ fn direct_blocker(
             params![keep_id, merge_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     Ok(spouses.map(|_| MergeBlocker::Spouses))
 }
 
@@ -351,7 +341,7 @@ struct FamilyRow {
     wife_id: Option<String>,
 }
 
-fn load_family(conn: &Connection, family_id: &str) -> Result<FamilyRow, String> {
+fn load_family(conn: &Connection, family_id: &str) -> DbResult<FamilyRow> {
     conn.query_row(
         "SELECT id, husband_id, wife_id FROM families WHERE id = ?1",
         params![family_id],
@@ -363,7 +353,7 @@ fn load_family(conn: &Connection, family_id: &str) -> Result<FamilyRow, String> 
             })
         },
     )
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 fn merge_vital(
@@ -373,7 +363,7 @@ fn merge_vital(
     event_type: &str,
     date: Option<&str>,
     place: Option<&str>,
-) -> Result<usize, String> {
+) -> DbResult<usize> {
     let keep_events = person_events_of_type(conn, keep_id, event_type)?;
     let merge_events = person_events_of_type(conn, merge_id, event_type)?;
     let mut moved = 0;
@@ -383,8 +373,7 @@ fn merge_vital(
         conn.execute(
             "UPDATE events SET person_id = ?1 WHERE id = ?2",
             params![keep_id, first],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
         moved += 1;
         Some(first)
     } else {
@@ -399,21 +388,19 @@ fn merge_vital(
             merge_event_links(conn, canonical, event_id)?;
             moved += 1;
         }
-        let place_id = people::resolve_place(conn, place).map_err(|error| error.to_string())?;
+        let place_id = people::resolve_place(conn, place)?;
         conn.execute(
             "UPDATE events SET date = ?1, place_id = ?2 WHERE id = ?3",
             params![date, place_id.as_deref(), canonical],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     } else if date.is_some() || place.is_some() {
         let event_id = Uuid::new_v4().to_string();
-        let place_id = people::resolve_place(conn, place).map_err(|error| error.to_string())?;
+        let place_id = people::resolve_place(conn, place)?;
         conn.execute(
             "INSERT INTO events (id, event_type, date, place_id, person_id)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![event_id, event_type, date, place_id.as_deref(), keep_id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
         moved += 1;
     }
     Ok(moved)
@@ -423,23 +410,19 @@ fn person_events_of_type(
     conn: &Connection,
     person_id: &str,
     event_type: &str,
-) -> Result<Vec<String>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id FROM events
+) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM events
              WHERE person_id = ?1 AND event_type = ?2
              ORDER BY rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
-        .query_map(params![person_id, event_type], |row| row.get(0))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<String>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map(params![person_id, event_type], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(rows)
 }
 
-fn move_other_events(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<usize, String> {
+fn move_other_events(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<usize> {
     let events = event_rows_for_person(conn, merge_id)?;
     let mut moved = 0;
     for event in events {
@@ -461,16 +444,14 @@ fn move_other_events(conn: &Connection, keep_id: &str, merge_id: &str) -> Result
                 ],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         match existing {
             Some(existing) => merge_event_links(conn, &existing, &event.id)?,
             None => {
                 conn.execute(
                     "UPDATE events SET person_id = ?1 WHERE id = ?2",
                     params![keep_id, event.id],
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
             }
         }
         moved += 1;
@@ -487,13 +468,11 @@ struct EventRow {
     description: Option<String>,
 }
 
-fn event_rows_for_person(conn: &Connection, person_id: &str) -> Result<Vec<EventRow>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, event_type, date, place_id, description
+fn event_rows_for_person(conn: &Connection, person_id: &str) -> DbResult<Vec<EventRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, event_type, date, place_id, description
              FROM events WHERE person_id = ?1 ORDER BY rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![person_id], |row| {
             Ok(EventRow {
@@ -503,65 +482,51 @@ fn event_rows_for_person(conn: &Connection, person_id: &str) -> Result<Vec<Event
                 place_id: row.get(3)?,
                 description: row.get(4)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Moves every link from `discard_event` onto `keep_event`, then deletes it.
-fn merge_event_links(
-    conn: &Connection,
-    keep_event: &str,
-    discard_event: &str,
-) -> Result<(), String> {
+fn merge_event_links(conn: &Connection, keep_event: &str, discard_event: &str) -> DbResult<()> {
     conn.execute(
         "UPDATE citations SET event_id = ?1 WHERE event_id = ?2",
         params![keep_event, discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "INSERT OR IGNORE INTO citation_links (citation_id, event_id)
          SELECT citation_id, ?1 FROM citation_links WHERE event_id = ?2",
         params![keep_event, discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM citation_links WHERE event_id = ?1",
         params![discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     conn.execute(
         "DELETE FROM media_links WHERE event_id = ?1 AND media_id IN
              (SELECT media_id FROM media_links WHERE event_id = ?2)",
         params![discard_event, keep_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "UPDATE media_links SET event_id = ?1 WHERE event_id = ?2",
         params![keep_event, discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     conn.execute(
         "DELETE FROM task_links WHERE event_id = ?1 AND task_id IN
              (SELECT task_id FROM task_links WHERE event_id = ?2)",
         params![discard_event, keep_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "UPDATE task_links SET event_id = ?1 WHERE event_id = ?2",
         params![keep_event, discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     conn.execute(
         "UPDATE notes SET event_id = ?1 WHERE event_id = ?2",
         params![keep_event, discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     conn.execute(
         "INSERT OR IGNORE INTO event_associations
@@ -569,13 +534,11 @@ fn merge_event_links(
          SELECT id, ?1, associate_id, relationship, created_at, updated_at
          FROM event_associations WHERE event_id = ?2",
         params![keep_event, discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM event_associations WHERE event_id = ?1",
         params![discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     conn.execute(
         "INSERT OR IGNORE INTO event_participants
@@ -583,20 +546,17 @@ fn merge_event_links(
          SELECT ?1, person_id, role_key, sort_order
          FROM event_participants WHERE event_id = ?2",
         params![keep_event, discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM event_participants WHERE event_id = ?1",
         params![discard_event],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
-    conn.execute("DELETE FROM events WHERE id = ?1", params![discard_event])
-        .map_err(|error| error.to_string())?;
+    conn.execute("DELETE FROM events WHERE id = ?1", params![discard_event])?;
     Ok(())
 }
 
-fn merge_families(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<usize, String> {
+fn merge_families(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<usize> {
     let mut merged = 0;
     let families = families_with_spouse(conn, merge_id)?;
     for family in families {
@@ -621,8 +581,7 @@ fn merge_families(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<us
         conn.execute(
             "UPDATE families SET husband_id = ?1, wife_id = ?2 WHERE id = ?3",
             params![husband_id, wife_id, family.id],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
 
     merged += consolidate_duplicate_families(conn, keep_id, FamilyRole::Spouse)?;
@@ -635,15 +594,13 @@ fn merge_families(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<us
                 params![family_id, keep_id],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         if already_child.is_none() {
             conn.execute(
                 "UPDATE family_children SET child_id = ?1
                  WHERE family_id = ?2 AND child_id = ?3",
                 params![keep_id, family_id, merge_id],
-            )
-            .map_err(|error| error.to_string())?;
+            )?;
         }
     }
 
@@ -656,8 +613,7 @@ fn merge_families(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<us
                SELECT 1 FROM family_children WHERE family_id = families.id
            )",
         [],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(merged)
 }
 
@@ -667,13 +623,11 @@ enum FamilyRole {
     Child,
 }
 
-fn families_with_spouse(conn: &Connection, person_id: &str) -> Result<Vec<FamilyRow>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, husband_id, wife_id FROM families
+fn families_with_spouse(conn: &Connection, person_id: &str) -> DbResult<Vec<FamilyRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, husband_id, wife_id FROM families
              WHERE husband_id = ?1 OR wife_id = ?1 ORDER BY rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![person_id], |row| {
             Ok(FamilyRow {
@@ -681,25 +635,19 @@ fn families_with_spouse(conn: &Connection, person_id: &str) -> Result<Vec<Family
                 husband_id: row.get(1)?,
                 wife_id: row.get(2)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-fn child_families(conn: &Connection, person_id: &str) -> Result<Vec<String>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT family_id FROM family_children
+fn child_families(conn: &Connection, person_id: &str) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT family_id FROM family_children
              WHERE child_id = ?1 ORDER BY rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
-        .query_map(params![person_id], |row| row.get(0))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<String>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map(params![person_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(rows)
 }
 
@@ -707,7 +655,7 @@ fn consolidate_duplicate_families(
     conn: &Connection,
     person_id: &str,
     role: FamilyRole,
-) -> Result<usize, String> {
+) -> DbResult<usize> {
     let families = match role {
         FamilyRole::Spouse => families_with_spouse(conn, person_id)?,
         FamilyRole::Child => {
@@ -745,18 +693,16 @@ fn consolidate_duplicate_families(
     Ok(merged)
 }
 
-fn merge_family(conn: &Connection, keep_id: &str, discard_id: &str) -> Result<(), String> {
+fn merge_family(conn: &Connection, keep_id: &str, discard_id: &str) -> DbResult<()> {
     conn.execute(
         "INSERT OR IGNORE INTO family_children (family_id, child_id)
          SELECT ?1, child_id FROM family_children WHERE family_id = ?2",
         params![keep_id, discard_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM family_children WHERE family_id = ?1",
         params![discard_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     let events = family_events(conn, discard_id)?;
     for event in events {
@@ -775,16 +721,14 @@ fn merge_family(conn: &Connection, keep_id: &str, discard_id: &str) -> Result<()
                 ],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         match existing {
             Some(existing) => merge_event_links(conn, &existing, &event.id)?,
             None => {
                 conn.execute(
                     "UPDATE events SET family_id = ?1 WHERE id = ?2",
                     params![keep_id, event.id],
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
             }
         }
     }
@@ -792,45 +736,37 @@ fn merge_family(conn: &Connection, keep_id: &str, discard_id: &str) -> Result<()
     conn.execute(
         "UPDATE notes SET family_id = ?1 WHERE family_id = ?2",
         params![keep_id, discard_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     conn.execute(
         "DELETE FROM media_links WHERE family_id = ?1 AND media_id IN
              (SELECT media_id FROM media_links WHERE family_id = ?2)",
         params![discard_id, keep_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "UPDATE media_links SET family_id = ?1 WHERE family_id = ?2",
         params![keep_id, discard_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     conn.execute(
         "DELETE FROM task_links WHERE family_id = ?1 AND task_id IN
              (SELECT task_id FROM task_links WHERE family_id = ?2)",
         params![discard_id, keep_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "UPDATE task_links SET family_id = ?1 WHERE family_id = ?2",
         params![keep_id, discard_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
-    conn.execute("DELETE FROM families WHERE id = ?1", params![discard_id])
-        .map_err(|error| error.to_string())?;
+    conn.execute("DELETE FROM families WHERE id = ?1", params![discard_id])?;
     Ok(())
 }
 
-fn family_events(conn: &Connection, family_id: &str) -> Result<Vec<EventRow>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, event_type, date, place_id, description
+fn family_events(conn: &Connection, family_id: &str) -> DbResult<Vec<EventRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, event_type, date, place_id, description
              FROM events WHERE family_id = ?1 ORDER BY rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![family_id], |row| {
             Ok(EventRow {
@@ -840,30 +776,22 @@ fn family_events(conn: &Connection, family_id: &str) -> Result<Vec<EventRow>, St
                 place_id: row.get(3)?,
                 description: row.get(4)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-fn moved_count(
-    conn: &Connection,
-    sql: &str,
-    keep_id: &str,
-    merge_id: &str,
-) -> Result<usize, String> {
+fn moved_count(conn: &Connection, sql: &str, keep_id: &str, merge_id: &str) -> DbResult<usize> {
     conn.execute(sql, params![keep_id, merge_id])
-        .map_err(|error| error.to_string())
+        .map_err(DbError::from)
 }
 
-fn move_media_links(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<usize, String> {
+fn move_media_links(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<usize> {
     conn.execute(
         "DELETE FROM media_links WHERE person_id = ?1 AND media_id IN
              (SELECT media_id FROM media_links WHERE person_id = ?2)",
         params![merge_id, keep_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     moved_count(
         conn,
         "UPDATE media_links SET person_id = ?1 WHERE person_id = ?2",
@@ -872,13 +800,12 @@ fn move_media_links(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<
     )
 }
 
-fn move_task_links(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<usize, String> {
+fn move_task_links(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<usize> {
     conn.execute(
         "DELETE FROM task_links WHERE person_id = ?1 AND task_id IN
              (SELECT task_id FROM task_links WHERE person_id = ?2)",
         params![merge_id, keep_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     moved_count(
         conn,
         "UPDATE task_links SET person_id = ?1 WHERE person_id = ?2",
@@ -887,37 +814,31 @@ fn move_task_links(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<u
     )
 }
 
-fn move_groups(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<usize, String> {
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM group_members WHERE person_id = ?1",
-            params![merge_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+fn move_groups(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<usize> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM group_members WHERE person_id = ?1",
+        params![merge_id],
+        |row| row.get(0),
+    )?;
     conn.execute(
         "INSERT OR IGNORE INTO group_members (group_id, person_id)
          SELECT group_id, ?1 FROM group_members WHERE person_id = ?2",
         params![keep_id, merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM group_members WHERE person_id = ?1",
         params![merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(count as usize)
 }
 
-fn move_associations(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<usize, String> {
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM associations
+fn move_associations(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<usize> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM associations
              WHERE person_id = ?1 OR associate_id = ?1",
-            params![merge_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+        params![merge_id],
+        |row| row.get(0),
+    )?;
     conn.execute(
         "INSERT OR IGNORE INTO associations
          (id, person_id, associate_id, relationship, created_at, updated_at)
@@ -930,17 +851,15 @@ fn move_associations(conn: &Connection, keep_id: &str, merge_id: &str) -> Result
            AND (CASE WHEN person_id = ?2 THEN ?1 ELSE person_id END)
             <> (CASE WHEN associate_id = ?2 THEN ?1 ELSE associate_id END)",
         params![keep_id, merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM associations WHERE person_id = ?1 OR associate_id = ?1",
         params![merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(count as usize)
 }
 
-fn move_event_associations(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<(), String> {
+fn move_event_associations(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<()> {
     conn.execute(
         "INSERT OR IGNORE INTO event_associations
          (id, event_id, associate_id, relationship, created_at, updated_at)
@@ -948,48 +867,42 @@ fn move_event_associations(conn: &Connection, keep_id: &str, merge_id: &str) -> 
                 created_at, updated_at
          FROM event_associations WHERE associate_id = ?2",
         params![keep_id, merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM event_associations WHERE associate_id = ?1",
         params![merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM event_associations
          WHERE associate_id = ?1 AND event_id IN
              (SELECT id FROM events WHERE person_id = ?1)",
         params![keep_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
-fn move_event_participants(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<(), String> {
+fn move_event_participants(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<()> {
     conn.execute(
         "INSERT OR IGNORE INTO event_participants
          (event_id, person_id, role_key, sort_order)
          SELECT event_id, ?1, role_key, sort_order
          FROM event_participants WHERE person_id = ?2",
         params![keep_id, merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM event_participants WHERE person_id = ?1",
         params![merge_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     conn.execute(
         "DELETE FROM event_participants
          WHERE person_id = ?1 AND event_id IN
              (SELECT id FROM events WHERE person_id = ?1)",
         params![keep_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
-fn move_alternate_names(conn: &Connection, keep_id: &str, merge_id: &str) -> Result<usize, String> {
+fn move_alternate_names(conn: &Connection, keep_id: &str, merge_id: &str) -> DbResult<usize> {
     let moved = moved_count(
         conn,
         "UPDATE alternate_names SET person_id = ?1 WHERE person_id = ?2",
@@ -1005,8 +918,7 @@ fn move_alternate_names(conn: &Connection, keep_id: &str, merge_id: &str) -> Res
                       surname, suffix, nickname
          )",
         params![keep_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(moved)
 }
 
@@ -1015,7 +927,7 @@ fn add_primary_as_alternate(
     person_id: &str,
     original: &PersonDetails,
     final_details: &PersonDetails,
-) -> Result<(), String> {
+) -> DbResult<()> {
     let original_name = crate::model::name::full_name(
         &original.name_prefix,
         &original.given_name,
@@ -1051,19 +963,16 @@ fn add_primary_as_alternate(
             ],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if exists.is_some() {
         return Ok(());
     }
-    let sort_order: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM alternate_names
+    let sort_order: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM alternate_names
              WHERE person_id = ?1",
-            params![person_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+        params![person_id],
+        |row| row.get(0),
+    )?;
     conn.execute(
         "INSERT INTO alternate_names
          (id, person_id, name_type, prefix, given_name, middle_name,
@@ -1080,8 +989,7 @@ fn add_primary_as_alternate(
             original.nickname,
             sort_order,
         ],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(())
 }
 
@@ -1194,8 +1102,14 @@ mod tests {
         assert_eq!(preview.merge.counts.parent_families, 1);
         assert_eq!(preview.blocked, None);
 
-        assert!(preview_merge(&conn, "keep", "keep").is_err());
-        assert!(preview_merge(&conn, "keep", "missing").is_err());
+        assert!(matches!(
+            preview_merge(&conn, "keep", "keep"),
+            Err(DbError::Validation(_))
+        ));
+        assert!(matches!(
+            preview_merge(&conn, "keep", "missing"),
+            Err(DbError::NotFound { .. })
+        ));
 
         family(&conn, "f4", Some("keep"), Some("merge"));
         assert_eq!(
@@ -1223,7 +1137,8 @@ mod tests {
         let mut conn = conn;
         let error = merge_people(&mut conn, &draft("parent", "child"))
             .expect_err("direct relation rejected");
-        assert!(error.contains("parent and child"), "{error}");
+        assert!(matches!(error, DbError::Validation(_)));
+        assert!(error.to_string().contains("parent and child"), "{error}");
     }
 
     #[test]
@@ -1754,7 +1669,8 @@ mod tests {
             },
         )
         .expect_err("invalid details rejected");
-        assert!(!error.is_empty());
+        assert!(matches!(error, DbError::Validation(_)));
+        assert!(!error.to_string().is_empty());
         assert_eq!(
             count_for(&conn, "SELECT COUNT(*) FROM people WHERE id = ?1", "merge"),
             1,
