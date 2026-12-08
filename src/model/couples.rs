@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::db::{FamilyTree, MarriageInfo};
+use crate::db::{FamilyTree, MarriageInfo, Person};
 use crate::model::name::format_name;
 
 /// One family displayed as a couple row.
@@ -25,11 +25,13 @@ pub fn couples(
     marriages: &HashMap<String, MarriageInfo>,
     surname_first: bool,
 ) -> Vec<Couple> {
+    let people: HashMap<&str, &Person> = tree
+        .people
+        .iter()
+        .map(|person| (person.id.as_str(), person))
+        .collect();
     let person_name = |id: Option<&str>| {
-        let Some(id) = id else {
-            return String::new();
-        };
-        let Some(person) = tree.people.iter().find(|person| person.id == id) else {
+        let Some(person) = id.and_then(|id| people.get(id).copied()) else {
             return String::new();
         };
         let name = format_name(
