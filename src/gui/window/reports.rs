@@ -219,7 +219,7 @@ impl TreeWindow {
             generations,
             scene,
             people,
-            show_places: false,
+            layout: crate::report::photo_tree::ChartLayout::PhotoTree,
             include_photos: true,
         })
     }
@@ -390,7 +390,7 @@ impl TreeWindow {
             generations,
             scene,
             people,
-            show_places: true,
+            layout: crate::report::photo_tree::ChartLayout::Pedigree,
             include_photos,
         })
     }

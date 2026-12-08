@@ -88,7 +88,7 @@ mod tests {
                 death_place: "Bath".to_string(),
                 photo: None,
             }],
-            show_places: true,
+            layout: photo_tree::ChartLayout::Pedigree,
             include_photos: false,
         }
     }

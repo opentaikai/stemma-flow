@@ -1,4 +1,4 @@
-//! Printable ancestor photo chart.
+//! Shared printable ancestor chart renderer for photo trees and pedigrees.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,14 @@ use crate::gui::layout::TreeScene;
 use crate::report::html::{escape_html, image_data_uri};
 use crate::report::text::truncate;
 
-/// One person in the photo tree.
+/// Which ancestor chart layout the shared renderer should produce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChartLayout {
+    PhotoTree,
+    Pedigree,
+}
+
+/// One person in the chart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhotoTreePerson {
     pub person_id: String,
@@ -20,7 +27,7 @@ pub struct PhotoTreePerson {
     pub photo: Option<PathBuf>,
 }
 
-/// Everything needed to render an ancestor photo chart.
+/// Everything needed to render an ancestor chart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PhotoTreeReport {
     pub title: String,
@@ -30,7 +37,7 @@ pub struct PhotoTreeReport {
     pub generations: usize,
     pub scene: TreeScene,
     pub people: Vec<PhotoTreePerson>,
-    pub show_places: bool,
+    pub layout: ChartLayout,
     pub include_photos: bool,
 }
 
@@ -132,8 +139,10 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         let h = node.bounds.height();
         // Pedigree charts use a taller card for a second name line and keep
         // it centred on the original 56-unit node footprint.
-        let pedigree = report.show_places;
-        let card_h = if pedigree { PEDIGREE_CARD_HEIGHT } else { h };
+        let card_h = match report.layout {
+            ChartLayout::Pedigree => PEDIGREE_CARD_HEIGHT,
+            ChartLayout::PhotoTree => h,
+        };
         let card_y = y - (card_h - h) * 0.5;
         let number = person.and_then(|person| person.number);
         let mut tooltip = person
@@ -172,13 +181,14 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
         };
         // Pedigree charts prioritise text: only reserve the portrait cell
         // when a real photo exists. The photo tree keeps its initials.
-        let show_photo = report.include_photos && (photo_uri.is_some() || !report.show_places);
-        let photo_size = if pedigree {
-            (card_h - 16.0).clamp(20.0, 40.0)
-        } else if photo_uri.is_some() {
-            (card_h - 16.0).clamp(20.0, PHOTO_CELL)
-        } else {
-            (card_h - 20.0).clamp(20.0, INITIAL_CELL)
+        let show_photo = report.include_photos
+            && (photo_uri.is_some() || report.layout == ChartLayout::PhotoTree);
+        let photo_size = match report.layout {
+            ChartLayout::Pedigree => (card_h - 16.0).clamp(20.0, 40.0),
+            ChartLayout::PhotoTree if photo_uri.is_some() => {
+                (card_h - 16.0).clamp(20.0, PHOTO_CELL)
+            }
+            ChartLayout::PhotoTree => (card_h - 20.0).clamp(20.0, INITIAL_CELL),
         };
         let photo_x = x + 8.0;
         let photo_y = card_y + (card_h - photo_size) * 0.5;
@@ -229,14 +239,13 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
             .map(|person| person.name.as_str())
             .unwrap_or(node.display_name.as_str());
         let names = wrap_name(raw_name, name_width);
-        let (name_y, line_height) = if pedigree {
-            (card_y + 16.0, NAME_LINE_HEIGHT)
-        } else {
-            match names.len() {
+        let (name_y, line_height) = match report.layout {
+            ChartLayout::Pedigree => (card_y + 16.0, NAME_LINE_HEIGHT),
+            ChartLayout::PhotoTree => match names.len() {
                 0 | 1 => (card_y + 26.0, PHOTO_NAME_LINE_HEIGHT),
                 2 => (card_y + 20.0, PHOTO_NAME_LINE_HEIGHT),
                 _ => (card_y + 14.0, PHOTO_NAME_LINE_HEIGHT),
-            }
+            },
         };
         for (line, name) in names.iter().enumerate() {
             let baseline = name_y + line as f32 * line_height;
@@ -247,40 +256,43 @@ pub fn render_html(report: &PhotoTreeReport) -> String {
             );
         }
         if let Some(person) = person {
-            if report.show_places {
-                let birth =
-                    fitted_event_line("b.", &person.birth, &person.birth_place, detail_width);
-                let death =
-                    fitted_event_line("d.", &person.death, &person.death_place, detail_width);
-                if !birth.is_empty() {
-                    let _ = write!(
-                        html,
-                        "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        card_y + 53.0,
-                        escape_html(&fit_text(&birth, detail_width, DATE_FONT_SIZE))
-                    );
+            match report.layout {
+                ChartLayout::Pedigree => {
+                    let birth =
+                        fitted_event_line("b.", &person.birth, &person.birth_place, detail_width);
+                    let death =
+                        fitted_event_line("d.", &person.death, &person.death_place, detail_width);
+                    if !birth.is_empty() {
+                        let _ = write!(
+                            html,
+                            "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
+                            card_y + 53.0,
+                            escape_html(&fit_text(&birth, detail_width, DATE_FONT_SIZE))
+                        );
+                    }
+                    if !death.is_empty() {
+                        let _ = write!(
+                            html,
+                            "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
+                            card_y + 65.0,
+                            escape_html(&fit_text(&death, detail_width, DATE_FONT_SIZE))
+                        );
+                    }
                 }
-                if !death.is_empty() {
-                    let _ = write!(
-                        html,
-                        "<text x=\"{text_x:.1}\" y=\"{:.1}\" class=\"dates\">{}</text>",
-                        card_y + 65.0,
-                        escape_html(&fit_text(&death, detail_width, DATE_FONT_SIZE))
-                    );
-                }
-            } else {
-                let dates = dates(&person.birth, &person.death);
-                if !dates.is_empty() {
-                    let dates_y = match names.len() {
-                        0 | 1 => card_y + 52.0,
-                        2 => card_y + 60.0,
-                        _ => card_y + 74.0,
-                    };
-                    let _ = write!(
-                        html,
-                        "<text x=\"{text_x:.1}\" y=\"{dates_y:.1}\" class=\"dates\">{}</text>",
-                        escape_html(&fit_text(&dates, detail_width, DATE_FONT_SIZE))
-                    );
+                ChartLayout::PhotoTree => {
+                    let dates = dates(&person.birth, &person.death);
+                    if !dates.is_empty() {
+                        let dates_y = match names.len() {
+                            0 | 1 => card_y + 52.0,
+                            2 => card_y + 60.0,
+                            _ => card_y + 74.0,
+                        };
+                        let _ = write!(
+                            html,
+                            "<text x=\"{text_x:.1}\" y=\"{dates_y:.1}\" class=\"dates\">{}</text>",
+                            escape_html(&fit_text(&dates, detail_width, DATE_FONT_SIZE))
+                        );
+                    }
                 }
             }
         }
@@ -584,7 +596,7 @@ mod tests {
                 death_place: String::new(),
                 photo: Some(path),
             }],
-            show_places: false,
+            layout: ChartLayout::PhotoTree,
             include_photos: true,
         }
     }
@@ -695,7 +707,7 @@ mod tests {
         let mut report = report();
         report.people[0].name = "Александра Напиловская".to_string();
         report.people[0].birth_place = "Очень длинное название места рождения".to_string();
-        report.show_places = true;
+        report.layout = ChartLayout::Pedigree;
         report.include_photos = false;
         let html = render_html(&report);
         assert!(html.contains("clip-path=\"url(#text-0)\""), "{html}");
@@ -721,7 +733,7 @@ mod tests {
         let mut report = report();
         report.people[0].birth_place = "Bath".to_string();
         report.people[0].death_place = "London".to_string();
-        report.show_places = true;
+        report.layout = ChartLayout::Pedigree;
         report.include_photos = false;
         let html = render_html(&report);
         assert!(
@@ -742,7 +754,7 @@ mod tests {
     fn pedigree_cards_skip_the_initial_box_without_a_photo() {
         let mut report = report();
         report.people[0].photo = None;
-        report.show_places = true;
+        report.layout = ChartLayout::Pedigree;
         report.include_photos = true;
         let html = render_html(&report);
         assert!(!html.contains("class=\"initial\""), "{html}");
@@ -772,7 +784,7 @@ mod tests {
         let mut report = report();
         report.people[0].name = "Михаил Андреевич Соловьёв".to_string();
         report.people[0].number = Some(22);
-        report.show_places = true;
+        report.layout = ChartLayout::Pedigree;
         report.include_photos = false;
         let html = render_html(&report);
         for line in ["Михаил", "Андреевич", "Соловьёв"] {
