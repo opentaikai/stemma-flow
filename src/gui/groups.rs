@@ -90,6 +90,7 @@ pub struct GroupsState {
     pub editing: bool,
     pub error: Option<String>,
     pub loaded: bool,
+    pub counts_dirty: bool,
     pub rule_members: Vec<GroupMember>,
     pub rule_signature: Option<PersonSearchCriteria>,
 }

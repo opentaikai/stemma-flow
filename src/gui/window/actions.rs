@@ -452,7 +452,22 @@ impl TreeWindow {
         }
     }
 
+    /// Rebuilds the couple list lazily after a person detail edit.
+    pub(super) fn ensure_couple_rows(&mut self) {
+        if !self.couple_rows_stale {
+            return;
+        }
+        self.couple_rows = crate::model::couples::couples(
+            &self.session.tree,
+            &self.session.marriages,
+            self.session.tree_settings.surname_first,
+        );
+        self.couple_rows_stale = false;
+        self.couples.mark_dirty();
+    }
+
     pub(super) fn couples_tab(&mut self, ui: &mut Ui) {
+        self.ensure_couple_rows();
         let events = couples_ui::show(ui, &mut self.couples, &self.couple_rows);
         for event in events {
             match event {
@@ -854,6 +869,8 @@ impl TreeWindow {
         }
         if !self.research.groups.loaded {
             self.reload_groups();
+        } else if self.research.groups.counts_dirty {
+            self.refresh_group_member_counts();
         }
         if !self.research.labels.loaded {
             self.reload_labels();
@@ -927,6 +944,7 @@ impl TreeWindow {
                 }
                 self.research.groups.groups = groups;
                 self.research.groups.loaded = true;
+                self.research.groups.counts_dirty = false;
                 self.research.groups.error = None;
                 if let Some(id) = self.research.groups.selected.clone() {
                     self.load_group_draft(&id);
@@ -1348,9 +1366,7 @@ impl TreeWindow {
         if ids.is_empty() {
             return;
         }
-        let Ok(groups) = self.app.list_groups() else {
-            return;
-        };
+        let groups = self.app.list_groups().unwrap_or_default();
         for id in ids {
             let mut badges: Vec<PersonBadge> = {
                 let Some(row) = self.session.row(id) else {

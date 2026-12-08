@@ -190,9 +190,9 @@ impl TreeWindow {
             .filter(|_| include_relationships)
             .map(|_| RelationshipIndex::new(&self.session.tree));
         let mut refreshed = Vec::with_capacity(changed.len());
-        for person in changed {
+        for person in &changed {
             refreshed.push(watchlist::person_row(
-                &person,
+                person,
                 self.session.dates.get(&person.id),
                 self.session.extras.get(&person.id),
                 self.inspector
@@ -212,26 +212,46 @@ impl TreeWindow {
                 self.session.push_row(row);
             }
         }
-        self.couple_rows = crate::model::couples::couples(
-            &self.session.tree,
-            &self.session.marriages,
-            surname_first,
-        );
+        self.couple_rows_stale = true;
         self.couples.mark_dirty();
         self.watch.mark_dirty();
         self.refresh_person_badges_for(&ids);
-        self.reload_bookmarks();
-        self.refresh_group_member_counts();
+        self.refresh_bookmarks_for(&ids, surname_first);
+        self.research.groups.counts_dirty = true;
         self.research.problems.loaded = false;
         self.places.loaded = false;
         self.map.loaded = false;
         self.reload_person_privacy();
         self.session.tree_revision = self.session.tree_revision.wrapping_add(1);
         *self.session.relationship_cache.borrow_mut() = None;
-        layout::relabel_scene(&mut self.canvas.scene, &self.session.tree, surname_first);
+        layout::relabel_scene_people(&mut self.canvas.scene, &changed, surname_first);
     }
 
-    fn refresh_group_member_counts(&mut self) {
+    /// Updates bookmark display names for the people that changed.
+    fn refresh_bookmarks_for(
+        &mut self,
+        ids: &std::collections::BTreeSet<String>,
+        surname_first: bool,
+    ) {
+        if self.session.bookmarks.is_empty() {
+            return;
+        }
+        let names: HashMap<String, String> = ids
+            .iter()
+            .filter_map(|id| {
+                self.session
+                    .person(id)
+                    .map(|person| (id.clone(), inspector::person_label(person, surname_first)))
+            })
+            .collect();
+        for bookmark in &mut self.session.bookmarks {
+            if let Some(name) = names.get(&bookmark.person_id) {
+                bookmark.name = name.clone();
+            }
+        }
+    }
+
+    pub(super) fn refresh_group_member_counts(&mut self) {
         if self.research.groups.loaded {
             for group in &mut self.research.groups.groups {
                 if let Some(rule) = &group.rule {
@@ -241,6 +261,7 @@ impl TreeWindow {
             }
             self.research.groups.rule_signature = None;
         }
+        self.research.groups.counts_dirty = false;
     }
 
     /// Loads people, families, vitals and dates from the active database,
@@ -289,6 +310,7 @@ impl TreeWindow {
             &self.session.marriages,
             self.session.tree_settings.surname_first,
         );
+        self.couple_rows_stale = false;
         self.couples.mark_dirty();
         self.map.loaded = false;
         self.media.albums_loaded = false;
