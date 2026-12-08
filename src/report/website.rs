@@ -1160,6 +1160,42 @@ const SEARCH_JS: &str = r#"
 mod tests {
     use super::*;
 
+    fn html_files(root: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(directory) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&directory) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().and_then(|extension| extension.to_str()) == Some("html")
+                {
+                    files.push(path);
+                }
+            }
+        }
+        files
+    }
+
+    fn attribute_targets(html: &str) -> Vec<&str> {
+        let mut targets = Vec::new();
+        for attribute in ["href=\"", "src=\""] {
+            let mut rest = html;
+            while let Some(start) = rest.find(attribute) {
+                rest = &rest[start + attribute.len()..];
+                let Some(end) = rest.find('"') else {
+                    break;
+                };
+                targets.push(&rest[..end]);
+                rest = &rest[end + 1..];
+            }
+        }
+        targets
+    }
+
     fn person(id: &str, name: &str, living: bool) -> SitePerson {
         SitePerson {
             id: id.to_string(),
@@ -1286,6 +1322,44 @@ mod tests {
         let search = fs::read_to_string(dir.join("search-data.js")).expect("search");
         assert!(search.contains("Ada King"));
         assert!(search.contains("Living"));
+        assert!(index.contains("href=\"surnames/index.html\""));
+        assert!(index.contains("href=\"places/index.html\""));
+        assert!(dir.join("surnames/index.html").is_file());
+        let surname = fs::read_to_string(dir.join("surnames/s0001.html")).expect("surname");
+        assert!(surname.contains("href=\"../people/p0001.html\""));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_generated_link_resolves_to_a_file() {
+        let dir = std::env::temp_dir().join(format!("stemma-site-{}", uuid::Uuid::new_v4()));
+        let mut report = report();
+        report.people[0].spouses.push(SiteLink {
+            id: "p2".to_string(),
+            name: "Living King".to_string(),
+        });
+        write_site(&dir, &report).expect("site");
+
+        for file in html_files(&dir) {
+            let html = fs::read_to_string(&file).expect("html");
+            for target in attribute_targets(&html) {
+                let target = target.split('#').next().unwrap_or(target);
+                if target.is_empty()
+                    || target.starts_with("http://")
+                    || target.starts_with("https://")
+                    || target.starts_with("mailto:")
+                    || target.starts_with("data:")
+                {
+                    continue;
+                }
+                let resolved = file.parent().expect("parent").join(target);
+                assert!(
+                    resolved.is_file(),
+                    "{} links to missing file {target}",
+                    file.display()
+                );
+            }
+        }
         let _ = fs::remove_dir_all(dir);
     }
 
