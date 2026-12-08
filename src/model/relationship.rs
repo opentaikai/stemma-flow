@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::db::FamilyTree;
+use crate::db::{Family, FamilyTree, Person};
 use crate::i18n::{tr, tr_args};
 
 /// Gender used to pick relationship words.
@@ -146,9 +146,251 @@ impl Kinship {
     }
 }
 
+/// Precomputed person, parent and spouse lookups for repeated relationship
+/// queries.
+///
+/// Building an index costs `O(people + families + child links)`. The free
+/// [`relationship_to_root`] and [`relationship_between`] helpers build one per
+/// call, so callers that query many people over the same tree should build an
+/// index once and reuse [`RelationshipIndex::kinship`].
+#[derive(Debug)]
+pub struct RelationshipIndex<'a> {
+    tree: &'a FamilyTree,
+    people: HashMap<&'a str, &'a Person>,
+    parents: HashMap<&'a str, HashSet<&'a str>>,
+    spouses: HashMap<&'a str, HashSet<&'a str>>,
+}
+
+impl<'a> RelationshipIndex<'a> {
+    /// Indexes `tree`; repeated ids keep the first record, matching the
+    /// previous linear lookups.
+    pub fn new(tree: &'a FamilyTree) -> Self {
+        let mut people = HashMap::with_capacity(tree.people.len());
+        for person in &tree.people {
+            people.entry(person.id.as_str()).or_insert(person);
+        }
+        let mut families: HashMap<&str, &Family> = HashMap::with_capacity(tree.families.len());
+        for family in &tree.families {
+            families.entry(family.id.as_str()).or_insert(family);
+        }
+        let mut parents: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for (family_id, child_id) in &tree.child_links {
+            let Some(family) = families.get(family_id.as_str()) else {
+                continue;
+            };
+            let entry = parents.entry(child_id.as_str()).or_default();
+            for parent in [family.husband_id.as_deref(), family.wife_id.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                entry.insert(parent);
+            }
+        }
+        let mut spouses: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for family in &tree.families {
+            if let (Some(husband), Some(wife)) = (&family.husband_id, &family.wife_id) {
+                spouses.entry(husband.as_str()).or_default().insert(wife);
+                spouses.entry(wife.as_str()).or_default().insert(husband);
+            }
+        }
+        Self {
+            tree,
+            people,
+            parents,
+            spouses,
+        }
+    }
+
+    /// Computes how `person_id` is related to `reference_id`.
+    pub fn kinship(&self, reference_id: &str, person_id: &str) -> Option<Kinship> {
+        let person = *self.people.get(person_id)?;
+        if !self.people.contains_key(reference_id) {
+            return None;
+        }
+        if reference_id == person_id {
+            return Some(Kinship::Root);
+        }
+        let sex = Sex::from_code(&person.gender);
+        if self
+            .spouses
+            .get(reference_id)
+            .is_some_and(|set| set.contains(person_id))
+        {
+            return Some(Kinship::Spouse(sex));
+        }
+        let reference_ancestors = ancestor_depths(&self.parents, reference_id);
+        let person_ancestors = ancestor_depths(&self.parents, person_id);
+        // This person is a descendant of the reference, or an ancestor of it.
+        if let Some(depth) = person_ancestors.get(reference_id) {
+            return Some(Kinship::Descendant {
+                sex,
+                generations: *depth,
+            });
+        }
+        if let Some(depth) = reference_ancestors.get(person_id) {
+            return Some(Kinship::Ancestor {
+                sex,
+                generations: *depth,
+            });
+        }
+        if shares_parent(&self.parents, reference_id, person_id) {
+            return Some(Kinship::Sibling(sex));
+        }
+        if self
+            .parents
+            .get(reference_id)
+            .is_some_and(|reference_parents| {
+                reference_parents
+                    .iter()
+                    .any(|parent| shares_parent(&self.parents, parent, person_id))
+            })
+        {
+            return Some(Kinship::AuntUncle(sex));
+        }
+        if self.parents.get(person_id).is_some_and(|person_parents| {
+            person_parents
+                .iter()
+                .any(|parent| shares_parent(&self.parents, reference_id, parent))
+        }) {
+            return Some(Kinship::NieceNephew(sex));
+        }
+        if let Some((degree, removed)) = cousin(reference_ancestors, person_ancestors) {
+            return Some(Kinship::Cousin { degree, removed });
+        }
+        if self.spouses.get(person_id).is_some_and(|people| {
+            people
+                .iter()
+                .any(|other| self.relationship_to_blood(reference_id, other).is_some())
+        }) {
+            return Some(Kinship::RelatedByMarriage);
+        }
+        Some(Kinship::Unrelated)
+    }
+
+    /// Calculates the relationship from `from_id` to `to_id`, including the
+    /// shortest connecting path and nearest shared ancestor.
+    pub fn relationship(&self, from_id: &str, to_id: &str) -> Option<RelationshipResult> {
+        let kinship = self.kinship(from_id, to_id)?;
+        let path = self.shortest_path(from_id, to_id);
+        let common_ancestor = if from_id == to_id {
+            None
+        } else {
+            let from_ancestors = ancestor_depths(&self.parents, from_id);
+            let to_ancestors = ancestor_depths(&self.parents, to_id);
+            from_ancestors
+                .iter()
+                .filter_map(|(ancestor, from_depth)| {
+                    let to_depth = to_ancestors.get(ancestor)?;
+                    Some((from_depth + to_depth, *from_depth, ancestor.clone()))
+                })
+                .filter(|(_, _, ancestor)| ancestor != from_id && ancestor != to_id)
+                .min()
+                .map(|(_, _, ancestor)| ancestor)
+        };
+        Some(RelationshipResult {
+            kinship,
+            path,
+            common_ancestor,
+        })
+    }
+
+    fn relationship_to_blood(&self, reference_id: &str, person_id: &str) -> Option<()> {
+        if reference_id == person_id || shares_parent(&self.parents, reference_id, person_id) {
+            return Some(());
+        }
+        let reference_ancestors = ancestor_depths(&self.parents, reference_id);
+        let person_ancestors = ancestor_depths(&self.parents, person_id);
+        if person_ancestors.contains_key(reference_id)
+            || reference_ancestors.contains_key(person_id)
+            || cousin(reference_ancestors, person_ancestors).is_some()
+        {
+            return Some(());
+        }
+        None
+    }
+
+    fn shortest_path(&self, from_id: &str, to_id: &str) -> Vec<RelationshipStep> {
+        if from_id == to_id {
+            return Vec::new();
+        }
+        // Group child links by family while keeping their original order so
+        // adjacency is inserted family-major, exactly as before.
+        let mut children_by_family: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (family_id, child_id) in &self.tree.child_links {
+            children_by_family
+                .entry(family_id.as_str())
+                .or_default()
+                .push(child_id.as_str());
+        }
+        let mut adjacency: HashMap<&str, Vec<(&str, PathKind)>> = HashMap::new();
+        for family in &self.tree.families {
+            if let (Some(husband), Some(wife)) = (&family.husband_id, &family.wife_id) {
+                adjacency
+                    .entry(husband.as_str())
+                    .or_default()
+                    .push((wife.as_str(), PathKind::Spouse));
+                adjacency
+                    .entry(wife.as_str())
+                    .or_default()
+                    .push((husband.as_str(), PathKind::Spouse));
+            }
+            let Some(children) = children_by_family.get(family.id.as_str()) else {
+                continue;
+            };
+            for &child_id in children {
+                for parent in [family.husband_id.as_deref(), family.wife_id.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    adjacency
+                        .entry(parent)
+                        .or_default()
+                        .push((child_id, PathKind::Child));
+                    adjacency
+                        .entry(child_id)
+                        .or_default()
+                        .push((parent, PathKind::Parent));
+                }
+            }
+        }
+        let mut previous: HashMap<&str, (&str, PathKind)> = HashMap::new();
+        let mut seen = HashSet::from([from_id]);
+        let mut queue = VecDeque::from([from_id]);
+        while let Some(current) = queue.pop_front() {
+            for (next, kind) in adjacency.get(current).into_iter().flatten() {
+                if !seen.insert(*next) {
+                    continue;
+                }
+                previous.insert(next, (current, *kind));
+                if *next == to_id {
+                    let mut path = Vec::new();
+                    let mut step = to_id;
+                    while step != from_id {
+                        let Some((back, kind)) = previous.get(step).copied() else {
+                            return Vec::new();
+                        };
+                        path.push(RelationshipStep {
+                            to_person_id: step.to_string(),
+                            kind,
+                        });
+                        step = back;
+                    }
+                    path.reverse();
+                    return path;
+                }
+                queue.push_back(next);
+            }
+        }
+        Vec::new()
+    }
+}
+
 /// Computes a person's relationship to `root_id`.
+///
+/// Builds a [`RelationshipIndex`] for a single query; build one index and call
+/// [`RelationshipIndex::kinship`] when computing many relationships.
 pub fn relationship_to_root(tree: &FamilyTree, root_id: &str, person_id: &str) -> Option<Kinship> {
-    relationship_between(tree, root_id, person_id).map(|result| result.kinship)
+    RelationshipIndex::new(tree).kinship(root_id, person_id)
 }
 
 /// Calculates the relationship from `from_id` to `to_id`, including the
@@ -158,204 +400,7 @@ pub fn relationship_between(
     from_id: &str,
     to_id: &str,
 ) -> Option<RelationshipResult> {
-    let kinship = kinship_between(tree, from_id, to_id)?;
-    let parents = parent_map(tree);
-    let path = shortest_path(tree, from_id, to_id);
-    let common_ancestor = if from_id == to_id {
-        None
-    } else {
-        let from_ancestors = ancestor_depths(&parents, from_id);
-        let to_ancestors = ancestor_depths(&parents, to_id);
-        from_ancestors
-            .iter()
-            .filter_map(|(ancestor, from_depth)| {
-                let to_depth = to_ancestors.get(ancestor)?;
-                Some((from_depth + to_depth, *from_depth, ancestor.clone()))
-            })
-            .filter(|(_, _, ancestor)| ancestor != from_id && ancestor != to_id)
-            .min()
-            .map(|(_, _, ancestor)| ancestor)
-    };
-    Some(RelationshipResult {
-        kinship,
-        path,
-        common_ancestor,
-    })
-}
-
-fn kinship_between(tree: &FamilyTree, root_id: &str, person_id: &str) -> Option<Kinship> {
-    tree.people.iter().find(|person| person.id == root_id)?;
-    let person = tree.people.iter().find(|person| person.id == person_id)?;
-    if root_id == person_id {
-        return Some(Kinship::Root);
-    }
-    let sex = Sex::from_code(&person.gender);
-    let parents = parent_map(tree);
-    let spouses = spouse_map(tree);
-    if spouses
-        .get(root_id)
-        .is_some_and(|set| set.contains(person_id))
-    {
-        return Some(Kinship::Spouse(sex));
-    }
-    let root_ancestors = ancestor_depths(&parents, root_id);
-    let person_ancestors = ancestor_depths(&parents, person_id);
-    // This person is a descendant of root, or an ancestor of root.
-    if let Some(depth) = person_ancestors.get(root_id) {
-        return Some(Kinship::Descendant {
-            sex,
-            generations: *depth,
-        });
-    }
-    if let Some(depth) = root_ancestors.get(person_id) {
-        return Some(Kinship::Ancestor {
-            sex,
-            generations: *depth,
-        });
-    }
-    if shares_parent(&parents, root_id, person_id) {
-        return Some(Kinship::Sibling(sex));
-    }
-    if parents.get(root_id).is_some_and(|root_parents| {
-        root_parents
-            .iter()
-            .any(|parent| shares_parent(&parents, parent, person_id))
-    }) {
-        return Some(Kinship::AuntUncle(sex));
-    }
-    if parents.get(person_id).is_some_and(|person_parents| {
-        person_parents
-            .iter()
-            .any(|parent| shares_parent(&parents, root_id, parent))
-    }) {
-        return Some(Kinship::NieceNephew(sex));
-    }
-    if let Some((degree, removed)) = cousin(root_ancestors, person_ancestors) {
-        return Some(Kinship::Cousin { degree, removed });
-    }
-    if spouses.get(person_id).is_some_and(|people| {
-        people
-            .iter()
-            .any(|other| relationship_to_blood(tree, &parents, root_id, other).is_some())
-    }) {
-        return Some(Kinship::RelatedByMarriage);
-    }
-    Some(Kinship::Unrelated)
-}
-
-fn relationship_to_blood(
-    tree: &FamilyTree,
-    parents: &HashMap<&str, HashSet<&str>>,
-    root_id: &str,
-    person_id: &str,
-) -> Option<()> {
-    if root_id == person_id || shares_parent(parents, root_id, person_id) {
-        return Some(());
-    }
-    let root_ancestors = ancestor_depths(parents, root_id);
-    let person_ancestors = ancestor_depths(parents, person_id);
-    if person_ancestors.contains_key(root_id)
-        || root_ancestors.contains_key(person_id)
-        || cousin(root_ancestors, person_ancestors).is_some()
-    {
-        return Some(());
-    }
-    let _ = tree;
-    None
-}
-
-fn shortest_path(tree: &FamilyTree, from_id: &str, to_id: &str) -> Vec<RelationshipStep> {
-    if from_id == to_id {
-        return Vec::new();
-    }
-    let mut adjacency: HashMap<&str, Vec<(&str, PathKind)>> = HashMap::new();
-    for family in &tree.families {
-        if let (Some(husband), Some(wife)) = (&family.husband_id, &family.wife_id) {
-            adjacency
-                .entry(husband.as_str())
-                .or_default()
-                .push((wife.as_str(), PathKind::Spouse));
-            adjacency
-                .entry(wife.as_str())
-                .or_default()
-                .push((husband.as_str(), PathKind::Spouse));
-        }
-        for (family_id, child_id) in &tree.child_links {
-            if family_id != &family.id {
-                continue;
-            }
-            for parent in [family.husband_id.as_deref(), family.wife_id.as_deref()]
-                .into_iter()
-                .flatten()
-            {
-                adjacency
-                    .entry(parent)
-                    .or_default()
-                    .push((child_id.as_str(), PathKind::Child));
-                adjacency
-                    .entry(child_id.as_str())
-                    .or_default()
-                    .push((parent, PathKind::Parent));
-            }
-        }
-    }
-    let mut previous: HashMap<&str, (&str, PathKind)> = HashMap::new();
-    let mut seen = HashSet::from([from_id]);
-    let mut queue = VecDeque::from([from_id]);
-    while let Some(current) = queue.pop_front() {
-        for (next, kind) in adjacency.get(current).into_iter().flatten() {
-            if !seen.insert(*next) {
-                continue;
-            }
-            previous.insert(next, (current, *kind));
-            if *next == to_id {
-                let mut path = Vec::new();
-                let mut step = to_id;
-                while step != from_id {
-                    let Some((back, kind)) = previous.get(step).copied() else {
-                        return Vec::new();
-                    };
-                    path.push(RelationshipStep {
-                        to_person_id: step.to_string(),
-                        kind,
-                    });
-                    step = back;
-                }
-                path.reverse();
-                return path;
-            }
-            queue.push_back(next);
-        }
-    }
-    Vec::new()
-}
-
-fn parent_map(tree: &FamilyTree) -> HashMap<&str, HashSet<&str>> {
-    let mut map: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for (family_id, child_id) in &tree.child_links {
-        let Some(family) = tree.families.iter().find(|family| &family.id == family_id) else {
-            continue;
-        };
-        let entry = map.entry(child_id.as_str()).or_default();
-        for parent in [family.husband_id.as_deref(), family.wife_id.as_deref()]
-            .into_iter()
-            .flatten()
-        {
-            entry.insert(parent);
-        }
-    }
-    map
-}
-
-fn spouse_map(tree: &FamilyTree) -> HashMap<&str, HashSet<&str>> {
-    let mut map: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for family in &tree.families {
-        if let (Some(husband), Some(wife)) = (&family.husband_id, &family.wife_id) {
-            map.entry(husband.as_str()).or_default().insert(wife);
-            map.entry(wife.as_str()).or_default().insert(husband);
-        }
-    }
-    map
+    RelationshipIndex::new(tree).relationship(from_id, to_id)
 }
 
 fn shares_parent(parents: &HashMap<&str, HashSet<&str>>, left: &str, right: &str) -> bool {
@@ -560,6 +605,33 @@ mod tests {
             }
         );
         assert_eq!(swapped.path[0].kind, PathKind::Child);
+    }
+
+    #[test]
+    fn relationship_index_matches_the_one_shot_helpers() {
+        let tree = tree();
+        let index = RelationshipIndex::new(&tree);
+        for person in &tree.people {
+            assert_eq!(
+                index.kinship("root", &person.id),
+                relationship_to_root(&tree, "root", &person.id),
+                "kinship mismatch for {}",
+                person.id
+            );
+        }
+        for (from, to) in [
+            ("root", "cousin"),
+            ("father", "root"),
+            ("root", "grandchild"),
+        ] {
+            assert_eq!(
+                index.relationship(from, to),
+                relationship_between(&tree, from, to),
+                "relationship mismatch for {from} -> {to}"
+            );
+        }
+        assert!(index.kinship("missing", "root").is_none());
+        assert!(index.kinship("root", "missing").is_none());
     }
 
     #[test]
