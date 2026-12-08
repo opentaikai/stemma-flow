@@ -112,21 +112,21 @@ impl StemmaApp {
     }
 
     /// Loads the source template catalogue.
-    pub(crate) fn source_templates(&self) -> Result<Vec<SourceTemplate>, String> {
+    pub(crate) fn source_templates(&self) -> Result<Vec<SourceTemplate>, AppError> {
         let conn = self.tree.conn()?;
-        source_store::load_templates(&conn)
+        Ok(source_store::load_templates(&conn)?)
     }
 
     /// Lists sources with their citation counts.
-    pub(crate) fn list_sources(&self) -> Result<Vec<SourceSummary>, String> {
+    pub(crate) fn list_sources(&self) -> Result<Vec<SourceSummary>, AppError> {
         let conn = self.tree.conn()?;
-        source_store::list_sources(&conn)
+        Ok(source_store::list_sources(&conn)?)
     }
 
     /// Lists sources with author, publication, citations and repositories.
-    pub(crate) fn list_source_overviews(&self) -> Result<Vec<SourceOverview>, String> {
+    pub(crate) fn list_source_overviews(&self) -> Result<Vec<SourceOverview>, AppError> {
         let conn = self.tree.conn()?;
-        source_store::list_source_overviews(&conn)
+        Ok(source_store::list_source_overviews(&conn)?)
     }
 
     /// Counts the tree's records and event types.
@@ -136,13 +136,13 @@ impl StemmaApp {
     }
 
     /// Loads one source for editing.
-    pub(crate) fn load_source(&self, id: &str) -> Result<Option<SourceRecord>, String> {
+    pub(crate) fn load_source(&self, id: &str) -> Result<Option<SourceRecord>, AppError> {
         let conn = self.tree.conn()?;
-        source_store::load_source(&conn, id)
+        Ok(source_store::load_source(&conn, id)?)
     }
 
     /// Inserts or updates a source.
-    pub(crate) fn save_source(&mut self, draft: &SourceDraft) -> Result<String, String> {
+    pub(crate) fn save_source(&mut self, draft: &SourceDraft) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let id = source_store::save_source(&mut conn, draft)?;
         drop(conn);
@@ -155,7 +155,7 @@ impl StemmaApp {
         &mut self,
         source_id: &str,
         target_id: &str,
-    ) -> Result<SourceMergeReport, String> {
+    ) -> Result<SourceMergeReport, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let report = source_store::merge_sources(&mut conn, source_id, target_id)?;
         drop(conn);
@@ -167,7 +167,7 @@ impl StemmaApp {
     }
 
     /// Deletes a source and its citations.
-    pub(crate) fn delete_source(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_source(&mut self, id: &str) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         source_store::delete_source(&mut conn, id)?;
         drop(conn);

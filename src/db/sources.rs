@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::source_template::{
     FieldScope, SourceTemplate, TemplateField, gedcom_columns, render_citation,
 };
@@ -106,14 +107,12 @@ fn clean(value: &str) -> Option<String> {
 }
 
 /// Loads the template catalogue, ordered by category and name.
-pub fn load_templates(conn: &Connection) -> Result<Vec<SourceTemplate>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT key, name, category, footnote, short_footnote, bibliography, gedcom
+pub fn load_templates(conn: &Connection) -> DbResult<Vec<SourceTemplate>> {
+    let mut stmt = conn.prepare(
+        "SELECT key, name, category, footnote, short_footnote, bibliography, gedcom
              FROM source_templates
              ORDER BY category COLLATE NOCASE, name COLLATE NOCASE, rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok((
@@ -125,15 +124,14 @@ pub fn load_templates(conn: &Connection) -> Result<Vec<SourceTemplate>, String> 
                 row.get::<_, String>(5)?,
                 row.get::<_, String>(6)?,
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let mut templates = Vec::with_capacity(rows.len());
     for (key, name, category, footnote, short_footnote, bibliography, gedcom) in rows {
-        let gedcom = toml::from_str::<BTreeMap<String, String>>(&gedcom)
-            .map_err(|error| format!("template {key}: invalid GEDCOM mapping: {error}"))?;
+        let gedcom = toml::from_str::<BTreeMap<String, String>>(&gedcom).map_err(|error| {
+            DbError::validation(format!("template {key}: invalid GEDCOM mapping: {error}"))
+        })?;
         templates.push(SourceTemplate {
             fields: load_fields(conn, &key)?,
             key,
@@ -148,15 +146,13 @@ pub fn load_templates(conn: &Connection) -> Result<Vec<SourceTemplate>, String> 
     Ok(templates)
 }
 
-fn load_fields(conn: &Connection, key: &str) -> Result<Vec<TemplateField>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT field_key, label, scope, required, hint
+fn load_fields(conn: &Connection, key: &str) -> DbResult<Vec<TemplateField>> {
+    let mut stmt = conn.prepare(
+        "SELECT field_key, label, scope, required, hint
              FROM source_template_fields
              WHERE template_key = ?1
              ORDER BY sort_order, field_key",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![key], |row| {
             Ok((
@@ -166,10 +162,8 @@ fn load_fields(conn: &Connection, key: &str) -> Result<Vec<TemplateField>, Strin
                 row.get::<_, i64>(3)?,
                 row.get::<_, Option<String>>(4)?,
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
         .map(|(field_key, label, scope, required, hint)| TemplateField {
@@ -187,15 +181,13 @@ fn load_fields(conn: &Connection, key: &str) -> Result<Vec<TemplateField>, Strin
 }
 
 /// Lists sources with their citation counts.
-pub fn list_sources(conn: &Connection) -> Result<Vec<SourceSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT s.id, s.title, s.template_id,
+pub fn list_sources(conn: &Connection) -> DbResult<Vec<SourceSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.title, s.template_id,
                     (SELECT COUNT(*) FROM citations c WHERE c.source_id = s.id)
              FROM sources s
              ORDER BY s.title COLLATE NOCASE, s.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(SourceSummary {
@@ -204,18 +196,15 @@ pub fn list_sources(conn: &Connection) -> Result<Vec<SourceSummary>, String> {
                 template_key: row.get(2)?,
                 citation_count: row.get(3)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Lists sources with author, publication, citations and linked repositories.
-pub fn list_source_overviews(conn: &Connection) -> Result<Vec<SourceOverview>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT s.id, s.title, s.author, s.publication,
+pub fn list_source_overviews(conn: &Connection) -> DbResult<Vec<SourceOverview>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.title, s.author, s.publication,
                     (SELECT COUNT(*) FROM citations c WHERE c.source_id = s.id),
                     (SELECT group_concat(name, ', ') FROM (
                         SELECT r.name
@@ -226,8 +215,7 @@ pub fn list_source_overviews(conn: &Connection) -> Result<Vec<SourceOverview>, S
                     ))
              FROM sources s
              ORDER BY s.title COLLATE NOCASE, s.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(SourceOverview {
@@ -238,15 +226,13 @@ pub fn list_source_overviews(conn: &Connection) -> Result<Vec<SourceOverview>, S
                 citation_count: row.get(4)?,
                 repositories: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads one source and its template field values.
-pub fn load_source(conn: &Connection, id: &str) -> Result<Option<SourceRecord>, String> {
+pub fn load_source(conn: &Connection, id: &str) -> DbResult<Option<SourceRecord>> {
     let record = conn
         .query_row(
             "SELECT id, template_id, title, author, publication, abbreviation,
@@ -271,32 +257,27 @@ pub fn load_source(conn: &Connection, id: &str) -> Result<Option<SourceRecord>, 
                 })
             },
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     let Some(mut record) = record else {
         return Ok(None);
     };
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT field_key, field_value FROM source_fields
+    let mut stmt = conn.prepare(
+        "SELECT field_key, field_value FROM source_fields
              WHERE source_id = ?1 ORDER BY field_key",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|error| error.to_string())?;
+    )?;
+    let rows = stmt.query_map(params![id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     for row in rows {
-        let (key, value) = row.map_err(|error| error.to_string())?;
+        let (key, value) = row?;
         record.fields.insert(key, value);
     }
     Ok(Some(record))
 }
 
 /// Inserts or updates a source inside the caller's transaction.
-fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, String> {
+fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> DbResult<String> {
     let id = draft
         .id
         .clone()
@@ -319,7 +300,7 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
         let template = templates
             .iter()
             .find(|template| template.key == key)
-            .ok_or_else(|| format!("unknown source template {key}"))?;
+            .ok_or_else(|| DbError::validation(format!("unknown source template {key}")))?;
         for field in template.fields.iter() {
             if field.scope == FieldScope::Source
                 && field.required
@@ -329,7 +310,7 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
                     .map(|value| value.trim().is_empty())
                     .unwrap_or(true)
             {
-                return Err(format!("{} is required", field.label));
+                return Err(DbError::validation(format!("{} is required", field.label)));
             }
         }
         let columns = gedcom_columns(template, &draft.fields);
@@ -354,7 +335,7 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
             None,
         )
     } else {
-        let title = clean(&draft.title).ok_or_else(|| "Title is required".to_string())?;
+        let title = clean(&draft.title).ok_or_else(|| DbError::validation("Title is required"))?;
         (
             None,
             title,
@@ -370,29 +351,27 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
         )
     };
 
-    let changed = conn
-        .execute(
-            "UPDATE sources SET template_id = ?1, title = ?2, author = ?3,
+    let changed = conn.execute(
+        "UPDATE sources SET template_id = ?1, title = ?2, author = ?3,
                 publication = ?4, abbreviation = ?5, notes = ?6, data_date = ?7,
                 data_text = ?8, footnote = ?9, short_footnote = ?10, bibliography = ?11,
                 updated_at = datetime('now')
              WHERE id = ?12",
-            params![
-                template_key,
-                title,
-                author,
-                publication,
-                abbreviation,
-                notes,
-                data_date,
-                data_text,
-                footnote,
-                short_footnote,
-                bibliography,
-                id
-            ],
-        )
-        .map_err(|error| error.to_string())?;
+        params![
+            template_key,
+            title,
+            author,
+            publication,
+            abbreviation,
+            notes,
+            data_date,
+            data_text,
+            footnote,
+            short_footnote,
+            bibliography,
+            id
+        ],
+    )?;
     if changed == 0 {
         conn.execute(
             "INSERT INTO sources (id, template_id, title, author, publication,
@@ -413,15 +392,13 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
                 short_footnote,
                 bibliography
             ],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
 
     conn.execute(
         "DELETE FROM source_fields WHERE source_id = ?1",
         params![id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     if template_key.is_some() {
         for (key, value) in &draft.fields {
             if let Some(value) = clean(value) {
@@ -429,8 +406,7 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
                     "INSERT OR REPLACE INTO source_fields (source_id, field_key, field_value)
                      VALUES (?1, ?2, ?3)",
                     params![id, key, value],
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
             }
         }
     }
@@ -440,10 +416,10 @@ fn save_source_tx(conn: &Connection, draft: &SourceDraft) -> Result<String, Stri
 
 /// Inserts or updates a source. Templated sources render their GEDCOM
 /// columns from the fields; free-form sources use the draft columns.
-pub fn save_source(conn: &mut Connection, draft: &SourceDraft) -> Result<String, String> {
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+pub fn save_source(conn: &mut Connection, draft: &SourceDraft) -> DbResult<String> {
+    let tx = super::write_transaction(conn)?;
     let id = save_source_tx(&tx, draft)?;
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(id)
 }
 
@@ -453,15 +429,15 @@ pub fn merge_sources(
     conn: &mut Connection,
     source_id: &str,
     target_id: &str,
-) -> Result<SourceMergeReport, String> {
+) -> DbResult<SourceMergeReport> {
     if source_id == target_id {
-        return Err("cannot merge a source into itself".to_string());
+        return Err(DbError::validation("cannot merge a source into itself"));
     }
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn)?;
     let source =
-        load_source(&tx, source_id)?.ok_or_else(|| format!("no source with id {source_id}"))?;
+        load_source(&tx, source_id)?.ok_or_else(|| DbError::not_found("source", source_id))?;
     let target =
-        load_source(&tx, target_id)?.ok_or_else(|| format!("no source with id {target_id}"))?;
+        load_source(&tx, target_id)?.ok_or_else(|| DbError::not_found("source", target_id))?;
     let templates = load_templates(&tx)?;
     let mut report = SourceMergeReport::default();
 
@@ -471,7 +447,7 @@ pub fn merge_sources(
             let template = templates
                 .iter()
                 .find(|template| template.key == key)
-                .ok_or_else(|| format!("unknown source template {key}"))?;
+                .ok_or_else(|| DbError::validation(format!("unknown source template {key}")))?;
             let rendered = render_citation(template, &source.fields, &BTreeMap::new());
             (
                 pick(target.footnote.clone(), Some(rendered.footnote)),
@@ -507,7 +483,7 @@ pub fn merge_sources(
         let template = templates
             .iter()
             .find(|template| template.key == key)
-            .ok_or_else(|| format!("unknown source template {key}"))?;
+            .ok_or_else(|| DbError::validation(format!("unknown source template {key}")))?;
         let mut fields = target
             .fields
             .iter()
@@ -533,12 +509,10 @@ pub fn merge_sources(
         save_source_tx(&tx, &draft)?;
     }
 
-    let mut stmt = tx
-        .prepare(
-            "SELECT repository_id, call_number, media_type
+    let mut stmt = tx.prepare(
+        "SELECT repository_id, call_number, media_type
              FROM source_repositories WHERE source_id = ?1",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let links = stmt
         .query_map(params![source_id], |row| {
             Ok((
@@ -546,10 +520,8 @@ pub fn merge_sources(
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?,
             ))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
     for (repository_id, call_number, media_type) in links {
         let existing: Option<(Option<String>, Option<String>)> = tx
@@ -559,8 +531,7 @@ pub fn merge_sources(
                 params![target_id, repository_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         match existing {
             Some((target_call, target_media)) => {
                 let call_number = pick(target_call, call_number);
@@ -569,8 +540,7 @@ pub fn merge_sources(
                     "UPDATE source_repositories SET call_number = ?1, media_type = ?2
                      WHERE source_id = ?3 AND repository_id = ?4",
                     params![call_number, media_type, target_id, repository_id],
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
             }
             None => {
                 tx.execute(
@@ -578,8 +548,7 @@ pub fn merge_sources(
                      (source_id, repository_id, call_number, media_type)
                      VALUES (?1, ?2, ?3, ?4)",
                     params![target_id, repository_id, call_number, media_type],
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
             }
         }
         report.repositories += 1;
@@ -587,8 +556,7 @@ pub fn merge_sources(
     tx.execute(
         "DELETE FROM source_repositories WHERE source_id = ?1",
         params![source_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
     tx.execute(
         "UPDATE sources SET repository_id = COALESCE(
@@ -596,49 +564,38 @@ pub fn merge_sources(
              (SELECT repository_id FROM sources WHERE id = ?1)
          ) WHERE id = ?2",
         params![source_id, target_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
 
-    report.citations = tx
-        .execute(
-            "UPDATE citations SET source_id = ?1 WHERE source_id = ?2",
-            params![target_id, source_id],
-        )
-        .map_err(|error| error.to_string())? as i64;
+    report.citations = tx.execute(
+        "UPDATE citations SET source_id = ?1 WHERE source_id = ?2",
+        params![target_id, source_id],
+    )? as i64;
 
     tx.execute(
         "DELETE FROM media_links WHERE source_id = ?1 AND media_id IN
              (SELECT media_id FROM media_links WHERE source_id = ?2)",
         params![source_id, target_id],
-    )
-    .map_err(|error| error.to_string())?;
-    report.media_links = tx
-        .execute(
-            "UPDATE media_links SET source_id = ?1 WHERE source_id = ?2",
-            params![target_id, source_id],
-        )
-        .map_err(|error| error.to_string())? as i64;
+    )?;
+    report.media_links = tx.execute(
+        "UPDATE media_links SET source_id = ?1 WHERE source_id = ?2",
+        params![target_id, source_id],
+    )? as i64;
 
     tx.execute(
         "DELETE FROM task_links WHERE source_id = ?1 AND task_id IN
              (SELECT task_id FROM task_links WHERE source_id = ?2)",
         params![source_id, target_id],
-    )
-    .map_err(|error| error.to_string())?;
-    report.task_links = tx
-        .execute(
-            "UPDATE task_links SET source_id = ?1 WHERE source_id = ?2",
-            params![target_id, source_id],
-        )
-        .map_err(|error| error.to_string())? as i64;
+    )?;
+    report.task_links = tx.execute(
+        "UPDATE task_links SET source_id = ?1 WHERE source_id = ?2",
+        params![target_id, source_id],
+    )? as i64;
 
-    let deleted = tx
-        .execute("DELETE FROM sources WHERE id = ?1", params![source_id])
-        .map_err(|error| error.to_string())?;
+    let deleted = tx.execute("DELETE FROM sources WHERE id = ?1", params![source_id])?;
     if deleted == 0 {
-        return Err(format!("no source with id {source_id}"));
+        return Err(DbError::not_found("source", source_id));
     }
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(report)
 }
 
@@ -649,12 +606,10 @@ fn pick(target: Option<String>, source: Option<String>) -> Option<String> {
 }
 
 /// Deletes a source; citations, fields and links cascade.
-pub fn delete_source(conn: &mut Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM sources WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_source(conn: &mut Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM sources WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no source with id {id}"));
+        return Err(DbError::not_found("source", id));
     }
     Ok(())
 }
@@ -769,7 +724,7 @@ mod tests {
             ..SourceDraft::default()
         };
         let error = save_source(&mut conn, &draft).expect_err("year is required");
-        assert!(error.contains("Census year"), "{error}");
+        assert!(error.to_string().contains("Census year"), "{error}");
 
         draft.fields.insert("year".to_string(), "1850".to_string());
         save_source(&mut conn, &draft).expect("source saves");
@@ -1215,9 +1170,18 @@ mod tests {
         let mut conn = connection();
         let id = save_source(&mut conn, &book_draft()).expect("source saves");
 
-        assert!(merge_sources(&mut conn, &id, &id).is_err());
-        assert!(merge_sources(&mut conn, "missing", &id).is_err());
-        assert!(merge_sources(&mut conn, &id, "missing").is_err());
+        assert!(matches!(
+            merge_sources(&mut conn, &id, &id),
+            Err(DbError::Validation(_))
+        ));
+        assert!(matches!(
+            merge_sources(&mut conn, "missing", &id),
+            Err(DbError::NotFound { .. })
+        ));
+        assert!(matches!(
+            merge_sources(&mut conn, &id, "missing"),
+            Err(DbError::NotFound { .. })
+        ));
         assert!(load_source(&conn, &id).expect("load").is_some());
     }
 }

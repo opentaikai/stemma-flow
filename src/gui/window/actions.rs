@@ -538,7 +538,7 @@ impl TreeWindow {
                     self.repositories.loaded = false;
                     self.reload_sources();
                 }
-                Err(message) => self.sources.error = Some(message),
+                Err(error) => self.sources.error = Some(super::error_text(&error)),
             },
             SourcesEvent::Media { source_id, title } => {
                 self.open_media(MediaOwner::Source(source_id), title);
@@ -557,7 +557,7 @@ impl TreeWindow {
                     self.repositories.loaded = false;
                     self.reload_sources();
                 }
-                Err(message) => self.sources.error = Some(message),
+                Err(error) => self.sources.error = Some(super::error_text(&error)),
             },
             SourcesEvent::Merge {
                 source_id,
@@ -571,7 +571,7 @@ impl TreeWindow {
                     self.repositories.loaded = false;
                     self.reload_sources();
                 }
-                Err(message) => self.sources.error = Some(message),
+                Err(error) => self.sources.error = Some(super::error_text(&error)),
             },
         }
     }
@@ -2182,8 +2182,12 @@ impl TreeWindow {
                     self.load_repository_draft(&id);
                 }
             }
-            (Err(message), _) | (_, Err(message)) => {
+            (Err(message), _) => {
                 self.repositories.error = Some(message);
+                self.repositories.loaded = true;
+            }
+            (_, Err(error)) => {
+                self.repositories.error = Some(super::error_text(&error));
                 self.repositories.loaded = true;
             }
         }
@@ -2222,8 +2226,8 @@ impl TreeWindow {
                     self.load_source_draft(&id);
                 }
             }
-            (Err(message), _) | (_, Err(message)) => {
-                self.sources.error = Some(message);
+            (Err(error), _) | (_, Err(error)) => {
+                self.sources.error = Some(super::error_text(&error));
                 self.sources.loaded = true;
             }
         }
@@ -2242,7 +2246,7 @@ impl TreeWindow {
                 self.sources.selected = None;
                 self.sources.draft = SourceDraft::default();
             }
-            Err(message) => self.sources.error = Some(message),
+            Err(error) => self.sources.error = Some(super::error_text(&error)),
         }
     }
 
