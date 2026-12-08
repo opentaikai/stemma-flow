@@ -25,11 +25,10 @@ pub fn couples(
     marriages: &HashMap<String, MarriageInfo>,
     surname_first: bool,
 ) -> Vec<Couple> {
-    let people: HashMap<&str, &Person> = tree
-        .people
-        .iter()
-        .map(|person| (person.id.as_str(), person))
-        .collect();
+    let mut people: HashMap<&str, &Person> = HashMap::with_capacity(tree.people.len());
+    for person in &tree.people {
+        people.entry(person.id.as_str()).or_insert(person);
+    }
     let person_name = |id: Option<&str>| {
         let Some(person) = id.and_then(|id| people.get(id).copied()) else {
             return String::new();
