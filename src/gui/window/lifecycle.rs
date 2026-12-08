@@ -18,6 +18,7 @@ use crate::gui::theme;
 use crate::gui::watchlist;
 use crate::model::descendant_view::descendant_tree;
 use crate::model::family_view::{candidate_families, family_tree};
+use crate::model::people_columns::{PeopleColumn, column_visible};
 use crate::model::relationship::RelationshipIndex;
 use egui::Align2;
 use egui::FontId;
@@ -126,6 +127,24 @@ impl TreeWindow {
         self.reload_data(false);
     }
 
+    /// Rebuilds the people grid rows from the loaded tree data.
+    pub(super) fn recompute_rows(&mut self) {
+        let include_relationships = column_visible(
+            &self.config.people_columns,
+            PeopleColumn::RelationshipToRoot,
+        );
+        self.session.rows = watchlist::rows(
+            &self.session.tree,
+            &self.session.dates,
+            &self.session.extras,
+            &self.inspector.person_facts,
+            self.session.tree_settings.root_person_id.as_deref(),
+            self.session.tree_settings.surname_first,
+            include_relationships,
+        );
+        self.watch.mark_dirty();
+    }
+
     /// Refreshes only the changed people, leaving the canvas geometry intact.
     pub(super) fn refresh_people(&mut self, ids: std::collections::BTreeSet<String>) {
         if ids.is_empty() {
@@ -166,8 +185,13 @@ impl TreeWindow {
             changed.push(person);
         }
         // Build the index after the mutations so it borrows the updated tree.
+        let include_relationships = column_visible(
+            &self.config.people_columns,
+            PeopleColumn::RelationshipToRoot,
+        );
         let relationships = root_id
             .as_deref()
+            .filter(|_| include_relationships)
             .map(|_| RelationshipIndex::new(&self.session.tree));
         let mut refreshed = Vec::with_capacity(changed.len());
         for person in changed {
@@ -267,14 +291,7 @@ impl TreeWindow {
         self.session.marriages = marriages;
         self.inspector.person_facts = facts;
         self.session.tree_settings = settings;
-        self.session.rows = watchlist::rows(
-            &self.session.tree,
-            &self.session.dates,
-            &self.session.extras,
-            &self.inspector.person_facts,
-            self.session.tree_settings.root_person_id.as_deref(),
-            self.session.tree_settings.surname_first,
-        );
+        self.recompute_rows();
         self.couple_rows = crate::model::couples::couples(
             &self.session.tree,
             &self.session.marriages,

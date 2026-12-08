@@ -164,6 +164,30 @@ pub fn sanitize_columns(columns: &[PeopleColumnConfig]) -> Vec<PeopleColumnConfi
     }
 }
 
+/// Returns the columns the grid actually renders, falling back to the default
+/// visible set when the configuration hides every column.
+pub fn effective_visible_columns(columns: &[PeopleColumnConfig]) -> Vec<PeopleColumn> {
+    let visible: Vec<PeopleColumn> = columns
+        .iter()
+        .filter(|config| config.visible)
+        .map(|config| config.column)
+        .collect();
+    if visible.is_empty() {
+        default_columns()
+            .into_iter()
+            .filter(|config| config.visible)
+            .map(|config| config.column)
+            .collect()
+    } else {
+        visible
+    }
+}
+
+/// Whether the grid renders `column` under `columns`.
+pub fn column_visible(columns: &[PeopleColumnConfig], column: PeopleColumn) -> bool {
+    effective_visible_columns(columns).contains(&column)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +249,37 @@ mod tests {
                 .iter()
                 .find(|config| config.column == PeopleColumn::RelationshipToRoot)
                 .is_some_and(|config| config.visible)
+        );
+    }
+
+    #[test]
+    fn effective_visibility_applies_the_default_fallback() {
+        assert!(column_visible(
+            &default_columns(),
+            PeopleColumn::RelationshipToRoot
+        ));
+
+        let hidden = default_columns()
+            .into_iter()
+            .map(|mut config| {
+                if config.column == PeopleColumn::RelationshipToRoot {
+                    config.visible = false;
+                }
+                config
+            })
+            .collect::<Vec<_>>();
+        assert!(!column_visible(&hidden, PeopleColumn::RelationshipToRoot));
+
+        let none = default_columns()
+            .into_iter()
+            .map(|mut config| {
+                config.visible = false;
+                config
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            column_visible(&none, PeopleColumn::RelationshipToRoot),
+            "hiding every column falls back to the default visible set"
         );
     }
 

@@ -816,21 +816,7 @@ impl TreeWindow {
     }
 
     fn visible_people_columns(&self) -> Vec<crate::model::people_columns::PeopleColumn> {
-        let mut columns: Vec<_> = self
-            .config
-            .people_columns
-            .iter()
-            .filter(|column| column.visible)
-            .map(|column| column.column)
-            .collect();
-        if columns.is_empty() {
-            columns = crate::model::people_columns::default_columns()
-                .into_iter()
-                .filter(|column| column.visible)
-                .map(|column| column.column)
-                .collect();
-        }
-        columns
+        crate::model::people_columns::effective_visible_columns(&self.config.people_columns)
     }
 
     fn individual_list_filter(&self) -> Vec<String> {

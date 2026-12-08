@@ -103,8 +103,11 @@ pub fn rows(
     facts: &HashMap<String, Vec<PersonFact>>,
     root_id: Option<&str>,
     surname_first: bool,
+    include_relationships: bool,
 ) -> Vec<PersonRow> {
-    let relationships = root_id.map(|_| RelationshipIndex::new(tree));
+    let relationships = root_id
+        .filter(|_| include_relationships)
+        .map(|_| RelationshipIndex::new(tree));
     tree.people
         .iter()
         .map(|person| {
@@ -815,7 +818,59 @@ mod tests {
             &HashMap::new(),
             None,
             false,
+            true,
         )
+    }
+
+    #[test]
+    fn rows_only_compute_relationships_when_included() {
+        let mut tree = FamilyTree::default();
+        let mut root = Person::new("Ada", "King", "F");
+        root.id = "root".to_string();
+        let mut child = Person::new("Bo", "King", "M");
+        child.id = "child".to_string();
+        tree.people.push(root);
+        tree.people.push(child);
+        tree.families.push(crate::db::Family {
+            id: "f1".to_string(),
+            husband_id: None,
+            wife_id: Some("root".to_string()),
+            created_at: String::new(),
+        });
+        tree.child_links
+            .push(("f1".to_string(), "child".to_string()));
+
+        let included = rows(
+            &tree,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            Some("root"),
+            false,
+            true,
+        );
+        let labels: Vec<&str> = included
+            .iter()
+            .map(|row| row.relationship_to_root.as_str())
+            .collect();
+        assert!(labels.contains(&"Root"));
+        assert!(labels.contains(&"Son"));
+
+        let skipped = rows(
+            &tree,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            Some("root"),
+            false,
+            false,
+        );
+        assert!(
+            skipped
+                .iter()
+                .all(|row| row.relationship_to_root.is_empty()),
+            "a hidden relationship column skips the labels"
+        );
     }
 
     #[test]
@@ -895,7 +950,7 @@ mod tests {
                 participants: Vec::new(),
             }],
         );
-        let rows = rows(&tree, &dates, &extras, &facts, None, false);
+        let rows = rows(&tree, &dates, &extras, &facts, None, false, true);
         let row = &rows[0];
         assert_eq!(row.birth_year, Some(1815));
         assert_eq!(row.death_year, Some(1852));
