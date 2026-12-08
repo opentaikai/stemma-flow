@@ -95,6 +95,7 @@ pub struct TreeWindow {
     pub(super) search_replace: search_replace::SearchReplaceState,
     pub(super) couples: couples::CouplesState,
     pub(super) couple_rows: Vec<crate::model::couples::Couple>,
+    pub(super) couple_rows_stale: bool,
     pub(super) association_view: associations_view::AssociationViewState,
     pub(super) relationship_calculator: relationship_calculator::RelationshipCalculatorState,
     pub(super) merge: merge_dialog::MergeState,
@@ -152,6 +153,7 @@ impl TreeWindow {
             search_replace: search_replace::SearchReplaceState::default(),
             couples: couples::CouplesState::default(),
             couple_rows: Vec::new(),
+            couple_rows_stale: false,
             association_view: associations_view::AssociationViewState::default(),
             relationship_calculator: relationship_calculator::RelationshipCalculatorState::default(
             ),
@@ -4737,6 +4739,209 @@ mod tests {
             "places reload with the dates"
         );
         assert!(matches!(window.app.status(), UiStatus::Success(_)));
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn detail_edits_refresh_only_the_changed_person_badges() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n\
+             0 @I1@ INDI\n1 NAME Ada /King/\n\
+             0 @I2@ INDI\n1 NAME Bo /King/\n0 TRLR\n",
+        );
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let id_for = |window: &TreeWindow, given: &str| {
+            window
+                .session
+                .rows
+                .iter()
+                .find(|row| row.given_name == given)
+                .expect("person")
+                .id
+                .clone()
+        };
+        let ada = id_for(&window, "Ada");
+        let bo = id_for(&window, "Bo");
+
+        window
+            .app
+            .save_group(&crate::db::groups::GroupDraft {
+                name: "Ada branch".to_string(),
+                rule: Some(crate::model::person_search::PersonSearchCriteria {
+                    name: "Ada".to_string(),
+                    ..crate::model::person_search::PersonSearchCriteria::default()
+                }),
+                ..crate::db::groups::GroupDraft::default()
+            })
+            .expect("rule group");
+        let manual_id = window
+            .app
+            .save_group(&crate::db::groups::GroupDraft {
+                name: "Manual".to_string(),
+                ..crate::db::groups::GroupDraft::default()
+            })
+            .expect("manual group");
+        window
+            .app
+            .add_group_member(&manual_id, &ada)
+            .expect("group member");
+        let label_id = window
+            .app
+            .save_label(&crate::db::labels::LabelDraft {
+                name: "Brick wall".to_string(),
+                color: 0x33aa66,
+                ..crate::db::labels::LabelDraft::default()
+            })
+            .expect("label");
+        window
+            .app
+            .add_label_member(&label_id, &ada)
+            .expect("label member");
+        window.refresh_person_badges();
+        assert_eq!(
+            window
+                .session
+                .person_badges
+                .get(&ada)
+                .expect("badges")
+                .len(),
+            3
+        );
+
+        window.app.set_selected_person(Some(ada.clone()));
+        window.sync_inspector_form();
+        window.inspector.form.given_name = "Zoe".to_string();
+        let details = window.inspector.form.to_details();
+        window.edit_person(&details);
+
+        let badges = window.session.person_badges.get(&ada).expect("badges");
+        assert!(
+            !badges.iter().any(|badge| badge.name == "Ada branch"),
+            "the rule no longer matches"
+        );
+        assert!(badges.iter().any(|badge| badge.name == "Manual"));
+        assert!(badges.iter().any(|badge| badge.name == "Brick wall"));
+        assert!(
+            window
+                .session
+                .person_badges
+                .get(&bo)
+                .is_none_or(Vec::is_empty),
+            "other people keep their badges"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn detail_edits_patch_bookmarks_and_defer_couple_rows() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n\
+             0 @I1@ INDI\n1 NAME Ada /King/\n\
+             0 @I2@ INDI\n1 NAME Charles /Babbage/\n1 SEX M\n\
+             0 @F1@ FAM\n1 HUSB @I2@\n1 WIFE @I1@\n0 TRLR\n",
+        );
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let ada = window
+            .session
+            .rows
+            .iter()
+            .find(|row| row.given_name == "Ada")
+            .expect("Ada")
+            .id
+            .clone();
+        window.toggle_bookmark(&ada);
+        assert_eq!(window.session.bookmarks.len(), 1);
+        assert!(
+            window
+                .couple_rows
+                .iter()
+                .any(|couple| couple.partner2_name.contains("Ada"))
+        );
+
+        window.app.set_selected_person(Some(ada.clone()));
+        window.sync_inspector_form();
+        window.inspector.form.given_name = "Zoe".to_string();
+        let details = window.inspector.form.to_details();
+        window.edit_person(&details);
+
+        assert!(window.session.bookmarks[0].name.contains("Zoe"));
+        assert!(window.couple_rows_stale);
+        assert!(
+            window
+                .couple_rows
+                .iter()
+                .any(|couple| couple.partner2_name.contains("Ada")),
+            "couple rows stay stale until the tab opens"
+        );
+
+        window.ensure_couple_rows();
+        assert!(!window.couple_rows_stale);
+        assert!(
+            window
+                .couple_rows
+                .iter()
+                .any(|couple| couple.partner2_name.contains("Zoe"))
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn detail_edits_defer_group_member_counts() {
+        let db_file = temp_path("db");
+        import_people(&db_file, "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n0 TRLR\n");
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let ada = window.session.rows.first().expect("Ada").id.clone();
+        window
+            .app
+            .save_group(&crate::db::groups::GroupDraft {
+                name: "Ada branch".to_string(),
+                rule: Some(crate::model::person_search::PersonSearchCriteria {
+                    name: "Ada".to_string(),
+                    ..crate::model::person_search::PersonSearchCriteria::default()
+                }),
+                ..crate::db::groups::GroupDraft::default()
+            })
+            .expect("rule group");
+        window.reload_groups();
+        let count = |window: &TreeWindow| {
+            window
+                .research
+                .groups
+                .groups
+                .iter()
+                .find(|group| group.name == "Ada branch")
+                .expect("group")
+                .member_count
+        };
+        assert_eq!(count(&window), 1);
+
+        window.app.set_selected_person(Some(ada));
+        window.sync_inspector_form();
+        window.inspector.form.given_name = "Zoe".to_string();
+        let details = window.inspector.form.to_details();
+        window.edit_person(&details);
+
+        assert!(window.research.groups.counts_dirty);
+        assert_eq!(count(&window), 1, "the count waits for the Research tab");
+        window.refresh_group_member_counts();
+        assert!(!window.research.groups.counts_dirty);
+        assert_eq!(count(&window), 0);
 
         let _ = std::fs::remove_file(&db_file);
     }

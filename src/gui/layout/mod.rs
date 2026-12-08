@@ -21,7 +21,7 @@ pub use scene::{NodeGeom, TreeScene, UnionGeom, truncate_name};
 
 use egui::{Pos2, Rect};
 
-use crate::db::FamilyTree;
+use crate::db::{FamilyTree, Person};
 use builder::LayoutBuilder;
 
 /// Node width in canvas units.
@@ -87,13 +87,30 @@ pub fn scale_scene(scene: &mut TreeScene, x_factor: f32, y_factor: f32) {
 
 /// Refreshes node labels from `tree` without moving any geometry.
 pub fn relabel_scene(scene: &mut TreeScene, tree: &FamilyTree, surname_first: bool) {
-    let people: std::collections::HashMap<&str, &crate::db::Person> = tree
+    let people: std::collections::HashMap<&str, &Person> = tree
         .people
         .iter()
         .map(|person| (person.id.as_str(), person))
         .collect();
     for node in &mut scene.nodes {
         if let Some(person) = people.get(node.person_id.as_str()) {
+            node.display_name = scene::person_display_name(person, surname_first);
+        }
+    }
+}
+
+/// Refreshes labels for `people` without moving geometry or formatting
+/// unchanged nodes.
+pub fn relabel_scene_people(scene: &mut TreeScene, people: &[Person], surname_first: bool) {
+    if people.is_empty() {
+        return;
+    }
+    let updated: std::collections::HashMap<&str, &Person> = people
+        .iter()
+        .map(|person| (person.id.as_str(), person))
+        .collect();
+    for node in &mut scene.nodes {
+        if let Some(person) = updated.get(node.person_id.as_str()).copied() {
             node.display_name = scene::person_display_name(person, surname_first);
         }
     }
@@ -439,6 +456,25 @@ mod tests {
             .iter()
             .find(|node| node.person_id == id)
             .unwrap_or_else(|| panic!("missing node {id}"))
+    }
+
+    #[test]
+    fn relabel_scene_people_updates_only_listed_people() {
+        let mut tree = fixture();
+        let mut scene = build_scene(&tree, false);
+        let other = node(&scene, "i2").display_name.clone();
+        let changed = if let Some(person) = tree.people.iter_mut().find(|person| person.id == "i1")
+        {
+            person.given_name = "Changed".to_string();
+            vec![person.clone()]
+        } else {
+            panic!("missing fixture person");
+        };
+
+        relabel_scene_people(&mut scene, &changed, false);
+
+        assert!(node(&scene, "i1").display_name.contains("Changed"));
+        assert_eq!(node(&scene, "i2").display_name, other);
     }
 
     fn union<'a>(scene: &'a TreeScene, family_id: &str) -> &'a UnionGeom {

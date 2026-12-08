@@ -37,11 +37,52 @@ impl PersonIndex {
         }
     }
 
-    /// Resolves `id` to a person, or returns `None` when the index is stale.
-    pub(super) fn get<'a>(&self, people: &'a [Person], id: &str) -> Option<&'a Person> {
+    /// Resolves `id` to a position, or returns `None` when the index is stale.
+    pub(super) fn position(&self, people: &[Person], id: &str) -> Option<usize> {
         let position = *self.positions.get(id)?;
         let person = people.get(position)?;
-        (person.id == id).then_some(person)
+        (person.id == id).then_some(position)
+    }
+
+    /// Resolves `id` to a person, or returns `None` when the index is stale.
+    pub(super) fn get<'a>(&self, people: &'a [Person], id: &str) -> Option<&'a Person> {
+        self.position(people, id)
+            .and_then(|position| people.get(position))
+    }
+}
+
+/// Id-to-position index over [`TreeSession::rows`].
+#[derive(Default)]
+pub(super) struct RowIndex {
+    positions: HashMap<String, usize>,
+}
+
+impl RowIndex {
+    /// Rebuilds the index after `rows` changes. Duplicate ids keep the first
+    /// record, matching linear lookups.
+    pub(super) fn rebuild(&mut self, rows: &[PersonRow]) {
+        self.positions.clear();
+        self.positions.reserve(rows.len());
+        for (position, row) in rows.iter().enumerate() {
+            self.positions.entry(row.id.clone()).or_insert(position);
+        }
+    }
+
+    /// Resolves `id` to a position, or returns `None` when the index is stale.
+    pub(super) fn position(&self, rows: &[PersonRow], id: &str) -> Option<usize> {
+        let position = *self.positions.get(id)?;
+        let row = rows.get(position)?;
+        (row.id == id).then_some(position)
+    }
+
+    /// Resolves `id` to a row, or returns `None` when the index is stale.
+    pub(super) fn get<'a>(&self, rows: &'a [PersonRow], id: &str) -> Option<&'a PersonRow> {
+        self.position(rows, id)
+            .and_then(|position| rows.get(position))
+    }
+
+    pub(super) fn insert(&mut self, id: String, position: usize) {
+        self.positions.insert(id, position);
     }
 }
 
@@ -50,6 +91,7 @@ impl PersonIndex {
 pub(in crate::gui) struct TreeSession {
     pub(super) tree: FamilyTree,
     pub(super) person_index: PersonIndex,
+    pub(super) row_index: RowIndex,
     pub(super) relationship_cache: RefCell<Option<RelationshipCache>>,
     pub(super) dates: HashMap<String, VitalDates>,
     pub(super) extras: HashMap<String, PersonExtras>,
@@ -78,6 +120,43 @@ impl TreeSession {
         self.person_index
             .get(&self.tree.people, id)
             .or_else(|| self.tree.people.iter().find(|person| person.id == id))
+    }
+
+    /// Mutable person access by id, using the index and falling back to a scan.
+    pub(super) fn person_mut(&mut self, id: &str) -> Option<&mut Person> {
+        let position = self
+            .person_index
+            .position(&self.tree.people, id)
+            .or_else(|| self.tree.people.iter().position(|person| person.id == id))?;
+        self.tree.people.get_mut(position)
+    }
+
+    /// Rebuilds the row index after [`Self::rows`] is replaced.
+    pub(super) fn rebuild_row_index(&mut self) {
+        self.row_index.rebuild(&self.rows);
+    }
+
+    /// Looks up a grid row by id without scanning the whole list.
+    pub(super) fn row(&self, id: &str) -> Option<&PersonRow> {
+        self.row_index
+            .get(&self.rows, id)
+            .or_else(|| self.rows.iter().find(|row| row.id == id))
+    }
+
+    /// Mutable row access by id, using the index and falling back to a scan.
+    pub(super) fn row_mut(&mut self, id: &str) -> Option<&mut PersonRow> {
+        let position = self
+            .row_index
+            .position(&self.rows, id)
+            .or_else(|| self.rows.iter().position(|row| row.id == id))?;
+        self.rows.get_mut(position)
+    }
+
+    /// Appends a row and keeps the index in sync.
+    pub(super) fn push_row(&mut self, row: PersonRow) {
+        let position = self.rows.len();
+        self.row_index.insert(row.id.clone(), position);
+        self.rows.push(row);
     }
 }
 
@@ -150,5 +229,55 @@ mod tests {
             Some("a")
         );
         assert!(session.person("missing").is_none());
+    }
+
+    #[test]
+    fn person_mut_updates_in_place_without_rebuilding() {
+        let mut session = TreeSession::default();
+        session.tree.people = vec![person("a")];
+        session.rebuild_person_index();
+
+        session.person_mut("a").expect("indexed person").given_name = "Changed".to_string();
+
+        assert_eq!(
+            session.person("a").map(|person| person.given_name.as_str()),
+            Some("Changed")
+        );
+    }
+
+    fn row(id: &str) -> PersonRow {
+        let mut person = person(id);
+        person.given_name = format!("Person {id}");
+        crate::gui::watchlist::person_row(&person, None, None, &[], None, false, None)
+    }
+
+    #[test]
+    fn push_row_keeps_the_row_index_in_sync() {
+        let mut session = TreeSession::default();
+        session.push_row(row("a"));
+        session.push_row(row("b"));
+
+        assert_eq!(session.row("b").map(|row| row.id.as_str()), Some("b"));
+
+        session.row_mut("a").expect("indexed row").given_name = "Changed".to_string();
+        assert_eq!(
+            session.row("a").map(|row| row.given_name.as_str()),
+            Some("Changed")
+        );
+    }
+
+    #[test]
+    fn row_lookup_falls_back_when_the_index_is_missing() {
+        let mut session = TreeSession {
+            rows: vec![row("a")],
+            ..TreeSession::default()
+        };
+
+        // No rebuild yet: the fallback scan must still find the row.
+        assert_eq!(session.row("a").map(|row| row.id.as_str()), Some("a"));
+
+        session.rebuild_row_index();
+        assert_eq!(session.row("a").map(|row| row.id.as_str()), Some("a"));
+        assert!(session.row("missing").is_none());
     }
 }
