@@ -30,13 +30,13 @@ impl StemmaApp {
     pub(crate) fn list_person_citations(
         &self,
         person_id: &str,
-    ) -> Result<Vec<CitationRecord>, String> {
+    ) -> Result<Vec<CitationRecord>, AppError> {
         let conn = self.tree.conn()?;
-        citation_store::list_person_citations(&conn, person_id)
+        Ok(citation_store::list_person_citations(&conn, person_id)?)
     }
 
     /// Updates a citation's page and quality values.
-    pub(crate) fn save_citation(&mut self, edit: &CitationEdit) -> Result<(), String> {
+    pub(crate) fn save_citation(&mut self, edit: &CitationEdit) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         citation_store::save_citation(&conn, edit)?;
         drop(conn);
@@ -45,15 +45,21 @@ impl StemmaApp {
     }
 
     /// Lists the events the person inspector can attach citations to.
-    pub(crate) fn citation_targets(&self, person_id: &str) -> Result<Vec<CitationTarget>, String> {
+    pub(crate) fn citation_targets(
+        &self,
+        person_id: &str,
+    ) -> Result<Vec<CitationTarget>, AppError> {
         let conn = self.tree.conn()?;
-        citation_store::list_citation_targets(&conn, person_id)
+        Ok(citation_store::list_citation_targets(&conn, person_id)?)
     }
 
     /// Lists a source's citations for reuse, with usage counts.
-    pub(crate) fn source_citations(&self, source_id: &str) -> Result<Vec<SourceCitation>, String> {
+    pub(crate) fn source_citations(
+        &self,
+        source_id: &str,
+    ) -> Result<Vec<SourceCitation>, AppError> {
         let conn = self.tree.conn()?;
-        citation_store::list_source_citations(&conn, source_id)
+        Ok(citation_store::list_source_citations(&conn, source_id)?)
     }
 
     /// Attaches a source to a target event, creating the event if needed.
@@ -63,7 +69,7 @@ impl StemmaApp {
         person_id: &str,
         target: &str,
         page: Option<&str>,
-    ) -> Result<String, String> {
+    ) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let id = citation_store::add_citation(&mut conn, source_id, person_id, target, page)?;
         drop(conn);
@@ -77,7 +83,7 @@ impl StemmaApp {
         citation_id: &str,
         person_id: &str,
         target: &str,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let added = citation_store::attach_citation(&mut conn, citation_id, person_id, target)?;
         drop(conn);
@@ -94,7 +100,7 @@ impl StemmaApp {
         &mut self,
         citation_id: &str,
         event_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         citation_store::detach_citation(&conn, citation_id, event_id)?;
         drop(conn);
@@ -103,7 +109,7 @@ impl StemmaApp {
     }
 
     /// Deletes a citation without touching its source or event.
-    pub(crate) fn delete_citation(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_citation(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         citation_store::delete_citation(&conn, id)?;
         drop(conn);
@@ -361,19 +367,19 @@ impl StemmaApp {
     }
 
     /// Lists every task with its link count.
-    pub(crate) fn list_tasks(&self) -> Result<Vec<TaskSummary>, String> {
+    pub(crate) fn list_tasks(&self) -> Result<Vec<TaskSummary>, AppError> {
         let conn = self.tree.conn()?;
-        task_store::list_tasks(&conn)
+        Ok(task_store::list_tasks(&conn)?)
     }
 
     /// Loads one task for editing.
-    pub(crate) fn load_task(&self, id: &str) -> Result<Option<TaskRecord>, String> {
+    pub(crate) fn load_task(&self, id: &str) -> Result<Option<TaskRecord>, AppError> {
         let conn = self.tree.conn()?;
-        task_store::load_task(&conn, id)
+        Ok(task_store::load_task(&conn, id)?)
     }
 
     /// Inserts or updates a task.
-    pub(crate) fn save_task(&mut self, draft: &TaskDraft) -> Result<String, String> {
+    pub(crate) fn save_task(&mut self, draft: &TaskDraft) -> Result<String, AppError> {
         let conn = self.tree.conn()?;
         let id = task_store::save_task(&conn, draft)?;
         drop(conn);
@@ -382,7 +388,7 @@ impl StemmaApp {
     }
 
     /// Deletes one task and its links.
-    pub(crate) fn delete_task(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_task(&mut self, id: &str) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         task_store::delete_task(&conn, id)?;
         drop(conn);
@@ -391,19 +397,19 @@ impl StemmaApp {
     }
 
     /// Lists the distinct task folders.
-    pub(crate) fn list_task_folders(&self) -> Result<Vec<String>, String> {
+    pub(crate) fn list_task_folders(&self) -> Result<Vec<String>, AppError> {
         let conn = self.tree.conn()?;
-        task_store::list_folders(&conn)
+        Ok(task_store::list_folders(&conn)?)
     }
 
     /// Lists tasks linked to one record.
-    pub(crate) fn list_owner_tasks(&self, owner: &TaskOwner) -> Result<Vec<TaskSummary>, String> {
+    pub(crate) fn list_owner_tasks(&self, owner: &TaskOwner) -> Result<Vec<TaskSummary>, AppError> {
         let conn = self.tree.conn()?;
-        task_store::list_owner_tasks(&conn, owner)
+        Ok(task_store::list_owner_tasks(&conn, owner)?)
     }
 
     /// Attaches a task to one record.
-    pub(crate) fn attach_task(&mut self, task_id: &str, owner: &TaskOwner) -> Result<(), String> {
+    pub(crate) fn attach_task(&mut self, task_id: &str, owner: &TaskOwner) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         task_store::attach_task(&conn, task_id, owner)?;
         drop(conn);
@@ -412,7 +418,7 @@ impl StemmaApp {
     }
 
     /// Detaches a task from one record.
-    pub(crate) fn detach_task(&mut self, task_id: &str, owner: &TaskOwner) -> Result<(), String> {
+    pub(crate) fn detach_task(&mut self, task_id: &str, owner: &TaskOwner) -> Result<(), AppError> {
         let conn = self.tree.conn()?;
         task_store::detach_task(&conn, task_id, owner)?;
         drop(conn);
@@ -425,9 +431,9 @@ impl StemmaApp {
         &self,
         task_id: &str,
         surname_first: bool,
-    ) -> Result<Vec<TaskLinkSummary>, String> {
+    ) -> Result<Vec<TaskLinkSummary>, AppError> {
         let conn = self.tree.conn()?;
-        task_store::list_task_links(&conn, task_id, surname_first)
+        Ok(task_store::list_task_links(&conn, task_id, surname_first)?)
     }
 
     /// Lists every directed association.

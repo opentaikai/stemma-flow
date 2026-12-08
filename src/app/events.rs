@@ -86,15 +86,15 @@ impl StemmaApp {
     }
 
     /// Lists places with their event counts.
-    pub(crate) fn list_places(&self) -> Result<Vec<PlaceSummary>, String> {
+    pub(crate) fn list_places(&self) -> Result<Vec<PlaceSummary>, AppError> {
         let conn = self.tree.conn()?;
-        place_store::list_places(&conn)
+        Ok(place_store::list_places(&conn)?)
     }
 
     /// Loads one place for editing.
-    pub(crate) fn load_place(&self, id: &str) -> Result<Option<PlaceRecord>, String> {
+    pub(crate) fn load_place(&self, id: &str) -> Result<Option<PlaceRecord>, AppError> {
         let conn = self.tree.conn()?;
-        place_store::load_place(&conn, id)
+        Ok(place_store::load_place(&conn, id)?)
     }
 
     /// Lists the events that use a place.
@@ -102,18 +102,18 @@ impl StemmaApp {
         &self,
         id: &str,
         surname_first: bool,
-    ) -> Result<Vec<PlaceUsage>, String> {
+    ) -> Result<Vec<PlaceUsage>, AppError> {
         let conn = self.tree.conn()?;
-        place_store::list_place_usage(&conn, id, surname_first)
+        Ok(place_store::list_place_usage(&conn, id, surname_first)?)
     }
 
     /// Returns the places linked to any of `person_ids`.
     pub(crate) fn place_ids_for_people(
         &self,
         person_ids: &[String],
-    ) -> Result<std::collections::HashSet<String>, String> {
+    ) -> Result<std::collections::HashSet<String>, AppError> {
         let conn = self.tree.conn()?;
-        place_store::place_ids_for_people(&conn, person_ids)
+        Ok(place_store::place_ids_for_people(&conn, person_ids)?)
     }
 
     /// Loads one event for editing from the place list.
@@ -132,7 +132,7 @@ impl StemmaApp {
     }
 
     /// Inserts or updates a place.
-    pub(crate) fn save_place(&mut self, draft: &PlaceDraft) -> Result<String, String> {
+    pub(crate) fn save_place(&mut self, draft: &PlaceDraft) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let id = place_store::save_place(&mut conn, draft)?;
         drop(conn);
@@ -141,7 +141,7 @@ impl StemmaApp {
     }
 
     /// Deletes a place; events lose their place reference.
-    pub(crate) fn delete_place(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_place(&mut self, id: &str) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         place_store::delete_place(&mut conn, id)?;
         drop(conn);
@@ -150,19 +150,19 @@ impl StemmaApp {
     }
 
     /// Lists repositories with their linked-source counts.
-    pub(crate) fn list_repositories(&self) -> Result<Vec<RepositorySummary>, String> {
+    pub(crate) fn list_repositories(&self) -> Result<Vec<RepositorySummary>, AppError> {
         let conn = self.tree.conn()?;
-        repository_store::list_repositories(&conn)
+        Ok(repository_store::list_repositories(&conn)?)
     }
 
     /// Loads one repository for editing.
-    pub(crate) fn load_repository(&self, id: &str) -> Result<Option<RepositoryRecord>, String> {
+    pub(crate) fn load_repository(&self, id: &str) -> Result<Option<RepositoryRecord>, AppError> {
         let conn = self.tree.conn()?;
-        repository_store::load_repository(&conn, id)
+        Ok(repository_store::load_repository(&conn, id)?)
     }
 
     /// Inserts or updates a repository and its source links.
-    pub(crate) fn save_repository(&mut self, draft: &RepositoryDraft) -> Result<String, String> {
+    pub(crate) fn save_repository(&mut self, draft: &RepositoryDraft) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let id = repository_store::save_repository(&mut conn, draft)?;
         drop(conn);
@@ -171,7 +171,7 @@ impl StemmaApp {
     }
 
     /// Deletes a repository and its source links.
-    pub(crate) fn delete_repository(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn delete_repository(&mut self, id: &str) -> Result<(), AppError> {
         let mut conn = self.tree.conn_mut()?;
         repository_store::delete_repository(&mut conn, id)?;
         drop(conn);
