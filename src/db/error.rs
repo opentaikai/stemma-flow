@@ -46,6 +46,21 @@ impl DbError {
     pub fn conflict(message: impl Into<String>) -> Self {
         Self::Conflict(message.into())
     }
+
+    /// Whether this is SQLite writer contention rather than a real failure.
+    pub fn is_lock(&self) -> bool {
+        matches!(
+            self,
+            Self::Sqlite(error)
+                if matches!(
+                    error.sqlite_error_code(),
+                    Some(
+                        rusqlite::ffi::ErrorCode::DatabaseBusy
+                            | rusqlite::ffi::ErrorCode::DatabaseLocked
+                    )
+                )
+        )
+    }
 }
 
 /// Result alias used by the storage and domain layer.
@@ -76,6 +91,24 @@ mod tests {
             DbError::conflict("record changed since the draft was saved").to_string(),
             "record changed since the draft was saved"
         );
+    }
+
+    #[test]
+    fn classifies_sqlite_lock_errors() {
+        for code in [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_LOCKED] {
+            let error = DbError::from(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                None,
+            ));
+            assert!(error.is_lock(), "{} should be a lock error", error);
+        }
+
+        let ordinary = DbError::from(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            None,
+        ));
+        assert!(!ordinary.is_lock());
+        assert!(!DbError::validation("not a lock").is_lock());
     }
 
     #[test]

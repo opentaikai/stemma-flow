@@ -37,6 +37,14 @@ impl AppError {
     pub fn validation(message: impl Into<String>) -> Self {
         Self::Validation(message.into())
     }
+
+    /// Whether this is SQLite writer contention rather than a real failure.
+    pub fn is_lock(&self) -> bool {
+        match self {
+            Self::Db(error) => error.is_lock(),
+            _ => false,
+        }
+    }
 }
 
 impl From<rusqlite::Error> for AppError {
@@ -78,6 +86,17 @@ mod tests {
         let error = AppError::from(DbError::not_found("person", "p1"));
         assert_eq!(error.to_string(), "no person with id p1");
         assert!(matches!(error, AppError::Db(DbError::NotFound { .. })));
+    }
+
+    #[test]
+    fn classifies_lock_errors_through_the_db_wrapper() {
+        let locked = AppError::from(DbError::from(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        )));
+        assert!(locked.is_lock());
+        assert!(!AppError::JobBusy.is_lock());
+        assert!(!AppError::validation("not a lock").is_lock());
     }
 
     #[test]
