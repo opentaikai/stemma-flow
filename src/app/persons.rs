@@ -29,13 +29,13 @@ impl StemmaApp {
         &self,
         keep_id: &str,
         merge_id: &str,
-    ) -> Result<MergePreview, String> {
+    ) -> Result<MergePreview, AppError> {
         let conn = self.tree.conn()?;
-        merge_store::preview_merge(&conn, keep_id, merge_id)
+        Ok(merge_store::preview_merge(&conn, keep_id, merge_id)?)
     }
 
     /// Merges one person into another and deletes the merged record.
-    pub(crate) fn merge_people(&mut self, draft: &MergeDraft) -> Result<MergeReport, String> {
+    pub(crate) fn merge_people(&mut self, draft: &MergeDraft) -> Result<MergeReport, AppError> {
         let mut conn = self.tree.conn_mut()?;
         let report = merge_store::merge_people(&mut conn, draft)?;
         drop(conn);

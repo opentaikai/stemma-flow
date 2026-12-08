@@ -2504,9 +2504,9 @@ impl TreeWindow {
             } else if self.merge.preview_pair.as_ref() != Some(&(keep.clone(), merge.clone())) {
                 match self.app.preview_people_merge(&keep, &merge) {
                     Ok(preview) => self.merge.set_preview(preview),
-                    Err(message) => {
+                    Err(error) => {
                         self.merge.clear_preview();
-                        self.merge.error = Some(message);
+                        self.merge.error = Some(super::error_text(&error));
                     }
                 }
             }
@@ -2566,8 +2566,8 @@ impl TreeWindow {
                     ],
                 ));
             }
-            Err(message) => {
-                self.merge.error = Some(message);
+            Err(error) => {
+                self.merge.error = Some(super::error_text(&error));
                 self.merge.confirm = false;
             }
         }
