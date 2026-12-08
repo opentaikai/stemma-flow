@@ -4,6 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::quality::{Certainty, EvidenceQuality, InformationQuality, SourceQuality};
 
 /// One citation attached to one of a person's events.
@@ -67,10 +68,7 @@ fn parse_certainty(value: Option<String>) -> Option<Certainty> {
 
 /// Lists citations attached to `person_id`'s events, including events of the
 /// families where the person is a spouse.
-pub fn list_person_citations(
-    conn: &Connection,
-    person_id: &str,
-) -> Result<Vec<CitationRecord>, String> {
+pub fn list_person_citations(conn: &Connection, person_id: &str) -> DbResult<Vec<CitationRecord>> {
     let sql = format!(
         "SELECT c.id, c.source_id, s.title, l.event_id, e.event_type, e.date,
                 c.page_or_reference, c.quality_source, c.quality_information,
@@ -83,7 +81,7 @@ pub fn list_person_citations(
          WHERE e.person_id = ?1 OR f.husband_id = ?1 OR f.wife_id = ?1
          ORDER BY e.event_type, e.rowid, c.rowid"
     );
-    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
         .query_map(params![person_id], |row| {
             let source: Option<String> = row.get(7)?;
@@ -106,19 +104,14 @@ pub fn list_person_citations(
                 quality_certainty: parse_certainty(certainty),
                 usage: row.get(11)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Lists the events the inspector can attach a citation to: birth, death and
 /// the marriages of the person's families.
-pub fn list_citation_targets(
-    conn: &Connection,
-    person_id: &str,
-) -> Result<Vec<CitationTarget>, String> {
+pub fn list_citation_targets(conn: &Connection, person_id: &str) -> DbResult<Vec<CitationTarget>> {
     let mut targets = Vec::new();
     for (event_type, label) in [("BIRTH", "Birth"), ("DEATH", "Death")] {
         let event_id: Option<String> = conn
@@ -128,8 +121,7 @@ pub fn list_citation_targets(
                 params![person_id, event_type],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         targets.push(CitationTarget {
             key: event_type.to_string(),
             label: label.to_string(),
@@ -138,9 +130,8 @@ pub fn list_citation_targets(
         });
     }
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT f.id,
+    let mut stmt = conn.prepare(
+        "SELECT f.id,
                     (SELECT e.id FROM events e
                      WHERE e.family_id = f.id AND e.event_type = 'MARRIAGE'
                      ORDER BY e.rowid LIMIT 1),
@@ -153,8 +144,7 @@ pub fn list_citation_targets(
                  CASE WHEN f.husband_id = ?1 THEN f.wife_id ELSE f.husband_id END
              WHERE f.husband_id = ?1 OR f.wife_id = ?1
              ORDER BY f.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![person_id], |row| {
             let event_id: Option<String> = row.get(1)?;
@@ -185,25 +175,20 @@ pub fn list_citation_targets(
                 event_type: "MARRIAGE".to_string(),
                 event_id,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     targets.extend(rows);
     Ok(targets)
 }
 
 /// Lists a source's citations with their usage counts for the reuse picker.
-pub fn list_source_citations(
-    conn: &Connection,
-    source_id: &str,
-) -> Result<Vec<SourceCitation>, String> {
+pub fn list_source_citations(conn: &Connection, source_id: &str) -> DbResult<Vec<SourceCitation>> {
     let sql = format!(
         "SELECT c.id, c.page_or_reference, c.quality_source,
                 c.quality_information, c.quality_evidence, c.quality_certainty, {USAGE_SQL}
          FROM citations c WHERE c.source_id = ?1 ORDER BY c.rowid"
     );
-    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
         .query_map(params![source_id], |row| {
             let source: Option<String> = row.get(2)?;
@@ -221,32 +206,28 @@ pub fn list_source_citations(
                 quality_certainty: parse_certainty(certainty),
                 usage: row.get(6)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Updates the page and quality values of a citation; every use sees them.
-pub fn save_citation(conn: &Connection, edit: &CitationEdit) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "UPDATE citations SET page_or_reference = ?1, quality_source = ?2,
+pub fn save_citation(conn: &Connection, edit: &CitationEdit) -> DbResult<()> {
+    let changed = conn.execute(
+        "UPDATE citations SET page_or_reference = ?1, quality_source = ?2,
                 quality_information = ?3, quality_evidence = ?4, quality_certainty = ?5
              WHERE id = ?6",
-            params![
-                clean(edit.page.as_deref()),
-                edit.quality_source.map(SourceQuality::key),
-                edit.quality_information.map(InformationQuality::key),
-                edit.quality_evidence.map(EvidenceQuality::key),
-                edit.quality_certainty.map(Certainty::value),
-                edit.id
-            ],
-        )
-        .map_err(|error| error.to_string())?;
+        params![
+            clean(edit.page.as_deref()),
+            edit.quality_source.map(SourceQuality::key),
+            edit.quality_information.map(InformationQuality::key),
+            edit.quality_evidence.map(EvidenceQuality::key),
+            edit.quality_certainty.map(Certainty::value),
+            edit.id
+        ],
+    )?;
     if changed == 0 {
-        return Err(format!("no citation with id {}", edit.id));
+        return Err(DbError::not_found("citation", edit.id.clone()));
     }
     Ok(())
 }
@@ -258,8 +239,8 @@ pub fn add_citation(
     person_id: &str,
     target: &str,
     page: Option<&str>,
-) -> Result<String, String> {
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+) -> DbResult<String> {
+    let tx = super::write_transaction(conn)?;
     ensure_person(&tx, person_id)?;
     let source_exists = tx
         .query_row(
@@ -267,10 +248,9 @@ pub fn add_citation(
             params![source_id],
             |row| row.get::<_, i64>(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if source_exists.is_none() {
-        return Err(format!("no source with id {source_id}"));
+        return Err(DbError::not_found("source", source_id));
     }
     let event_id = resolve_target(&tx, person_id, target)?;
 
@@ -278,14 +258,12 @@ pub fn add_citation(
     tx.execute(
         "INSERT INTO citations (id, source_id, page_or_reference) VALUES (?1, ?2, ?3)",
         params![citation_id, source_id, clean(page)],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     tx.execute(
         "INSERT INTO citation_links (citation_id, event_id) VALUES (?1, ?2)",
         params![citation_id, event_id],
-    )
-    .map_err(|error| error.to_string())?;
-    tx.commit().map_err(|error| error.to_string())?;
+    )?;
+    tx.commit()?;
     Ok(citation_id)
 }
 
@@ -297,8 +275,8 @@ pub fn attach_citation(
     citation_id: &str,
     person_id: &str,
     target: &str,
-) -> Result<bool, String> {
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+) -> DbResult<bool> {
+    let tx = super::write_transaction(conn)?;
     ensure_person(&tx, person_id)?;
     let citation_exists = tx
         .query_row(
@@ -306,68 +284,62 @@ pub fn attach_citation(
             params![citation_id],
             |row| row.get::<_, i64>(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if citation_exists.is_none() {
-        return Err(format!("no citation with id {citation_id}"));
+        return Err(DbError::not_found("citation", citation_id));
     }
     let event_id = resolve_target(&tx, person_id, target)?;
-    let changed = tx
-        .execute(
-            "INSERT OR IGNORE INTO citation_links (citation_id, event_id) VALUES (?1, ?2)",
-            params![citation_id, event_id],
-        )
-        .map_err(|error| error.to_string())?;
-    tx.commit().map_err(|error| error.to_string())?;
+    let changed = tx.execute(
+        "INSERT OR IGNORE INTO citation_links (citation_id, event_id) VALUES (?1, ?2)",
+        params![citation_id, event_id],
+    )?;
+    tx.commit()?;
     Ok(changed > 0)
 }
 
 /// Removes one citation-to-event link; the citation itself stays reusable.
-pub fn detach_citation(conn: &Connection, citation_id: &str, event_id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute(
-            "DELETE FROM citation_links WHERE citation_id = ?1 AND event_id = ?2",
-            params![citation_id, event_id],
-        )
-        .map_err(|error| error.to_string())?;
+pub fn detach_citation(conn: &Connection, citation_id: &str, event_id: &str) -> DbResult<()> {
+    let changed = conn.execute(
+        "DELETE FROM citation_links WHERE citation_id = ?1 AND event_id = ?2",
+        params![citation_id, event_id],
+    )?;
     if changed == 0 {
-        return Err(format!(
+        return Err(DbError::validation(format!(
             "citation {citation_id} is not attached to event {event_id}"
-        ));
+        )));
     }
     Ok(())
 }
 
 /// Removes a citation and all of its links; source and events are unaffected.
-pub fn delete_citation(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM citations WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_citation(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM citations WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no citation with id {id}"));
+        return Err(DbError::not_found("citation", id));
     }
     Ok(())
 }
 
-fn ensure_person(conn: &Connection, person_id: &str) -> Result<(), String> {
+fn ensure_person(conn: &Connection, person_id: &str) -> DbResult<()> {
     let exists = conn
         .query_row(
             "SELECT 1 FROM people WHERE id = ?1",
             params![person_id],
             |row| row.get::<_, i64>(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if exists.is_none() {
-        return Err(format!("no person with id {person_id}"));
+        return Err(DbError::not_found("person", person_id));
     }
     Ok(())
 }
 
-fn resolve_target(conn: &Connection, person_id: &str, target: &str) -> Result<String, String> {
+fn resolve_target(conn: &Connection, person_id: &str, target: &str) -> DbResult<String> {
     if let Some(family_id) = target.strip_prefix("MARRIAGE:") {
         if family_id.is_empty() {
-            return Err("marriage target is missing a family id".to_string());
+            return Err(DbError::validation(
+                "marriage target is missing a family id",
+            ));
         }
         let belongs = conn
             .query_row(
@@ -376,12 +348,11 @@ fn resolve_target(conn: &Connection, person_id: &str, target: &str) -> Result<St
                 params![family_id, person_id],
                 |row| row.get::<_, i64>(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         if belongs.is_none() {
-            return Err(format!(
+            return Err(DbError::validation(format!(
                 "person {person_id} is not a spouse in family {family_id}"
-            ));
+            )));
         }
         let event_id: Option<String> = conn
             .query_row(
@@ -390,8 +361,7 @@ fn resolve_target(conn: &Connection, person_id: &str, target: &str) -> Result<St
                 params![family_id],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?;
+            .optional()?;
         return match event_id {
             Some(event_id) => Ok(event_id),
             None => create_event(conn, "MARRIAGE", None, Some(family_id)),
@@ -399,7 +369,9 @@ fn resolve_target(conn: &Connection, person_id: &str, target: &str) -> Result<St
     }
 
     if !matches!(target, "BIRTH" | "DEATH") {
-        return Err(format!("unsupported citation target {target}"));
+        return Err(DbError::validation(format!(
+            "unsupported citation target {target}"
+        )));
     }
     let event_id: Option<String> = conn
         .query_row(
@@ -408,8 +380,7 @@ fn resolve_target(conn: &Connection, person_id: &str, target: &str) -> Result<St
             params![person_id, target],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     match event_id {
         Some(event_id) => Ok(event_id),
         None => create_event(conn, target, Some(person_id), None),
@@ -421,13 +392,12 @@ fn create_event(
     event_type: &str,
     person_id: Option<&str>,
     family_id: Option<&str>,
-) -> Result<String, String> {
+) -> DbResult<String> {
     let event_id = Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO events (id, event_type, person_id, family_id) VALUES (?1, ?2, ?3, ?4)",
         params![event_id, event_type, person_id, family_id],
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(event_id)
 }
 
@@ -567,11 +537,17 @@ mod tests {
         let source = source(&conn, "s1", "Parish Book");
 
         assert!(
-            add_citation(&mut conn, "missing", &person, "BIRTH", None).is_err(),
+            matches!(
+                add_citation(&mut conn, "missing", &person, "BIRTH", None),
+                Err(DbError::NotFound { .. })
+            ),
             "unknown source rejected"
         );
         assert!(
-            add_citation(&mut conn, &source, &person, "MARRIAGE", None).is_err(),
+            matches!(
+                add_citation(&mut conn, &source, &person, "MARRIAGE", None),
+                Err(DbError::Validation(_))
+            ),
             "unsupported target rejected"
         );
     }
@@ -625,6 +601,10 @@ mod tests {
             .event_id
             .clone();
         detach_citation(&conn, &id, &death_event).expect("citation detached");
+        assert!(matches!(
+            detach_citation(&conn, &id, &death_event),
+            Err(DbError::Validation(_))
+        ));
         let citations = list_person_citations(&conn, &person).expect("citations list");
         assert_eq!(citations.len(), 1);
         assert_eq!(citations[0].usage, 1);
@@ -692,15 +672,24 @@ mod tests {
         let id = add_citation(&mut conn, &source, &ada, "BIRTH", None).expect("citation added");
 
         assert!(
-            attach_citation(&mut conn, "missing", &ada, "DEATH").is_err(),
+            matches!(
+                attach_citation(&mut conn, "missing", &ada, "DEATH"),
+                Err(DbError::NotFound { .. })
+            ),
             "unknown citation rejected"
         );
         assert!(
-            attach_citation(&mut conn, &id, &ada, "MARRIAGE:f1").is_err(),
+            matches!(
+                attach_citation(&mut conn, &id, &ada, "MARRIAGE:f1"),
+                Err(DbError::Validation(_))
+            ),
             "unknown family rejected"
         );
         assert!(
-            attach_citation(&mut conn, &id, &bo, "UNKNOWN").is_err(),
+            matches!(
+                attach_citation(&mut conn, &id, &bo, "UNKNOWN"),
+                Err(DbError::Validation(_))
+            ),
             "unsupported target rejected"
         );
     }
@@ -730,6 +719,10 @@ mod tests {
         let id = add_citation(&mut conn, &source, &person, "BIRTH", None).expect("citation added");
 
         delete_citation(&conn, &id).expect("citation deleted");
+        assert!(matches!(
+            delete_citation(&conn, &id),
+            Err(DbError::NotFound { .. })
+        ));
 
         assert!(
             list_person_citations(&conn, &person)

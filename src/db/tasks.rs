@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
 use crate::model::name::format_name;
 
 /// Whether a research task is still open or finished.
@@ -164,18 +165,16 @@ fn row_status(value: String) -> TaskStatus {
 }
 
 /// Lists every task with its link count.
-pub fn list_tasks(conn: &Connection) -> Result<Vec<TaskSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT t.id, t.title, t.description, t.status, t.priority, t.folder,
+pub fn list_tasks(conn: &Connection) -> DbResult<Vec<TaskSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.title, t.description, t.status, t.priority, t.folder,
                     t.due_date, t.completed_at,
                     (SELECT COUNT(*) FROM task_links l WHERE l.task_id = t.id)
              FROM tasks t
              ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END,
                       t.priority IS NULL, t.priority DESC,
                       t.due_date IS NULL, t.due_date, t.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(TaskSummary {
@@ -189,15 +188,13 @@ pub fn list_tasks(conn: &Connection) -> Result<Vec<TaskSummary>, String> {
                 completed_at: row.get(7)?,
                 link_count: row.get(8)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads one task for editing.
-pub fn load_task(conn: &Connection, id: &str) -> Result<Option<TaskRecord>, String> {
+pub fn load_task(conn: &Connection, id: &str) -> DbResult<Option<TaskRecord>> {
     conn.query_row(
         "SELECT id, title, description, status, priority, folder, due_date,
                 completed_at, created_at, updated_at
@@ -220,12 +217,12 @@ pub fn load_task(conn: &Connection, id: &str) -> Result<Option<TaskRecord>, Stri
         },
     )
     .optional()
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Inserts or updates a task, maintaining the completion time from status.
-pub fn save_task(conn: &Connection, draft: &TaskDraft) -> Result<String, String> {
-    let title = clean(&draft.title).ok_or_else(|| "task title is required".to_string())?;
+pub fn save_task(conn: &Connection, draft: &TaskDraft) -> DbResult<String> {
+    let title = clean(&draft.title).ok_or_else(|| DbError::validation("task title is required"))?;
     let description = clean(&draft.description);
     let folder = clean(&draft.folder);
     let due_date = clean(&draft.due_date);
@@ -237,18 +234,14 @@ pub fn save_task(conn: &Connection, draft: &TaskDraft) -> Result<String, String>
                 params![id],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(|error| error.to_string())?
+            .optional()?
             .flatten(),
         None => None,
     };
     let completed_at = if draft.status == TaskStatus::Done {
         match existing_completed {
             Some(value) => Some(value),
-            None => Some(
-                conn.query_row("SELECT datetime('now')", [], |row| row.get(0))
-                    .map_err(|error| error.to_string())?,
-            ),
+            None => Some(conn.query_row("SELECT datetime('now')", [], |row| row.get(0))?),
         }
     } else {
         None
@@ -258,78 +251,68 @@ pub fn save_task(conn: &Connection, draft: &TaskDraft) -> Result<String, String>
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     let changed = match &draft.id {
-        Some(existing) => conn
-            .execute(
-                "UPDATE tasks SET title = ?1, description = ?2, status = ?3,
+        Some(existing) => conn.execute(
+            "UPDATE tasks SET title = ?1, description = ?2, status = ?3,
                     priority = ?4, folder = ?5, due_date = ?6, completed_at = ?7,
                     updated_at = datetime('now')
                  WHERE id = ?8",
-                params![
-                    title,
-                    description,
-                    status,
-                    draft.priority,
-                    folder,
-                    due_date,
-                    completed_at,
-                    existing
-                ],
-            )
-            .map_err(|error| error.to_string())?,
-        None => conn
-            .execute(
-                "INSERT INTO tasks
+            params![
+                title,
+                description,
+                status,
+                draft.priority,
+                folder,
+                due_date,
+                completed_at,
+                existing
+            ],
+        )?,
+        None => conn.execute(
+            "INSERT INTO tasks
                  (id, title, description, status, priority, folder, due_date, completed_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    id,
-                    title,
-                    description,
-                    status,
-                    draft.priority,
-                    folder,
-                    due_date,
-                    completed_at
-                ],
-            )
-            .map_err(|error| error.to_string())?,
+            params![
+                id,
+                title,
+                description,
+                status,
+                draft.priority,
+                folder,
+                due_date,
+                completed_at
+            ],
+        )?,
     };
     if changed == 0 {
-        return Err(format!("no task with id {id}"));
+        return Err(DbError::not_found("task", id));
     }
     Ok(id)
 }
 
 /// Deletes one task and its links.
-pub fn delete_task(conn: &Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM tasks WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_task(conn: &Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no task with id {id}"));
+        return Err(DbError::not_found("task", id));
     }
     Ok(())
 }
 
 /// Lists distinct non-empty folders in task order.
-pub fn list_folders(conn: &Connection) -> Result<Vec<String>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT DISTINCT folder FROM tasks
+pub fn list_folders(conn: &Connection) -> DbResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT folder FROM tasks
              WHERE folder IS NOT NULL AND trim(folder) <> ''
              ORDER BY folder COLLATE NOCASE",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
-        .query_map([], |row| row.get(0))
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Lists tasks linked to one record.
-pub fn list_owner_tasks(conn: &Connection, owner: &TaskOwner) -> Result<Vec<TaskSummary>, String> {
+pub fn list_owner_tasks(conn: &Connection, owner: &TaskOwner) -> DbResult<Vec<TaskSummary>> {
     let sql = format!(
         "SELECT t.id, t.title, t.description, t.status, t.priority, t.folder,
                 t.due_date, t.completed_at,
@@ -342,7 +325,7 @@ pub fn list_owner_tasks(conn: &Connection, owner: &TaskOwner) -> Result<Vec<Task
                   t.due_date IS NULL, t.due_date, t.rowid",
         owner.column()
     );
-    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
         .query_map(params![owner.id()], |row| {
             Ok(TaskSummary {
@@ -356,15 +339,13 @@ pub fn list_owner_tasks(conn: &Connection, owner: &TaskOwner) -> Result<Vec<Task
                 completed_at: row.get(7)?,
                 link_count: row.get(8)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Attaches a task to one record, ignoring an existing duplicate.
-pub fn attach_task(conn: &Connection, task_id: &str, owner: &TaskOwner) -> Result<(), String> {
+pub fn attach_task(conn: &Connection, task_id: &str, owner: &TaskOwner) -> DbResult<()> {
     ensure_exists(conn, "tasks", task_id)?;
     ensure_exists(conn, owner.table(), owner.id())?;
     if is_attached(conn, task_id, owner)? {
@@ -374,22 +355,19 @@ pub fn attach_task(conn: &Connection, task_id: &str, owner: &TaskOwner) -> Resul
         "INSERT INTO task_links (task_id, {}) VALUES (?1, ?2)",
         owner.column()
     );
-    conn.execute(&sql, params![task_id, owner.id()])
-        .map_err(|error| error.to_string())?;
+    conn.execute(&sql, params![task_id, owner.id()])?;
     Ok(())
 }
 
 /// Detaches one task from one record.
-pub fn detach_task(conn: &Connection, task_id: &str, owner: &TaskOwner) -> Result<(), String> {
+pub fn detach_task(conn: &Connection, task_id: &str, owner: &TaskOwner) -> DbResult<()> {
     let sql = format!(
         "DELETE FROM task_links WHERE task_id = ?1 AND {} = ?2",
         owner.column()
     );
-    let changed = conn
-        .execute(&sql, params![task_id, owner.id()])
-        .map_err(|error| error.to_string())?;
+    let changed = conn.execute(&sql, params![task_id, owner.id()])?;
     if changed == 0 {
-        return Err("task link no longer exists".to_string());
+        return Err(DbError::validation("task link no longer exists"));
     }
     Ok(())
 }
@@ -399,15 +377,13 @@ pub fn list_task_links(
     conn: &Connection,
     task_id: &str,
     surname_first: bool,
-) -> Result<Vec<TaskLinkSummary>, String> {
+) -> DbResult<Vec<TaskLinkSummary>> {
     let mut links = Vec::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix
              FROM task_links l JOIN people p ON p.id = l.person_id
              WHERE l.task_id = ?1 AND l.person_id IS NOT NULL ORDER BY p.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![task_id], |row| {
             let name = format_name(
@@ -427,18 +403,14 @@ pub fn list_task_links(
                     name
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT f.id FROM task_links l JOIN families f ON f.id = l.family_id
+    let mut stmt = conn.prepare(
+        "SELECT f.id FROM task_links l JOIN families f ON f.id = l.family_id
              WHERE l.task_id = ?1 AND l.family_id IS NOT NULL ORDER BY f.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![task_id], |row| {
             Ok(TaskLinkSummary {
@@ -446,20 +418,16 @@ pub fn list_task_links(
                 owner_id: row.get(0)?,
                 label: "Family".to_string(),
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT e.id, COALESCE(ft.label, e.event_type), e.date
+    let mut stmt = conn.prepare(
+        "SELECT e.id, COALESCE(ft.label, e.event_type), e.date
              FROM task_links l JOIN events e ON e.id = l.event_id
              LEFT JOIN fact_types ft ON ft.key = e.event_type
              WHERE l.task_id = ?1 AND l.event_id IS NOT NULL ORDER BY e.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![task_id], |row| {
             let label: String = row.get(1)?;
@@ -472,18 +440,14 @@ pub fn list_task_links(
                     None => label,
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT s.id, s.title FROM task_links l JOIN sources s ON s.id = l.source_id
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.title FROM task_links l JOIN sources s ON s.id = l.source_id
              WHERE l.task_id = ?1 AND l.source_id IS NOT NULL ORDER BY s.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![task_id], |row| {
             Ok(TaskLinkSummary {
@@ -491,20 +455,16 @@ pub fn list_task_links(
                 owner_id: row.get(0)?,
                 label: row.get(1)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT c.id, s.title, c.page_or_reference
+    let mut stmt = conn.prepare(
+        "SELECT c.id, s.title, c.page_or_reference
              FROM task_links l JOIN citations c ON c.id = l.citation_id
              JOIN sources s ON s.id = c.source_id
              WHERE l.task_id = ?1 AND l.citation_id IS NOT NULL ORDER BY c.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![task_id], |row| {
             let title: String = row.get(1)?;
@@ -517,18 +477,14 @@ pub fn list_task_links(
                     None => title,
                 },
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name FROM task_links l JOIN places p ON p.id = l.place_id
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name FROM task_links l JOIN places p ON p.id = l.place_id
              WHERE l.task_id = ?1 AND l.place_id IS NOT NULL ORDER BY p.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![task_id], |row| {
             Ok(TaskLinkSummary {
@@ -536,19 +492,15 @@ pub fn list_task_links(
                 owner_id: row.get(0)?,
                 label: row.get(1)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT m.id, COALESCE(m.caption, m.file_path)
+    let mut stmt = conn.prepare(
+        "SELECT m.id, COALESCE(m.caption, m.file_path)
              FROM task_links l JOIN media m ON m.id = l.media_id
              WHERE l.task_id = ?1 AND l.media_id IS NOT NULL ORDER BY m.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![task_id], |row| {
             Ok(TaskLinkSummary {
@@ -556,27 +508,24 @@ pub fn list_task_links(
                 owner_id: row.get(0)?,
                 label: row.get(1)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     links.extend(rows);
     Ok(links)
 }
 
-fn ensure_exists(conn: &Connection, table: &str, id: &str) -> Result<(), String> {
+fn ensure_exists(conn: &Connection, table: &'static str, id: &str) -> DbResult<()> {
     let sql = format!("SELECT 1 FROM {table} WHERE id = ?1");
     let found: Option<i64> = conn
         .query_row(&sql, params![id], |row| row.get(0))
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if found.is_none() {
-        return Err(format!("no {table} record with id {id}"));
+        return Err(DbError::not_found(table, id));
     }
     Ok(())
 }
 
-fn is_attached(conn: &Connection, task_id: &str, owner: &TaskOwner) -> Result<bool, String> {
+fn is_attached(conn: &Connection, task_id: &str, owner: &TaskOwner) -> DbResult<bool> {
     let sql = format!(
         "SELECT 1 FROM task_links WHERE task_id = ?1 AND {} = ?2",
         owner.column()
@@ -586,7 +535,7 @@ fn is_attached(conn: &Connection, task_id: &str, owner: &TaskOwner) -> Result<bo
     })
     .optional()
     .map(|found| found.is_some())
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 #[cfg(test)]
@@ -663,7 +612,10 @@ mod tests {
                 .as_deref(),
             Some("Search the parish books")
         );
-        assert!(save_task(&conn, &draft("  ")).is_err());
+        assert!(matches!(
+            save_task(&conn, &draft("  ")),
+            Err(DbError::Validation(_))
+        ));
     }
 
     #[test]
@@ -700,6 +652,14 @@ mod tests {
 
         detach_task(&conn, &id, &TaskOwner::Person("p1".to_string())).expect("detach");
         assert_eq!(list_task_links(&conn, &id, false).expect("links").len(), 6);
+        assert!(matches!(
+            detach_task(&conn, &id, &TaskOwner::Person("p1".to_string())),
+            Err(DbError::Validation(_))
+        ));
+        assert!(matches!(
+            attach_task(&conn, "missing", &TaskOwner::Person("p1".to_string())),
+            Err(DbError::NotFound { .. })
+        ));
     }
 
     #[test]
@@ -717,6 +677,10 @@ mod tests {
 
         attach_task(&conn, &id, &TaskOwner::Place("pl1".to_string())).expect("attach");
         delete_task(&conn, &id).expect("delete task");
+        assert!(matches!(
+            delete_task(&conn, &id),
+            Err(DbError::NotFound { .. })
+        ));
         assert!(
             list_owner_tasks(&conn, &TaskOwner::Place("pl1".to_string()))
                 .expect("owner tasks")

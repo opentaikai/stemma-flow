@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::db::{DbError, DbResult};
+
 /// One place row with its event usage count.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaceSummary {
@@ -60,10 +62,9 @@ fn clean(value: &str) -> Option<String> {
 }
 
 /// Lists places with their event counts.
-pub fn list_places(conn: &Connection) -> Result<Vec<PlaceSummary>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT p.id, p.name,
+pub fn list_places(conn: &Connection) -> DbResult<Vec<PlaceSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name,
                     (SELECT group_concat(body, char(10))
                      FROM (SELECT body FROM notes WHERE place_id = p.id
                            ORDER BY sort_order, rowid)),
@@ -71,8 +72,7 @@ pub fn list_places(conn: &Connection) -> Result<Vec<PlaceSummary>, String> {
                     (SELECT COUNT(*) FROM events e WHERE e.place_id = p.id)
              FROM places p
              ORDER BY p.name COLLATE NOCASE, p.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(PlaceSummary {
@@ -83,15 +83,13 @@ pub fn list_places(conn: &Connection) -> Result<Vec<PlaceSummary>, String> {
                 longitude: row.get(4)?,
                 event_count: row.get(5)?,
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 /// Loads one place for editing.
-pub fn load_place(conn: &Connection, id: &str) -> Result<Option<PlaceRecord>, String> {
+pub fn load_place(conn: &Connection, id: &str) -> DbResult<Option<PlaceRecord>> {
     conn.query_row(
         "SELECT id, name, latitude, longitude FROM places WHERE id = ?1",
         params![id],
@@ -105,7 +103,7 @@ pub fn load_place(conn: &Connection, id: &str) -> Result<Option<PlaceRecord>, St
         },
     )
     .optional()
-    .map_err(|error| error.to_string())
+    .map_err(DbError::from)
 }
 
 /// Lists every event that uses a place, with person and couple names.
@@ -113,10 +111,9 @@ pub fn list_place_usage(
     conn: &Connection,
     place_id: &str,
     surname_first: bool,
-) -> Result<Vec<PlaceUsage>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT e.id, e.event_type, COALESCE(ft.label, e.event_type), e.date,
+) -> DbResult<Vec<PlaceUsage>> {
+    let mut stmt = conn.prepare(
+        "SELECT e.id, e.event_type, COALESCE(ft.label, e.event_type), e.date,
                     e.person_id, p.name_prefix, p.given_name, p.middle_name,
                     p.surname, p.name_suffix,
                     e.family_id,
@@ -132,8 +129,7 @@ pub fn list_place_usage(
              LEFT JOIN people w ON w.id = f.wife_id
              WHERE e.place_id = ?1
              ORDER BY e.event_type, e.date, e.rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    )?;
     let rows = stmt
         .query_map(params![place_id], |row| {
             Ok(PlaceUsage {
@@ -170,10 +166,8 @@ pub fn list_place_usage(
                     surname_first,
                 ),
             })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -197,55 +191,53 @@ fn display_name(
 }
 
 /// Inserts or updates a place.
-pub fn save_place(conn: &mut Connection, draft: &PlaceDraft) -> Result<String, String> {
-    let name = clean(&draft.name).ok_or_else(|| "Place name is required".to_string())?;
+pub fn save_place(conn: &mut Connection, draft: &PlaceDraft) -> DbResult<String> {
+    let name = clean(&draft.name).ok_or_else(|| DbError::validation("Place name is required"))?;
     if let Some(latitude) = draft.latitude
         && (!latitude.is_finite() || !(-90.0..=90.0).contains(&latitude))
     {
-        return Err("Latitude must be between -90 and 90".to_string());
+        return Err(DbError::validation("Latitude must be between -90 and 90"));
     }
     if let Some(longitude) = draft.longitude
         && (!longitude.is_finite() || !(-180.0..=180.0).contains(&longitude))
     {
-        return Err("Longitude must be between -180 and 180".to_string());
+        return Err(DbError::validation(
+            "Longitude must be between -180 and 180",
+        ));
     }
 
     let id = draft
         .id
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    let tx = super::write_transaction(conn).map_err(|error| error.to_string())?;
+    let tx = super::write_transaction(conn)?;
     let duplicate: Option<String> = tx
         .query_row(
             "SELECT id FROM places WHERE name = ?1",
             params![name],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(|error| error.to_string())?;
+        .optional()?;
     if let Some(existing_id) = duplicate
         && existing_id != id
     {
-        return Err("A place with this name already exists".to_string());
+        return Err(DbError::conflict("A place with this name already exists"));
     }
 
-    let changed = tx
-        .execute(
-            "UPDATE places SET name = ?1, latitude = ?2, longitude = ?3,
+    let changed = tx.execute(
+        "UPDATE places SET name = ?1, latitude = ?2, longitude = ?3,
                 updated_at = datetime('now')
              WHERE id = ?4",
-            params![name, draft.latitude, draft.longitude, id],
-        )
-        .map_err(|error| error.to_string())?;
+        params![name, draft.latitude, draft.longitude, id],
+    )?;
     if changed == 0 {
         tx.execute(
             "INSERT INTO places (id, name, latitude, longitude)
              VALUES (?1, ?2, ?3, ?4)",
             params![id, name, draft.latitude, draft.longitude],
-        )
-        .map_err(|error| error.to_string())?;
+        )?;
     }
-    tx.commit().map_err(|error| error.to_string())?;
+    tx.commit()?;
     Ok(id)
 }
 
@@ -255,33 +247,30 @@ pub fn set_coordinates(
     place_id: &str,
     latitude: f64,
     longitude: f64,
-) -> Result<(), String> {
+) -> DbResult<()> {
     if !latitude.is_finite() || !(-90.0..=90.0).contains(&latitude) {
-        return Err("Latitude must be between -90 and 90".to_string());
+        return Err(DbError::validation("Latitude must be between -90 and 90"));
     }
     if !longitude.is_finite() || !(-180.0..=180.0).contains(&longitude) {
-        return Err("Longitude must be between -180 and 180".to_string());
+        return Err(DbError::validation(
+            "Longitude must be between -180 and 180",
+        ));
     }
-    let changed = conn
-        .execute(
-            "UPDATE places
+    let changed = conn.execute(
+        "UPDATE places
              SET latitude = ?1, longitude = ?2, updated_at = datetime('now')
              WHERE id = ?3",
-            params![latitude, longitude, place_id],
-        )
-        .map_err(|error| error.to_string())?;
+        params![latitude, longitude, place_id],
+    )?;
     if changed == 0 {
-        return Err(format!("no place with id {place_id}"));
+        return Err(DbError::not_found("place", place_id));
     }
     Ok(())
 }
 
 /// Lists the places linked to any of `person_ids` through person, witness or
 /// spouse-family events.
-pub fn place_ids_for_people(
-    conn: &Connection,
-    person_ids: &[String],
-) -> Result<HashSet<String>, String> {
+pub fn place_ids_for_people(conn: &Connection, person_ids: &[String]) -> DbResult<HashSet<String>> {
     const CHUNK: usize = 200;
     let mut place_ids = HashSet::new();
     for chunk in person_ids.chunks(CHUNK) {
@@ -303,26 +292,22 @@ pub fn place_ids_for_people(
         for _ in 0..4 {
             values.extend(chunk.iter().cloned());
         }
-        let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
-        let rows = stmt
-            .query_map(rusqlite::params_from_iter(values), |row| {
-                row.get::<_, String>(0)
-            })
-            .map_err(|error| error.to_string())?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |row| {
+            row.get::<_, String>(0)
+        })?;
         for row in rows {
-            place_ids.insert(row.map_err(|error| error.to_string())?);
+            place_ids.insert(row?);
         }
     }
     Ok(place_ids)
 }
 
 /// Deletes a place; events lose their place and place links cascade.
-pub fn delete_place(conn: &mut Connection, id: &str) -> Result<(), String> {
-    let changed = conn
-        .execute("DELETE FROM places WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
+pub fn delete_place(conn: &mut Connection, id: &str) -> DbResult<()> {
+    let changed = conn.execute("DELETE FROM places WHERE id = ?1", params![id])?;
     if changed == 0 {
-        return Err(format!("no place with id {id}"));
+        return Err(DbError::not_found("place", id));
     }
     Ok(())
 }
@@ -452,7 +437,10 @@ mod tests {
         assert!(set_coordinates(&conn, &id, 91.0, 17.0).is_err());
         assert!(set_coordinates(&conn, &id, 59.0, 181.0).is_err());
         assert!(set_coordinates(&conn, &id, f64::NAN, 17.0).is_err());
-        assert!(set_coordinates(&conn, "missing", 59.0, 17.0).is_err());
+        assert!(matches!(
+            set_coordinates(&conn, "missing", 59.0, 17.0),
+            Err(DbError::NotFound { .. })
+        ));
     }
 
     #[test]
@@ -531,28 +519,30 @@ mod tests {
         )
         .expect("place saves");
 
-        assert!(
+        assert!(matches!(
             save_place(
                 &mut conn,
                 &PlaceDraft {
                     name: "   ".to_string(),
                     ..PlaceDraft::default()
                 }
-            )
-            .is_err()
-        );
+            ),
+            Err(DbError::Validation(_))
+        ));
         assert!(
-            save_place(
-                &mut conn,
-                &PlaceDraft {
-                    name: "Uppsala".to_string(),
-                    ..PlaceDraft::default()
-                }
-            )
-            .is_err(),
+            matches!(
+                save_place(
+                    &mut conn,
+                    &PlaceDraft {
+                        name: "Uppsala".to_string(),
+                        ..PlaceDraft::default()
+                    }
+                ),
+                Err(DbError::Conflict(_))
+            ),
             "duplicate names are rejected"
         );
-        assert!(
+        assert!(matches!(
             save_place(
                 &mut conn,
                 &PlaceDraft {
@@ -561,10 +551,10 @@ mod tests {
                     latitude: Some(91.0),
                     ..PlaceDraft::default()
                 }
-            )
-            .is_err()
-        );
-        assert!(
+            ),
+            Err(DbError::Validation(_))
+        ));
+        assert!(matches!(
             save_place(
                 &mut conn,
                 &PlaceDraft {
@@ -573,9 +563,9 @@ mod tests {
                     longitude: Some(f64::NAN),
                     ..PlaceDraft::default()
                 }
-            )
-            .is_err()
-        );
+            ),
+            Err(DbError::Validation(_))
+        ));
     }
 
     #[test]
@@ -602,6 +592,10 @@ mod tests {
         .expect("media link insert");
 
         delete_place(&mut conn, &id).expect("place deletes");
+        assert!(matches!(
+            delete_place(&mut conn, &id),
+            Err(DbError::NotFound { .. })
+        ));
 
         let place_id: Option<String> = conn
             .query_row("SELECT place_id FROM events WHERE id = 'e1'", [], |row| {

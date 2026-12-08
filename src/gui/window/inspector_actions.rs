@@ -162,10 +162,7 @@ impl TreeWindow {
         citations.pending_delete = None;
         citations.choices.clear();
         citations.choices_source = None;
-        let sources = self
-            .app
-            .list_sources()
-            .map_err(|error| super::error_text(&error));
+        let sources = self.app.list_sources();
         match (
             self.app.list_person_citations(person_id),
             sources,
@@ -195,8 +192,8 @@ impl TreeWindow {
                     citations.add_source = None;
                 }
             }
-            (Err(message), _, _) | (_, Err(message), _) | (_, _, Err(message)) => {
-                citations.error = Some(message);
+            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                citations.error = Some(super::error_text(&error));
             }
         }
     }
@@ -301,8 +298,8 @@ impl TreeWindow {
             InspectorAction::SaveCitations(edits) => {
                 let mut failure = None;
                 for edit in edits.iter() {
-                    if let Err(message) = self.app.save_citation(edit) {
-                        failure = Some(message);
+                    if let Err(error) = self.app.save_citation(edit) {
+                        failure = Some(super::error_text(&error));
                         break;
                     }
                 }
@@ -324,28 +321,28 @@ impl TreeWindow {
                     editor.citations.add_page.clear();
                     self.fill_editor_citations(&mut editor.citations, &person_id);
                 }
-                Err(message) => editor.citations.error = Some(message),
+                Err(error) => editor.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::AttachCitation {
                 citation_id,
                 target,
             } => match self.app.attach_citation(&citation_id, &person_id, &target) {
                 Ok(_) => self.fill_editor_citations(&mut editor.citations, &person_id),
-                Err(message) => editor.citations.error = Some(message),
+                Err(error) => editor.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DetachCitation {
                 citation_id,
                 event_id,
             } => match self.app.detach_citation(&citation_id, &event_id) {
                 Ok(()) => self.fill_editor_citations(&mut editor.citations, &person_id),
-                Err(message) => editor.citations.error = Some(message),
+                Err(error) => editor.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DeleteCitation(id) => match self.app.delete_citation(&id) {
                 Ok(()) => {
                     editor.citations.pending_delete = None;
                     self.fill_editor_citations(&mut editor.citations, &person_id);
                 }
-                Err(message) => editor.citations.error = Some(message),
+                Err(error) => editor.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::LoadCitationChoices(source_id) => {
                 editor.citations.add_source = Some(source_id.clone());
@@ -354,7 +351,7 @@ impl TreeWindow {
                         editor.citations.choices = choices;
                         editor.citations.choices_source = Some(source_id);
                     }
-                    Err(message) => editor.citations.error = Some(message),
+                    Err(error) => editor.citations.error = Some(super::error_text(&error)),
                 }
             }
             InspectorAction::SetPersonPrivate(private) => {
@@ -652,8 +649,8 @@ impl TreeWindow {
             InspectorAction::SaveCitations(edits) => {
                 let mut failure = None;
                 for edit in edits.iter() {
-                    if let Err(message) = self.app.save_citation(edit) {
-                        failure = Some(message);
+                    if let Err(error) = self.app.save_citation(edit) {
+                        failure = Some(super::error_text(&error));
                         break;
                     }
                 }
@@ -676,21 +673,21 @@ impl TreeWindow {
                     self.inspector.citations.add_page.clear();
                     self.inspector.citations.loaded = false;
                 }
-                Err(message) => self.inspector.citations.error = Some(message),
+                Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::AttachCitation {
                 citation_id,
                 target,
             } => match self.app.attach_citation(&citation_id, person_id, &target) {
                 Ok(_) => self.inspector.citations.loaded = false,
-                Err(message) => self.inspector.citations.error = Some(message),
+                Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DetachCitation {
                 citation_id,
                 event_id,
             } => match self.app.detach_citation(&citation_id, &event_id) {
                 Ok(()) => self.inspector.citations.loaded = false,
-                Err(message) => self.inspector.citations.error = Some(message),
+                Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DeleteCitation(id) => match self.app.delete_citation(&id) {
                 Ok(()) => {
@@ -698,7 +695,7 @@ impl TreeWindow {
                     self.inspector.citations.pending_delete = None;
                     self.inspector.citations.loaded = false;
                 }
-                Err(message) => self.inspector.citations.error = Some(message),
+                Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::LoadCitationChoices(source_id) => {
                 self.inspector.citations.add_source = Some(source_id);
@@ -942,10 +939,7 @@ impl TreeWindow {
             self.inspector.citations.targets.clear();
             return;
         };
-        let sources = self
-            .app
-            .list_sources()
-            .map_err(|error| super::error_text(&error));
+        let sources = self.app.list_sources();
         match (
             self.app.list_person_citations(&person_id),
             sources,
@@ -982,8 +976,8 @@ impl TreeWindow {
                 }
                 self.load_citation_choices();
             }
-            (Err(message), _, _) | (_, Err(message), _) | (_, _, Err(message)) => {
-                self.inspector.citations.error = Some(message);
+            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                self.inspector.citations.error = Some(super::error_text(&error));
             }
         }
     }
@@ -1000,10 +994,10 @@ impl TreeWindow {
                 self.inspector.citations.choices = choices;
                 self.inspector.citations.choices_source = Some(source_id);
             }
-            Err(message) => {
+            Err(error) => {
                 self.inspector.citations.choices.clear();
                 self.inspector.citations.choices_source = None;
-                self.inspector.citations.error = Some(message);
+                self.inspector.citations.error = Some(super::error_text(&error));
             }
         }
     }

@@ -603,8 +603,8 @@ impl TreeWindow {
         self.map.error = None;
         let places = match self.app.list_places() {
             Ok(places) => places,
-            Err(message) => {
-                self.map.error = Some(message);
+            Err(error) => {
+                self.map.error = Some(super::error_text(&error));
                 self.map.loaded = true;
                 return;
             }
@@ -669,11 +669,11 @@ impl TreeWindow {
                 self.map.needs_fit = true;
                 self.map.error = None;
             }
-            Err(message) => {
+            Err(error) => {
                 self.map.active_group = None;
                 self.map.visible_ids = None;
                 self.map.needs_fit = true;
-                self.map.error = Some(message);
+                self.map.error = Some(super::error_text(&error));
             }
         }
     }
@@ -704,7 +704,7 @@ impl TreeWindow {
                     self.reload_scene_quiet();
                     self.inspector.inspected = None;
                 }
-                Err(message) => self.places.error = Some(message),
+                Err(error) => self.places.error = Some(super::error_text(&error)),
             },
             PlacesEvent::Delete(id) => match self.app.delete_place(&id) {
                 Ok(()) => {
@@ -718,7 +718,7 @@ impl TreeWindow {
                     self.reload_scene_quiet();
                     self.inspector.inspected = None;
                 }
-                Err(message) => self.places.error = Some(message),
+                Err(error) => self.places.error = Some(super::error_text(&error)),
             },
             PlacesEvent::SelectPerson(id) => {
                 self.app.set_selected_person(Some(id));
@@ -749,8 +749,8 @@ impl TreeWindow {
                     self.load_place_draft(&id);
                 }
             }
-            Err(message) => {
-                self.places.error = Some(message);
+            Err(error) => {
+                self.places.error = Some(super::error_text(&error));
                 self.places.loaded = true;
             }
         }
@@ -775,7 +775,9 @@ impl TreeWindow {
                 self.places.usage.clear();
                 self.places.editing = false;
             }
-            (Err(message), _) | (_, Err(message)) => self.places.error = Some(message),
+            (Err(error), _) | (_, Err(error)) => {
+                self.places.error = Some(super::error_text(&error))
+            }
         }
     }
 
@@ -860,8 +862,8 @@ impl TreeWindow {
                     self.load_task_draft(&id);
                 }
             }
-            (Err(message), _) | (_, Err(message)) => {
-                self.research.tasks.error = Some(message);
+            (Err(error), _) | (_, Err(error)) => {
+                self.research.tasks.error = Some(super::error_text(&error));
                 self.research.tasks.loaded = true;
             }
         }
@@ -886,8 +888,8 @@ impl TreeWindow {
                 self.research.tasks.links.clear();
                 self.research.tasks.editing = false;
             }
-            (Err(message), _) | (_, Err(message)) => {
-                self.research.tasks.error = Some(message);
+            (Err(error), _) | (_, Err(error)) => {
+                self.research.tasks.error = Some(super::error_text(&error));
             }
         }
     }
@@ -1123,7 +1125,7 @@ impl TreeWindow {
                     self.research.tasks.loaded = false;
                     self.reload_tasks();
                 }
-                Err(message) => self.research.tasks.error = Some(message),
+                Err(error) => self.research.tasks.error = Some(super::error_text(&error)),
             },
             TaskEvent::Delete(id) => match self.app.delete_task(&id) {
                 Ok(()) => {
@@ -1134,7 +1136,7 @@ impl TreeWindow {
                     self.research.tasks.loaded = false;
                     self.reload_tasks();
                 }
-                Err(message) => self.research.tasks.error = Some(message),
+                Err(error) => self.research.tasks.error = Some(super::error_text(&error)),
             },
             TaskEvent::Print => self.print_research_log(),
             TaskEvent::Detach {
@@ -1152,7 +1154,7 @@ impl TreeWindow {
                         self.research.tasks.loaded = false;
                         self.load_task_draft(&task_id);
                     }
-                    Err(message) => self.research.tasks.error = Some(message),
+                    Err(error) => self.research.tasks.error = Some(super::error_text(&error)),
                 }
             }
         }
@@ -1494,7 +1496,7 @@ impl TreeWindow {
                 state.attached = attached;
                 state.error = None;
             }
-            (Err(message), _) | (_, Err(message)) => state.error = Some(message),
+            (Err(error), _) | (_, Err(error)) => state.error = Some(super::error_text(&error)),
         }
     }
 
@@ -1512,8 +1514,8 @@ impl TreeWindow {
                         self.load_task_attach(&mut state);
                         self.task_attach = Some(state);
                     }
-                    Err(message) => {
-                        state.error = Some(message);
+                    Err(error) => {
+                        state.error = Some(super::error_text(&error));
                         self.task_attach = Some(state);
                     }
                 }
@@ -1525,8 +1527,8 @@ impl TreeWindow {
                         self.load_task_attach(&mut state);
                         self.task_attach = Some(state);
                     }
-                    Err(message) => {
-                        state.error = Some(message);
+                    Err(error) => {
+                        state.error = Some(super::error_text(&error));
                         self.task_attach = Some(state);
                     }
                 }
@@ -2156,7 +2158,7 @@ impl TreeWindow {
                     self.repositories.error = None;
                     self.reload_repositories();
                 }
-                Err(message) => self.repositories.error = Some(message),
+                Err(error) => self.repositories.error = Some(super::error_text(&error)),
             },
             RepositoriesEvent::Delete(id) => match self.app.delete_repository(&id) {
                 Ok(()) => {
@@ -2166,7 +2168,7 @@ impl TreeWindow {
                     self.repositories.error = None;
                     self.reload_repositories();
                 }
-                Err(message) => self.repositories.error = Some(message),
+                Err(error) => self.repositories.error = Some(super::error_text(&error)),
             },
         }
     }
@@ -2182,8 +2184,8 @@ impl TreeWindow {
                     self.load_repository_draft(&id);
                 }
             }
-            (Err(message), _) => {
-                self.repositories.error = Some(message);
+            (Err(error), _) => {
+                self.repositories.error = Some(super::error_text(&error));
                 self.repositories.loaded = true;
             }
             (_, Err(error)) => {
@@ -2209,7 +2211,7 @@ impl TreeWindow {
                 self.repositories.draft = crate::db::repositories::RepositoryDraft::default();
                 self.repositories.editing = false;
             }
-            Err(message) => self.repositories.error = Some(message),
+            Err(error) => self.repositories.error = Some(super::error_text(&error)),
         }
     }
 
@@ -2350,7 +2352,7 @@ impl TreeWindow {
     pub(super) fn open_place_clean(&mut self) {
         match self.app.list_places() {
             Ok(places) => self.place_clean.set_places(places),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
@@ -2399,7 +2401,7 @@ impl TreeWindow {
         }
         match self.app.list_places() {
             Ok(places) => self.geocode.set_places(places),
-            Err(error) => self.app.set_status(UiStatus::Error(error.to_string())),
+            Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
 
