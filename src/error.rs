@@ -29,6 +29,14 @@ pub enum AppError {
     #[error("{0}")]
     Validation(String),
 
+    /// A ZIP archive could not be read or written.
+    #[error("{0}")]
+    Archive(String),
+
+    /// A backup or share manifest was missing, malformed or unsupported.
+    #[error("{0}")]
+    Manifest(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -36,6 +44,14 @@ pub enum AppError {
 impl AppError {
     pub fn validation(message: impl Into<String>) -> Self {
         Self::Validation(message.into())
+    }
+
+    pub fn archive(message: impl Into<String>) -> Self {
+        Self::Archive(message.into())
+    }
+
+    pub fn manifest(message: impl Into<String>) -> Self {
+        Self::Manifest(message.into())
     }
 
     /// Whether this is SQLite writer contention rather than a real failure.
@@ -79,6 +95,20 @@ mod tests {
         let error = AppError::from(DbError::not_found("person", "p1"));
         assert_eq!(error.to_string(), "no person with id p1");
         assert!(matches!(error, AppError::Db(DbError::NotFound { .. })));
+    }
+
+    #[test]
+    fn keeps_archive_and_manifest_failures_distinct() {
+        let archive = AppError::archive("invalid Zip archive");
+        assert_eq!(archive.to_string(), "invalid Zip archive");
+        assert!(matches!(archive, AppError::Archive(_)));
+
+        let manifest = AppError::manifest("invalid backup manifest: missing version");
+        assert_eq!(
+            manifest.to_string(),
+            "invalid backup manifest: missing version"
+        );
+        assert!(matches!(manifest, AppError::Manifest(_)));
     }
 
     #[test]
