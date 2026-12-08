@@ -184,7 +184,11 @@ impl TreeWindow {
             self.session.dates.insert(person.id.clone(), vitals);
             changed.push(person);
         }
-        // Build the index after the mutations so it borrows the updated tree.
+        // In-place row updates keep positions stable, but rebuild so the
+        // index invariant is easy to audit after any tree mutation.
+        self.session.rebuild_person_index();
+        // Build the relationship index after the mutations so it borrows the
+        // updated tree.
         let include_relationships = column_visible(
             &self.config.people_columns,
             PeopleColumn::RelationshipToRoot,
@@ -286,6 +290,7 @@ impl TreeWindow {
             settings,
         } = data;
         self.session.tree = tree;
+        self.session.rebuild_person_index();
         self.session.dates = dates;
         self.session.extras = extras;
         self.session.marriages = marriages;
@@ -440,10 +445,7 @@ impl TreeWindow {
         let surname_first = self.session.tree_settings.surname_first;
         let person_label = |id: &str| {
             self.session
-                .tree
-                .people
-                .iter()
-                .find(|person| person.id == id)
+                .person(id)
                 .map(|person| inspector::person_label(person, surname_first))
         };
         let pedigree_root_label = self.pedigree.root_id.as_deref().and_then(person_label);
