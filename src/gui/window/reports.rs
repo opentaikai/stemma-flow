@@ -1146,16 +1146,13 @@ impl TreeWindow {
             .iter()
             .find(|person| person.id == subject_id)
             .ok_or_else(|| AppError::validation("subject person not found"))?;
+        let relationships = crate::model::relationship::RelationshipIndex::new(&self.session.tree);
         let mut rows: Vec<(bool, String, crate::report::kinship::KinshipRow)> = Vec::new();
         for person in &self.session.tree.people {
             if person.id == subject_id {
                 continue;
             }
-            let Some(kinship) = crate::model::relationship::relationship_to_root(
-                &self.session.tree,
-                subject_id,
-                &person.id,
-            ) else {
+            let Some(kinship) = relationships.kinship(subject_id, &person.id) else {
                 continue;
             };
             let unrelated = matches!(kinship, crate::model::relationship::Kinship::Unrelated);

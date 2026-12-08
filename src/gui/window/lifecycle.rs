@@ -18,6 +18,7 @@ use crate::gui::theme;
 use crate::gui::watchlist;
 use crate::model::descendant_view::descendant_tree;
 use crate::model::family_view::{candidate_families, family_tree};
+use crate::model::relationship::RelationshipIndex;
 use egui::Align2;
 use egui::FontId;
 use egui::PointerButton;
@@ -150,7 +151,7 @@ impl TreeWindow {
         };
         let root_id = self.session.tree_settings.root_person_id.clone();
         let surname_first = self.session.tree_settings.surname_first;
-        let mut refreshed = Vec::with_capacity(loaded.len());
+        let mut changed = Vec::with_capacity(loaded.len());
         for (person, vitals) in loaded {
             if let Some(slot) = self
                 .session
@@ -162,8 +163,15 @@ impl TreeWindow {
                 *slot = person.clone();
             }
             self.session.dates.insert(person.id.clone(), vitals);
+            changed.push(person);
+        }
+        // Build the index after the mutations so it borrows the updated tree.
+        let relationships = root_id
+            .as_deref()
+            .map(|_| RelationshipIndex::new(&self.session.tree));
+        let mut refreshed = Vec::with_capacity(changed.len());
+        for person in changed {
             refreshed.push(watchlist::person_row(
-                &self.session.tree,
                 &person,
                 self.session.dates.get(&person.id),
                 self.session.extras.get(&person.id),
@@ -174,6 +182,7 @@ impl TreeWindow {
                     .unwrap_or(&[]),
                 root_id.as_deref(),
                 surname_first,
+                relationships.as_ref(),
             ));
         }
         for row in refreshed {

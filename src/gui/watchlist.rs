@@ -16,6 +16,7 @@ use crate::model::people_columns::{
 };
 use crate::model::person_badge::PersonBadge;
 use crate::model::person_search::{PersonSearchCriteria, PersonSearchDocument, year_of};
+use crate::model::relationship::RelationshipIndex;
 
 const ACCENT: Color32 = Color32::from_rgb(59, 130, 246);
 const ROW_HEIGHT: f32 = 24.0;
@@ -103,17 +104,18 @@ pub fn rows(
     root_id: Option<&str>,
     surname_first: bool,
 ) -> Vec<PersonRow> {
+    let relationships = root_id.map(|_| RelationshipIndex::new(tree));
     tree.people
         .iter()
         .map(|person| {
             person_row(
-                tree,
                 person,
                 dates.get(&person.id),
                 extras.get(&person.id),
                 facts.get(&person.id).map(Vec::as_slice).unwrap_or(&[]),
                 root_id,
                 surname_first,
+                relationships.as_ref(),
             )
         })
         .collect()
@@ -121,13 +123,13 @@ pub fn rows(
 
 /// Builds one grid row from a person and the data already loaded for them.
 pub(crate) fn person_row(
-    tree: &FamilyTree,
     person: &Person,
     vitals: Option<&VitalDates>,
     extra: Option<&PersonExtras>,
     person_facts: &[PersonFact],
     root_id: Option<&str>,
     surname_first: bool,
+    relationships: Option<&RelationshipIndex<'_>>,
 ) -> PersonRow {
     let display_name = crate::model::name::format_name(
         &person.name_prefix,
@@ -227,9 +229,8 @@ pub(crate) fn person_row(
         association_count: extra.map_or(0, |extra| extra.association_count),
         updated_at: person.updated_at.clone(),
         relationship_to_root: root_id
-            .and_then(|root| {
-                crate::model::relationship::relationship_to_root(tree, root, &person.id)
-            })
+            .zip(relationships)
+            .and_then(|(root, index)| index.kinship(root, &person.id))
             .map(|relationship| relationship.label())
             .unwrap_or_default(),
         display_name: if display_name.is_empty() {
