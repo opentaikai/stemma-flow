@@ -62,7 +62,7 @@ pub(super) fn run_backup(db_path: Option<PathBuf>) -> JobEvent {
     };
     let timestamp = match backup::timestamp_suffix() {
         Ok(timestamp) => timestamp,
-        Err(message) => return JobEvent::Failed(message),
+        Err(error) => return JobEvent::Failed(error.to_string()),
     };
     let default_name = backup::backup_file_name(&db_path, &timestamp);
     let directory = db_path.parent();
@@ -81,7 +81,7 @@ pub(super) fn run_restore() -> JobEvent {
     };
     let timestamp = match backup::timestamp_suffix() {
         Ok(timestamp) => timestamp,
-        Err(message) => return JobEvent::Failed(message),
+        Err(error) => return JobEvent::Failed(error.to_string()),
     };
     let default_name = backup::restore_file_name(&archive, &timestamp);
     let directory = archive.parent();
@@ -105,7 +105,7 @@ pub(super) fn run_audit_log(
     };
     let timestamp = match backup::timestamp_suffix() {
         Ok(timestamp) => timestamp,
-        Err(message) => return JobEvent::Failed(message),
+        Err(error) => return JobEvent::Failed(error.to_string()),
     };
     let default_name = audit_report::file_name(&tree_name, &timestamp);
     let directory = db_path.parent();
@@ -202,7 +202,7 @@ pub(super) fn run_share_bundle(
     };
     let timestamp = match backup::timestamp_suffix() {
         Ok(timestamp) => timestamp,
-        Err(message) => return JobEvent::Failed(message),
+        Err(error) => return JobEvent::Failed(error.to_string()),
     };
     match backup::share_folder(&db_path, &parent, &name, &timestamp, include_audit) {
         Ok(report) => {
@@ -224,7 +224,7 @@ pub(super) fn run_website(report: Box<WebsiteReport>) -> JobEvent {
     };
     let timestamp = match backup::timestamp_suffix() {
         Ok(timestamp) => timestamp,
-        Err(message) => return JobEvent::Failed(message),
+        Err(error) => return JobEvent::Failed(error.to_string()),
     };
     let directory = folder.join(format!("family-website-{timestamp}"));
     match crate::report::website::write_site(&directory, &report) {
@@ -267,14 +267,14 @@ pub(super) fn run_maintenance(
     if backup_first {
         let timestamp = match backup::timestamp_suffix() {
             Ok(timestamp) => timestamp,
-            Err(message) => return JobEvent::Failed(message),
+            Err(error) => return JobEvent::Failed(error.to_string()),
         };
         let default_name = backup::backup_file_name(&db_path, &timestamp);
         let Some(dest) = dialogs::prompt_backup_path(&default_name, db_path.parent()) else {
             return JobEvent::Cancelled;
         };
-        if let Err(message) = backup::backup_tree(&db_path, &dest) {
-            return JobEvent::Failed(message);
+        if let Err(error) = backup::backup_tree(&db_path, &dest) {
+            return JobEvent::Failed(error.to_string());
         }
         backup_path = Some(dest);
     }
@@ -294,7 +294,7 @@ pub(super) fn run_report(
 ) -> JobEvent {
     let timestamp = match backup::timestamp_suffix() {
         Ok(timestamp) => timestamp,
-        Err(message) => return JobEvent::Failed(message),
+        Err(error) => return JobEvent::Failed(error.to_string()),
     };
     let default_name = payload.file_name(&timestamp);
     let directory = db_path.as_deref().and_then(Path::parent);

@@ -108,7 +108,7 @@ impl TreeWindow {
         let timestamp = match crate::backup::timestamp_suffix() {
             Ok(timestamp) => timestamp,
             Err(error) => {
-                self.app.set_status(UiStatus::Error(error));
+                self.app.set_status(super::error_status(error));
                 return;
             }
         };
