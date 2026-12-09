@@ -111,8 +111,11 @@ exempt so a failing test still fails loudly.
   groups are app-only.
 
 Relationships are modelled through events and the `family_children` junction
-table. Foreign keys cascade deletes from people/families down to events,
-citations and child links, while spouses are detached with `ON DELETE SET NULL`.
+table. Each child link carries a `pedigree` (birth, adopted, foster, step or
+sealing); the inspector edits it per child row and GEDCOM import/export maps
+it to `PEDI`. Foreign keys cascade deletes from people/families down to
+events, citations and child links, while spouses are detached with
+`ON DELETE SET NULL`.
 
 `db::people` layers transactional person operations on top: `insert_person`,
 `update_person`, `delete_person` (the FK cascade removes events, citations
@@ -696,8 +699,9 @@ views (the app always launches on Graph View):
   dates and places, with optional portraits. **Reports > Family Group Sheet…**
   exports one family as a printable page with spouses, their parents,
   marriage details, non-vital facts and a children table with birth and
-  death dates and places. Single-parent families and families without a
-  recorded marriage are supported. Both reports are single-file HTML with a
+  death dates and places; non-birth child relationships are labelled.
+  Single-parent families and families without a recorded marriage are
+  supported. Both reports are single-file HTML with a
   print toolbar, like the photo tree and scrapbook.
 - **Genealogy Lists** — **Reports > Ahnentafel List…** exports numbered
   ancestors grouped by generation, with birth and death dates and places

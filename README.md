@@ -23,6 +23,8 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
   saves, backups and share bundles. No account, no cloud.
 - **GEDCOM 5.5.1:** tolerant import with recoverable warnings and encoding
   fallbacks, plus deterministic byte-identical export.
+- **Multiple parentage:** birth, adoptive, foster, step and sealing child
+  links, editable in the inspector and round-tripped through GEDCOM `PEDI`.
 - **Graph-first editing:** pan and zoom the canvas, switch between All,
   Pedigree, Family and Descendants views, and double-click a person to edit.
 - **Evidence and research:** sources, citations and reusable citation links;

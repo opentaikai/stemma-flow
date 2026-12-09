@@ -515,6 +515,12 @@ impl TreeWindow {
                     death_place: dates
                         .and_then(|dates| dates.death_place.clone())
                         .unwrap_or_default(),
+                    pedigree: self
+                        .session
+                        .child_pedigrees
+                        .get(&(family_id.to_string(), person.id.clone()))
+                        .copied()
+                        .unwrap_or_default(),
                 })
             })
             .collect();
