@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::db::{DbError, DbResult, PERSON_COLUMNS, Person};
+use crate::db::{DbError, DbResult, PERSON_COLUMNS, Pedigree, Person};
 use crate::model::audit::AuditEntry;
 
 /// The fields the inspector and watch list edit on a person.
@@ -414,7 +414,8 @@ fn attach_parent(
                 params![family_id, husband, wife],
             )?;
             conn.execute(
-                "INSERT INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+                "INSERT INTO family_children (family_id, child_id, pedigree)
+                 VALUES (?1, ?2, 'birth')",
                 params![family_id, child_id],
             )?;
             Ok(())
@@ -454,7 +455,8 @@ fn attach_child(conn: &Connection, person_id: &str, child_id: &str) -> rusqlite:
         }
     };
     conn.execute(
-        "INSERT INTO family_children (family_id, child_id) VALUES (?1, ?2)",
+        "INSERT INTO family_children (family_id, child_id, pedigree)
+         VALUES (?1, ?2, 'birth')",
         params![family_id, child_id],
     )?;
     Ok(())
@@ -590,6 +592,46 @@ pub fn load_person(conn: &Connection, person_id: &str) -> rusqlite::Result<Optio
     let sql = format!("SELECT {PERSON_COLUMNS} FROM people WHERE id = ?1");
     conn.query_row(&sql, params![person_id], crate::db::person_from_row)
         .optional()
+}
+
+/// Loads each child link's relationship type, keyed by family and child id.
+pub fn load_child_pedigrees(
+    conn: &Connection,
+) -> rusqlite::Result<HashMap<(String, String), Pedigree>> {
+    let mut stmt = conn.prepare("SELECT family_id, child_id, pedigree FROM family_children")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            Pedigree::from_db(&row.get::<_, String>(2)?),
+        ))
+    })?;
+    let mut pedigrees = HashMap::new();
+    for row in rows {
+        let (family_id, child_id, pedigree) = row?;
+        pedigrees.insert((family_id, child_id), pedigree);
+    }
+    Ok(pedigrees)
+}
+
+/// Updates how `child_id` is related to `family_id`.
+pub fn set_child_pedigree(
+    conn: &Connection,
+    family_id: &str,
+    child_id: &str,
+    pedigree: Pedigree,
+) -> DbResult<()> {
+    let changed = conn.execute(
+        "UPDATE family_children SET pedigree = ?1 WHERE family_id = ?2 AND child_id = ?3",
+        params![pedigree.as_str(), family_id, child_id],
+    )?;
+    if changed == 0 {
+        return Err(DbError::not_found(
+            "child link",
+            format!("{family_id}/{child_id}"),
+        ));
+    }
+    Ok(())
 }
 
 /// A raw `BIRTH`/`DEATH` row: person, type, date, place, event id.

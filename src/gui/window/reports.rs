@@ -515,6 +515,12 @@ impl TreeWindow {
                     death_place: dates
                         .and_then(|dates| dates.death_place.clone())
                         .unwrap_or_default(),
+                    pedigree: self
+                        .session
+                        .child_pedigrees
+                        .get(&(family_id.to_string(), person.id.clone()))
+                        .copied()
+                        .unwrap_or_default(),
                 })
             })
             .collect();
@@ -667,6 +673,7 @@ impl TreeWindow {
             &self.session.tree,
             person_id,
             &self.session.marriages,
+            &self.session.child_pedigrees,
             self.session.tree_settings.surname_first,
         );
         let portrait = self
@@ -2784,6 +2791,7 @@ impl TreeWindow {
                 &self.session.tree,
                 &person.id,
                 &self.session.marriages,
+                &self.session.child_pedigrees,
                 self.session.tree_settings.surname_first,
             );
             let relatives = |items: &[inspector::Relative]| -> Vec<SiteLink> {

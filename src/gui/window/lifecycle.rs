@@ -37,6 +37,7 @@ use super::TreeWindow;
 #[derive(Default)]
 struct LoadedData {
     tree: FamilyTree,
+    child_pedigrees: HashMap<(String, String), crate::db::Pedigree>,
     dates: HashMap<String, VitalDates>,
     extras: HashMap<String, PersonExtras>,
     marriages: HashMap<String, MarriageInfo>,
@@ -46,6 +47,7 @@ struct LoadedData {
 
 fn load_scene_data(conn: &Connection) -> Result<LoadedData, db::DbError> {
     let tree = db::load_family_tree(conn)?;
+    let child_pedigrees = db::people::load_child_pedigrees(conn)?;
     let dates = db::people::load_vital_dates(conn)?;
     let marriages = db::load_marriage_details(conn)?;
     let mut settings = db::settings::load_tree_settings(conn)?;
@@ -59,6 +61,7 @@ fn load_scene_data(conn: &Connection) -> Result<LoadedData, db::DbError> {
     let facts = db::facts::load_person_facts(conn, settings.surname_first)?;
     Ok(LoadedData {
         tree,
+        child_pedigrees,
         dates,
         extras,
         marriages,
@@ -291,6 +294,7 @@ impl TreeWindow {
         self.session.tree_revision = self.session.tree_revision.wrapping_add(1);
         let LoadedData {
             tree,
+            child_pedigrees,
             dates,
             extras,
             marriages,
@@ -298,6 +302,7 @@ impl TreeWindow {
             settings,
         } = data;
         self.session.tree = tree;
+        self.session.child_pedigrees = child_pedigrees;
         self.session.rebuild_person_index();
         self.session.dates = dates;
         self.session.extras = extras;

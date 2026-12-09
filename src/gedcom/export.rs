@@ -6,6 +6,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+use crate::db::Pedigree;
 use crate::db::facts::FactLookup;
 use crate::gedcom::GedcomError;
 use crate::model::date;
@@ -496,11 +497,15 @@ pub fn export_to_gedcom_with_bases(
         families.push(row?);
     }
 
-    let mut junction = Vec::new();
+    let mut junction: Vec<(String, String, Pedigree)> = Vec::new();
     let mut stmt =
-        conn.prepare("SELECT family_id, child_id FROM family_children ORDER BY rowid")?;
+        conn.prepare("SELECT family_id, child_id, pedigree FROM family_children ORDER BY rowid")?;
     let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            Pedigree::from_db(&row.get::<_, String>(2)?),
+        ))
     })?;
     for row in rows {
         junction.push(row?);
@@ -515,7 +520,7 @@ pub fn export_to_gedcom_with_bases(
             family_ids.insert(family.id.as_str());
         }
     }
-    for (family_id, child_id) in &junction {
+    for (family_id, child_id, _) in &junction {
         if visible_people_ids.contains(child_id.as_str()) {
             family_ids.insert(family_id.as_str());
         }
@@ -1046,19 +1051,22 @@ pub fn export_to_gedcom_with_bases(
             .push(link);
     }
 
-    let mut famc_by_child: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut famc_by_child: HashMap<&str, Vec<(&str, Pedigree)>> = HashMap::new();
     let mut children_by_family: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (family_id, child_id) in &junction {
+    for (family_id, child_id, pedigree) in &junction {
         if !visible_family_ids.contains(family_id.as_str())
             || !visible_people_ids.contains(child_id.as_str())
         {
             continue;
         }
-        famc_by_child.entry(child_id).or_default().push(family_id);
-        children_by_family
-            .entry(family_id)
+        famc_by_child
+            .entry(child_id.as_str())
             .or_default()
-            .push(child_id);
+            .push((family_id.as_str(), *pedigree));
+        children_by_family
+            .entry(family_id.as_str())
+            .or_default()
+            .push(child_id.as_str());
     }
     let mut families_by_spouse: HashMap<&str, Vec<&str>> = HashMap::new();
     for family in &visible_families {
@@ -1332,9 +1340,12 @@ pub fn export_to_gedcom_with_bases(
             }
         }
         if let Some(families) = famc_by_child.get(person.id.as_str()) {
-            for family_id in families {
+            for &(family_id, pedigree) in families {
                 if let Some(xref) = family_xref.get(family_id) {
                     let _ = writeln!(out, "1 FAMC {xref}");
+                    if pedigree != Pedigree::Birth {
+                        let _ = writeln!(out, "2 PEDI {}", pedigree.as_str());
+                    }
                 }
             }
         }

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use crate::db::FamilyTree;
 use crate::db::MarriageInfo;
+use crate::db::Pedigree;
 use crate::db::Person;
 use crate::db::bookmarks::BookmarkPerson;
 use crate::db::people::{PersonExtras, VitalDates};
@@ -90,6 +91,7 @@ impl RowIndex {
 #[derive(Default)]
 pub(in crate::gui) struct TreeSession {
     pub(super) tree: FamilyTree,
+    pub(super) child_pedigrees: HashMap<(String, String), Pedigree>,
     pub(super) person_index: PersonIndex,
     pub(super) row_index: RowIndex,
     pub(super) relationship_cache: RefCell<Option<RelationshipCache>>,

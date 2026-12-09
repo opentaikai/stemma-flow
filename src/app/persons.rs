@@ -1,6 +1,7 @@
 //! Person records, relations, drafts and audit actions.
 
 use crate::db;
+use crate::db::Pedigree;
 use crate::db::merge::{self as merge_store, MergeDraft, MergePreview, MergeReport};
 use crate::db::people::{self, ParentRole, PersonDetails};
 use crate::error::AppError;
@@ -22,6 +23,19 @@ impl StemmaApp {
             &[("name", details.display_name())],
         ));
         Ok(person_id)
+    }
+
+    /// Updates how a child is related to a family.
+    pub(crate) fn set_child_pedigree(
+        &mut self,
+        family_id: &str,
+        child_id: &str,
+        pedigree: Pedigree,
+    ) -> Result<(), AppError> {
+        self.tree
+            .with_conn(|conn| people::set_child_pedigree(conn, family_id, child_id, pedigree))?;
+        self.tree.mark_rows_changed();
+        Ok(())
     }
 
     /// Loads both sides of a potential duplicate merge.

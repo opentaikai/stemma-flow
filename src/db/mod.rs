@@ -35,7 +35,7 @@ pub mod statistics;
 pub mod tasks;
 
 pub use error::{DbError, DbResult};
-pub use models::{Citation, Event, Family, Person};
+pub use models::{Citation, Event, Family, Pedigree, Person};
 pub use schema::init_db;
 
 use std::collections::HashMap;

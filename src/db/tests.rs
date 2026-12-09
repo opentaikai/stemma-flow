@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
 
-use super::{Citation, Event, Family, PERSON_COLUMNS, Person, init_db, open_connection};
+use super::{Citation, Event, Family, PERSON_COLUMNS, Pedigree, Person, init_db, open_connection};
 use crate::model::fact::builtin_facts;
 
 const TABLES: [&str; 30] = [
@@ -280,6 +280,45 @@ fn person_columns_select_a_full_row() -> rusqlite::Result<()> {
     assert_eq!(loaded.given_name, "Ada");
     assert_eq!(loaded.surname, "King");
     assert_eq!(loaded.gender, "F");
+    Ok(())
+}
+
+#[test]
+fn pedigree_values_map_from_gedcom_and_db() {
+    assert_eq!(Pedigree::from_db("unknown"), Pedigree::Birth);
+    assert_eq!(Pedigree::from_db(""), Pedigree::Birth);
+    assert_eq!(Pedigree::from_db("Adopted"), Pedigree::Adopted);
+    assert_eq!(Pedigree::from_gedcom("adopted"), Some(Pedigree::Adopted));
+    assert_eq!(Pedigree::from_gedcom("foster"), Some(Pedigree::Foster));
+    assert_eq!(Pedigree::from_gedcom("nonsense"), None);
+}
+
+#[test]
+fn child_pedigrees_load_and_update() -> rusqlite::Result<()> {
+    let conn = setup_test_db()?;
+    let person = Person::new("Ada", "King", "F");
+    insert_person(&conn, &person)?;
+    let family = Family::new(None, None);
+    insert_family(&conn, &family)?;
+    link_child(&conn, &family.id, &person.id)?;
+
+    let key = (family.id.clone(), person.id.clone());
+    let pedigrees = crate::db::people::load_child_pedigrees(&conn)?;
+    assert_eq!(
+        pedigrees.get(&key),
+        Some(&Pedigree::Birth),
+        "legacy unknown defaults to birth"
+    );
+
+    crate::db::people::set_child_pedigree(&conn, &family.id, &person.id, Pedigree::Adopted)
+        .expect("pedigree update");
+    let pedigrees = crate::db::people::load_child_pedigrees(&conn)?;
+    assert_eq!(pedigrees.get(&key), Some(&Pedigree::Adopted));
+
+    assert!(
+        crate::db::people::set_child_pedigree(&conn, "missing", &person.id, Pedigree::Foster)
+            .is_err()
+    );
     Ok(())
 }
 

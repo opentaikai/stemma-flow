@@ -3,6 +3,8 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use crate::db::Pedigree;
+use crate::i18n::tr;
 use crate::report::html::{escape_html, image_data_uri};
 
 /// One non-vital fact shown for a spouse.
@@ -39,6 +41,7 @@ pub struct FamilySheetChild {
     pub birth_place: String,
     pub death: String,
     pub death_place: String,
+    pub pedigree: Pedigree,
 }
 
 /// Everything needed to render a family group sheet.
@@ -134,6 +137,13 @@ pub fn render_html(report: &FamilyGroupSheetReport) -> String {
             html.push_str(&(index + 1).to_string());
             html.push_str("</td><td class=\"name\">");
             html.push_str(&escape_html(&child.name));
+            if child.pedigree != Pedigree::Birth {
+                let _ = write!(
+                    html,
+                    " <span class=\"muted\">({})</span>",
+                    escape_html(tr(child.pedigree.label_key()))
+                );
+            }
             html.push_str("</td><td>");
             html.push_str(&escape_html(&event_cell(&child.birth, &child.birth_place)));
             html.push_str("</td><td>");
@@ -309,6 +319,7 @@ mod tests {
             birth_place: "London".to_string(),
             death: String::new(),
             death_place: String::new(),
+            pedigree: Pedigree::Birth,
         }
     }
 
@@ -343,6 +354,20 @@ mod tests {
         assert!(html.contains("Mary &lt;Anne&gt;"));
         assert!(html.contains("data:image/png;base64,"));
         assert!(html.contains("2 children"));
+        if let Some(path) = report.wife.as_ref().and_then(|wife| wife.photo.as_ref()) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn child_pedigree_is_labelled() {
+        let mut report = report();
+        report.children[0].pedigree = Pedigree::Adopted;
+        let html = render_html(&report);
+        assert!(
+            html.contains("Bea Stone <span class=\"muted\">(Adopted)</span>"),
+            "{html}"
+        );
         if let Some(path) = report.wife.as_ref().and_then(|wife| wife.photo.as_ref()) {
             let _ = std::fs::remove_file(path);
         }
