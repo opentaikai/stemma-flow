@@ -674,13 +674,17 @@ pub fn load_vital_dates_for(
     )
 }
 
+/// Columns written on insert; the remaining columns use database defaults.
+const PERSON_INSERT_COLUMNS: &str =
+    "id, given_name, middle_name, surname, nickname, name_prefix, name_suffix, gender";
+const PERSON_INSERT_VALUES: &str = "?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8";
+
 fn write_person(conn: &Connection, details: &PersonDetails) -> DbResult<String> {
     let id = Uuid::new_v4().to_string();
+    let sql =
+        format!("INSERT INTO people ({PERSON_INSERT_COLUMNS}) VALUES ({PERSON_INSERT_VALUES})");
     conn.execute(
-        "INSERT INTO people
-         (id, given_name, middle_name, surname, nickname, name_prefix, name_suffix,
-          gender)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        &sql,
         params![
             id,
             details.given_name,
