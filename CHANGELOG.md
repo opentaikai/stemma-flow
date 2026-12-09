@@ -1,3 +1,69 @@
+## [0.4.0] - 2026-12-09
+
+### Bug Fixes
+
+- *(website)* Link navigation to generated index pages
+- *(website)* Resolve entity page links relative to their folder
+
+### Documentation
+
+- Document hierarchical places
+
+### Features
+
+- *(errors)* Distinguish archive and manifest failures
+- *(db)* Store and load child relationship types
+- *(gedcom)* Import and export PEDI parentage
+- *(inspector)* Edit child relationship types
+- *(reports)* Label child relationships in family sheets
+- *(db)* Add hierarchical place metadata
+- *(places)* Edit hierarchy, types, dates and alternate names
+- *(gedcom)* Round-trip hierarchical place metadata
+- *(places)* Preserve hierarchy through cleanup and search
+
+### Performance
+
+- *(watchlist)* Build the kinship index once per rows rebuild
+- *(watchlist)* Skip relationship labels when the column is hidden
+- *(window)* Index people by id for canvas labels
+- *(model)* Use a person map when building couple rows
+- *(window)* Update edited people and rows through indexes
+- *(window)* Refresh only changed derived state after edits
+- *(layout)* Precompute pedigree lookup maps
+- *(i18n)* Read the active catalog without a lock
+- *(i18n)* Substitute tr_args placeholders in one pass
+
+### Refactor
+
+- *(report)* Add shared report naming helpers
+- *(report)* Share standard report file names
+- *(report)* Share group and audit file names
+- *(report)* Share website media stem sanitizer
+- *(report)* Add shared report writer
+- *(report)* Centralize report decoration and writing
+- *(report)* Share text truncation helper
+- *(errors)* Add typed lock classification
+- *(db)* Type event and participant errors
+- *(app)* Return typed person and event errors
+- *(errors)* Type merge path errors
+- *(errors)* Type source path errors
+- *(errors)* Type media and album path errors
+- *(errors)* Type editor and research path errors
+- *(errors)* Type the remaining database modules
+- *(errors)* Type the remaining app actions
+- *(errors)* Remove string error bridges and lock sniffing
+- *(backup)* Type backup, restore and share errors
+- *(reports)* Make ancestor chart layout explicit
+- *(file-prompt)* Deduplicate prompt modes
+- *(relationship)* Add reusable relationship index
+- *(model)* Keep the first duplicate id when naming couples
+- *(db)* Map people rows by column name
+- *(db)* Centralize the person insert columns
+
+### Testing
+
+- *(website)* Verify every generated link resolves
+- *(db)* Cover pedigree preservation across merges
 ## [0.3.0] - 2026-12-06
 
 ### Bug Fixes
@@ -43,6 +109,7 @@
 ### Miscellaneous Tasks
 
 - Add CHANGELOG
+- Release stemma-flow version 0.3.0
 
 ### Refactor
 
