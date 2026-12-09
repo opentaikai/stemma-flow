@@ -3,7 +3,8 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::{OnceLock, RwLock};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
@@ -87,10 +88,34 @@ fn catalog_for(code: &str) -> &'static Catalog {
     catalogs().get(code).unwrap_or_else(english)
 }
 
-/// The process-wide active catalog, swapped by [`set_language`].
-fn active() -> &'static RwLock<&'static Catalog> {
-    static ACTIVE: OnceLock<RwLock<&'static Catalog>> = OnceLock::new();
-    ACTIVE.get_or_init(|| RwLock::new(english()))
+/// Sorted, immutable catalog list addressed by the process-wide atomic index.
+fn catalog_list() -> &'static [&'static Catalog] {
+    static LIST: OnceLock<Vec<&'static Catalog>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut list: Vec<&'static Catalog> = catalogs().values().collect();
+        list.sort_by(|left, right| left.code.cmp(&right.code));
+        list
+    })
+}
+
+fn catalog_index(code: &str) -> Option<usize> {
+    catalog_list()
+        .iter()
+        .position(|catalog| catalog.code.as_str() == code)
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "en.toml is embedded at build time and verified by the catalog tests"
+)]
+fn english_index() -> usize {
+    catalog_index("en").expect("English locale is embedded")
+}
+
+/// The process-wide active catalog index, swapped by [`set_language`].
+fn active() -> &'static AtomicUsize {
+    static ACTIVE: OnceLock<AtomicUsize> = OnceLock::new();
+    ACTIVE.get_or_init(|| AtomicUsize::new(english_index()))
 }
 
 thread_local! {
@@ -102,7 +127,10 @@ fn current_catalog() -> &'static Catalog {
     if let Some(catalog) = LANGUAGE_OVERRIDE.with(|current| current.get()) {
         return catalog;
     }
-    *active().read().unwrap_or_else(|poison| poison.into_inner())
+    catalog_list()
+        .get(active().load(Ordering::Acquire))
+        .copied()
+        .unwrap_or_else(english)
 }
 
 fn lookup(key: &str) -> Option<&'static str> {
@@ -147,9 +175,8 @@ pub fn current_language() -> String {
 
 /// Switches the process-wide UI language; unknown codes fall back to English.
 pub fn set_language(code: &str) {
-    *active()
-        .write()
-        .unwrap_or_else(|poison| poison.into_inner()) = catalog_for(code);
+    let index = catalog_index(code).unwrap_or_else(english_index);
+    active().store(index, Ordering::Release);
 }
 
 /// Looks up a compile-time key, borrowing the text from the embedded catalogs.
