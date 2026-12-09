@@ -120,8 +120,18 @@ struct GroupMemberRow {
 struct PlaceRow {
     id: String,
     name: String,
+    place_type: Option<String>,
+    parent_place_id: Option<String>,
+    date: Option<String>,
     latitude: Option<f64>,
     longitude: Option<f64>,
+}
+
+struct PlaceNameRow {
+    name: String,
+    name_type: Option<String>,
+    date: Option<String>,
+    language: Option<String>,
 }
 
 struct TaskLinkRow {
@@ -794,18 +804,44 @@ pub fn export_to_gedcom_with_bases(
     }
 
     let mut places = Vec::new();
-    let mut stmt =
-        conn.prepare("SELECT id, name, latitude, longitude FROM places ORDER BY rowid")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, place_type, parent_place_id, date, latitude, longitude
+         FROM places ORDER BY rowid",
+    )?;
     let rows = stmt.query_map([], |row| {
         Ok(PlaceRow {
             id: row.get(0)?,
             name: row.get(1)?,
-            latitude: row.get(2)?,
-            longitude: row.get(3)?,
+            place_type: row.get(2)?,
+            parent_place_id: row.get(3)?,
+            date: row.get(4)?,
+            latitude: row.get(5)?,
+            longitude: row.get(6)?,
         })
     })?;
     for row in rows {
         places.push(row?);
+    }
+
+    let mut place_names: HashMap<String, Vec<PlaceNameRow>> = HashMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT place_id, name, name_type, date, language
+         FROM place_names ORDER BY place_id, sort_order, rowid",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            PlaceNameRow {
+                name: row.get(1)?,
+                name_type: row.get(2)?,
+                date: row.get(3)?,
+                language: row.get(4)?,
+            },
+        ))
+    })?;
+    for row in rows {
+        let (place_id, name) = row?;
+        place_names.entry(place_id).or_default().push(name);
     }
 
     let mut task_links = Vec::new();
@@ -1238,6 +1274,31 @@ pub fn export_to_gedcom_with_bases(
         };
         let _ = writeln!(out, "0 {xref} _PLACE");
         push_text(&mut out, 1, "NAME", &place.name);
+        if let Some(place_type) = &place.place_type {
+            push_text(&mut out, 1, "_TYPE", place_type);
+        }
+        if let Some(parent_id) = &place.parent_place_id
+            && let Some(parent_xref) = place_xref.get(parent_id.as_str())
+        {
+            let _ = writeln!(out, "1 _ENCLOSED_BY {parent_xref}");
+        }
+        if let Some(date) = &place.date {
+            push_text(&mut out, 1, "_DATE", date);
+        }
+        if let Some(names) = place_names.get(&place.id) {
+            for name in names {
+                push_text(&mut out, 1, "_ALT_NAME", &name.name);
+                if let Some(name_type) = &name.name_type {
+                    push_text(&mut out, 2, "_TYPE", name_type);
+                }
+                if let Some(date) = &name.date {
+                    push_text(&mut out, 2, "_DATE", date);
+                }
+                if let Some(language) = &name.language {
+                    push_text(&mut out, 2, "_LANG", language);
+                }
+            }
+        }
         if let Some(latitude) = place.latitude {
             let _ = writeln!(out, "1 _LATI {}", format_latitude(latitude));
         }

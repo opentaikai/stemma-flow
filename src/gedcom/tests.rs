@@ -251,6 +251,135 @@ fn import_backfills_famc_and_fams_pointers() -> Result<(), GedcomError> {
 }
 
 #[test]
+fn import_and_export_place_metadata() -> Result<(), GedcomError> {
+    let gedcom = "\
+0 HEAD
+1 SOUR TEST
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @P1@ _PLACE
+1 NAME Sweden
+1 _TYPE Country
+1 _DATE 1900
+0 @P2@ _PLACE
+1 NAME Uppsala, Sweden
+1 _TYPE City
+1 _ENCLOSED_BY @P1@
+1 _DATE 1950
+1 _ALT_NAME Uppsala socken
+2 _TYPE Historical
+2 _DATE 1800
+2 _LANG sv
+0 @I1@ INDI
+1 NAME Ada /King/
+1 BIRT
+2 PLAC Uppsala, Sweden
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(gedcom))?;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+    let (place_id, parent_id, place_type, date): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = conn.query_row(
+        "SELECT id, parent_place_id, place_type, date FROM places
+         WHERE name = 'Uppsala, Sweden'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    assert!(parent_id.is_some(), "parent pointer resolves");
+    assert_eq!(place_type.as_deref(), Some("City"));
+    assert_eq!(date.as_deref(), Some("1950"));
+
+    let (name, name_type, name_date, language): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = conn.query_row(
+        "SELECT name, name_type, date, language FROM place_names
+         WHERE place_id = ?1",
+        [&place_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    assert_eq!(name, "Uppsala socken");
+    assert_eq!(name_type.as_deref(), Some("Historical"));
+    assert_eq!(name_date.as_deref(), Some("1800"));
+    assert_eq!(language.as_deref(), Some("sv"));
+
+    let exported = export_to_gedcom(&conn)?;
+    for expected in [
+        "1 _TYPE City",
+        "1 _TYPE Country",
+        "1 _ENCLOSED_BY @P1@",
+        "1 _DATE 1950",
+        "1 _ALT_NAME Uppsala socken",
+        "2 _TYPE Historical",
+        "2 _LANG sv",
+    ] {
+        assert!(
+            exported.contains(expected),
+            "export must contain {expected:?}: {exported}"
+        );
+    }
+
+    let mut fresh = setup_test_db().map_err(GedcomError::Db)?;
+    import_gedcom(&mut fresh, Cursor::new(exported))?;
+    let parent_id: Option<String> = fresh.query_row(
+        "SELECT parent_place_id FROM places WHERE name = 'Uppsala, Sweden'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert!(parent_id.is_some(), "hierarchy round-trips");
+    Ok(())
+}
+
+#[test]
+fn import_warns_on_place_parent_cycles_and_dangling_pointers() -> Result<(), GedcomError> {
+    let gedcom = "\
+0 HEAD
+1 SOUR TEST
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @P1@ _PLACE
+1 NAME First
+1 _ENCLOSED_BY @P2@
+0 @P2@ _PLACE
+1 NAME Second
+1 _ENCLOSED_BY @P1@
+0 @P3@ _PLACE
+1 NAME Third
+1 _ENCLOSED_BY @P9@
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(gedcom))?;
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("cycle")),
+        "cycle must warn: {:?}",
+        report.warnings
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("dangling _ENCLOSED_BY")),
+        "dangling pointer must warn: {:?}",
+        report.warnings
+    );
+    Ok(())
+}
+
+#[test]
 fn import_and_export_child_pedigree() -> Result<(), GedcomError> {
     let gedcom = "\
 0 HEAD
