@@ -407,10 +407,9 @@ mod tests {
         PlaceSummary {
             id: id.to_string(),
             name: name.to_string(),
-            notes: None,
             latitude,
             longitude,
-            event_count: 0,
+            ..PlaceSummary::default()
         }
     }
 

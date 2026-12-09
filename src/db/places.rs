@@ -1,6 +1,6 @@
 //! Place authority persistence.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -8,10 +8,15 @@ use uuid::Uuid;
 use crate::db::{DbError, DbResult};
 
 /// One place row with its event usage count.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaceSummary {
     pub id: String,
     pub name: String,
+    pub place_type: Option<String>,
+    pub parent_place_id: Option<String>,
+    pub parent_name: Option<String>,
+    pub date: Option<String>,
+    pub alternate_names: Vec<String>,
     pub notes: Option<String>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
@@ -19,12 +24,37 @@ pub struct PlaceSummary {
 }
 
 /// A stored place loaded for editing.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaceRecord {
     pub id: String,
     pub name: String,
+    pub place_type: Option<String>,
+    pub parent_place_id: Option<String>,
+    pub date: Option<String>,
+    pub names: Vec<PlaceNameRecord>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+}
+
+/// One alternate name for a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceNameRecord {
+    pub id: String,
+    pub name: String,
+    pub name_type: Option<String>,
+    pub date: Option<String>,
+    pub language: Option<String>,
+    pub sort_order: i64,
+}
+
+/// An editable alternate place name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlaceNameDraft {
+    pub id: Option<String>,
+    pub name: String,
+    pub name_type: String,
+    pub date: String,
+    pub language: String,
 }
 
 /// One event that uses a place.
@@ -48,6 +78,10 @@ pub struct PlaceUsage {
 pub struct PlaceDraft {
     pub id: Option<String>,
     pub name: String,
+    pub place_type: String,
+    pub parent_place_id: Option<String>,
+    pub date: String,
+    pub names: Vec<PlaceNameDraft>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
 }
@@ -61,16 +95,17 @@ fn clean(value: &str) -> Option<String> {
     }
 }
 
-/// Lists places with their event counts.
+/// Lists places with their event counts and hierarchy metadata.
 pub fn list_places(conn: &Connection) -> DbResult<Vec<PlaceSummary>> {
     let mut stmt = conn.prepare(
-        "SELECT p.id, p.name,
+        "SELECT p.id, p.name, p.place_type, p.parent_place_id, parent.name, p.date,
                     (SELECT group_concat(body, char(10))
                      FROM (SELECT body FROM notes WHERE place_id = p.id
                            ORDER BY sort_order, rowid)),
                     p.latitude, p.longitude,
                     (SELECT COUNT(*) FROM events e WHERE e.place_id = p.id)
              FROM places p
+             LEFT JOIN places parent ON parent.id = p.parent_place_id
              ORDER BY p.name COLLATE NOCASE, p.rowid",
     )?;
     let rows = stmt
@@ -78,32 +113,82 @@ pub fn list_places(conn: &Connection) -> DbResult<Vec<PlaceSummary>> {
             Ok(PlaceSummary {
                 id: row.get(0)?,
                 name: row.get(1)?,
-                notes: row.get(2)?,
-                latitude: row.get(3)?,
-                longitude: row.get(4)?,
-                event_count: row.get(5)?,
+                place_type: row.get(2)?,
+                parent_place_id: row.get(3)?,
+                parent_name: row.get(4)?,
+                date: row.get(5)?,
+                alternate_names: Vec::new(),
+                notes: row.get(6)?,
+                latitude: row.get(7)?,
+                longitude: row.get(8)?,
+                event_count: row.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+
+    let mut names_by_place: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stmt = conn
+        .prepare("SELECT place_id, name FROM place_names ORDER BY place_id, sort_order, rowid")?;
+    let names = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in names {
+        let (place_id, name) = row?;
+        names_by_place.entry(place_id).or_default().push(name);
+    }
+    Ok(rows
+        .into_iter()
+        .map(|mut place| {
+            place.alternate_names = names_by_place.remove(&place.id).unwrap_or_default();
+            place
+        })
+        .collect())
 }
 
 /// Loads one place for editing.
 pub fn load_place(conn: &Connection, id: &str) -> DbResult<Option<PlaceRecord>> {
-    conn.query_row(
-        "SELECT id, name, latitude, longitude FROM places WHERE id = ?1",
-        params![id],
-        |row| {
-            Ok(PlaceRecord {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                latitude: row.get(2)?,
-                longitude: row.get(3)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(DbError::from)
+    let record = conn
+        .query_row(
+            "SELECT id, name, place_type, parent_place_id, date, latitude, longitude
+             FROM places WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(PlaceRecord {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    place_type: row.get(2)?,
+                    parent_place_id: row.get(3)?,
+                    date: row.get(4)?,
+                    names: Vec::new(),
+                    latitude: row.get(5)?,
+                    longitude: row.get(6)?,
+                })
+            },
+        )
+        .optional()?;
+    let Some(mut record) = record else {
+        return Ok(None);
+    };
+    record.names = load_place_names(conn, id)?;
+    Ok(Some(record))
+}
+
+fn load_place_names(conn: &Connection, place_id: &str) -> DbResult<Vec<PlaceNameRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, name_type, date, language, sort_order
+         FROM place_names WHERE place_id = ?1 ORDER BY sort_order, rowid",
+    )?;
+    let rows = stmt.query_map(params![place_id], |row| {
+        Ok(PlaceNameRecord {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            name_type: row.get(2)?,
+            date: row.get(3)?,
+            language: row.get(4)?,
+            sort_order: row.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// Lists every event that uses a place, with person and couple names.
@@ -205,12 +290,35 @@ pub fn save_place(conn: &mut Connection, draft: &PlaceDraft) -> DbResult<String>
             "Longitude must be between -180 and 180",
         ));
     }
-
+    let place_type = clean(&draft.place_type);
+    let date = canonical_optional(&draft.date, "Place date")?;
     let id = draft
         .id
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     let tx = super::write_transaction(conn)?;
+
+    if let Some(parent_id) = draft.parent_place_id.as_deref() {
+        if parent_id == id {
+            return Err(DbError::validation("a place cannot enclose itself"));
+        }
+        let exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM places WHERE id = ?1",
+                params![parent_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(DbError::not_found("place", parent_id));
+        }
+        if is_place_descendant(&tx, &id, parent_id)? {
+            return Err(DbError::conflict(
+                "a place cannot be enclosed by one of its descendants",
+            ));
+        }
+    }
+
     let duplicate: Option<String> = tx
         .query_row(
             "SELECT id FROM places WHERE name = ?1",
@@ -225,20 +333,95 @@ pub fn save_place(conn: &mut Connection, draft: &PlaceDraft) -> DbResult<String>
     }
 
     let changed = tx.execute(
-        "UPDATE places SET name = ?1, latitude = ?2, longitude = ?3,
+        "UPDATE places SET name = ?1, place_type = ?2, parent_place_id = ?3,
+                date = ?4, latitude = ?5, longitude = ?6,
                 updated_at = datetime('now')
-             WHERE id = ?4",
-        params![name, draft.latitude, draft.longitude, id],
+             WHERE id = ?7",
+        params![
+            name,
+            place_type,
+            draft.parent_place_id.as_deref(),
+            date,
+            draft.latitude,
+            draft.longitude,
+            id
+        ],
     )?;
     if changed == 0 {
         tx.execute(
-            "INSERT INTO places (id, name, latitude, longitude)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![id, name, draft.latitude, draft.longitude],
+            "INSERT INTO places
+             (id, name, place_type, parent_place_id, date, latitude, longitude)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                id,
+                name,
+                place_type,
+                draft.parent_place_id.as_deref(),
+                date,
+                draft.latitude,
+                draft.longitude
+            ],
         )?;
     }
+
+    tx.execute("DELETE FROM place_names WHERE place_id = ?1", params![id])?;
+    let mut sort_order = 0i64;
+    for alternate in &draft.names {
+        let Some(alternate_name) = clean(&alternate.name) else {
+            continue;
+        };
+        tx.execute(
+            "INSERT INTO place_names
+             (id, place_id, name, name_type, date, language, sort_order)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                Uuid::new_v4().to_string(),
+                id,
+                alternate_name,
+                clean(&alternate.name_type),
+                canonical_optional(&alternate.date, "Alternate name date")?,
+                clean(&alternate.language),
+                sort_order
+            ],
+        )?;
+        sort_order += 1;
+    }
+
     tx.commit()?;
     Ok(id)
+}
+
+fn canonical_optional(value: &str, label: &str) -> DbResult<Option<String>> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    crate::model::date::canonicalize(value)
+        .map(Some)
+        .map_err(|error| DbError::validation(format!("{label}: {error}")))
+}
+
+/// Whether `candidate_id` is `ancestor_id` or one of its descendants.
+fn is_place_descendant(conn: &Connection, ancestor_id: &str, candidate_id: &str) -> DbResult<bool> {
+    let mut current = Some(candidate_id.to_string());
+    let mut seen = HashSet::new();
+    while let Some(place_id) = current {
+        if place_id == ancestor_id {
+            return Ok(true);
+        }
+        if !seen.insert(place_id.clone()) {
+            return Ok(false);
+        }
+        current = conn
+            .query_row(
+                "SELECT parent_place_id FROM places WHERE id = ?1",
+                params![place_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+    }
+    Ok(false)
 }
 
 /// Updates a place's decimal-degree coordinates.
@@ -349,6 +532,174 @@ mod tests {
         )
         .expect("event insert");
         "e1".to_string()
+    }
+
+    #[test]
+    fn saves_hierarchy_type_dates_and_alternate_names() {
+        let mut conn = connection();
+        let parent = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Sweden".to_string(),
+                place_type: "Country".to_string(),
+                date: "1900".to_string(),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("parent saves");
+        let child = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Uppsala, Sweden".to_string(),
+                place_type: "City".to_string(),
+                parent_place_id: Some(parent.clone()),
+                date: "1950".to_string(),
+                names: vec![PlaceNameDraft {
+                    name: "Uppsala socken".to_string(),
+                    name_type: "Historical".to_string(),
+                    date: "1800".to_string(),
+                    language: "sv".to_string(),
+                    ..PlaceNameDraft::default()
+                }],
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("child saves");
+
+        let record = load_place(&conn, &child)
+            .expect("place loads")
+            .expect("place exists");
+        assert_eq!(record.place_type.as_deref(), Some("City"));
+        assert_eq!(record.parent_place_id.as_deref(), Some(parent.as_str()));
+        assert_eq!(record.date.as_deref(), Some("1950"));
+        assert_eq!(record.names.len(), 1);
+        assert_eq!(record.names[0].name, "Uppsala socken");
+        assert_eq!(record.names[0].name_type.as_deref(), Some("Historical"));
+        assert_eq!(record.names[0].date.as_deref(), Some("1800"));
+        assert_eq!(record.names[0].language.as_deref(), Some("sv"));
+
+        let places = list_places(&conn).expect("places list");
+        let summary = places
+            .iter()
+            .find(|place| place.id == child)
+            .expect("child summary");
+        assert_eq!(summary.parent_name.as_deref(), Some("Sweden"));
+        assert_eq!(summary.alternate_names, ["Uppsala socken"]);
+    }
+
+    #[test]
+    fn rejects_place_cycles() {
+        let mut conn = connection();
+        let first = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "First".to_string(),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("first saves");
+        let second = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Second".to_string(),
+                parent_place_id: Some(first.clone()),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("second saves");
+
+        let cycle = save_place(
+            &mut conn,
+            &PlaceDraft {
+                id: Some(first.clone()),
+                name: "First".to_string(),
+                parent_place_id: Some(second),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect_err("cycle rejected");
+        assert!(matches!(cycle, DbError::Conflict(_)));
+
+        let own = save_place(
+            &mut conn,
+            &PlaceDraft {
+                id: Some(first.clone()),
+                name: "First".to_string(),
+                parent_place_id: Some(first),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect_err("self parent rejected");
+        assert!(matches!(own, DbError::Validation(_)));
+    }
+
+    #[test]
+    fn deleting_a_parent_detaches_children_and_cascades_names() {
+        let mut conn = connection();
+        let parent = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Parent".to_string(),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("parent saves");
+        let child = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Child".to_string(),
+                parent_place_id: Some(parent.clone()),
+                names: vec![PlaceNameDraft {
+                    name: "Old child".to_string(),
+                    ..PlaceNameDraft::default()
+                }],
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("child saves");
+
+        delete_place(&mut conn, &parent).expect("parent deletes");
+        let record = load_place(&conn, &child)
+            .expect("child loads")
+            .expect("child survives");
+        assert!(record.parent_place_id.is_none());
+        assert_eq!(record.names.len(), 1);
+
+        delete_place(&mut conn, &child).expect("child deletes");
+        let names: i64 = conn
+            .query_row("SELECT COUNT(*) FROM place_names", [], |row| row.get(0))
+            .expect("name count");
+        assert_eq!(names, 0, "alternate names cascade with the place");
+    }
+
+    #[test]
+    fn rejects_invalid_place_and_name_dates() {
+        let mut conn = connection();
+        let place_date = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Bad date".to_string(),
+                date: "not a date".to_string(),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect_err("invalid place date rejected");
+        assert!(matches!(place_date, DbError::Validation(_)));
+
+        let name_date = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Bad name date".to_string(),
+                names: vec![PlaceNameDraft {
+                    name: "Alternate".to_string(),
+                    date: "also not a date".to_string(),
+                    ..PlaceNameDraft::default()
+                }],
+                ..PlaceDraft::default()
+            },
+        )
+        .expect_err("invalid name date rejected");
+        assert!(matches!(name_date, DbError::Validation(_)));
     }
 
     #[test]

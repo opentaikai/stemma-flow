@@ -86,6 +86,10 @@ impl PlaceEdit {
         Ok(PlaceDraft {
             id: self.id.clone(),
             name: self.name.clone(),
+            place_type: String::new(),
+            parent_place_id: None,
+            date: String::new(),
+            names: Vec::new(),
             latitude: parse_coordinate(&self.latitude, 90.0, tr("places.latitude"))?,
             longitude: parse_coordinate(&self.longitude, 180.0, tr("places.longitude"))?,
         })
@@ -424,6 +428,10 @@ fn editor(ui: &mut Ui, state: &mut PlacesState, event: &mut Option<PlacesEvent>,
                 *event = Some(PlacesEvent::Save(Box::new(PlaceDraft {
                     id: state.draft.id.clone(),
                     name: state.draft.name.clone(),
+                    place_type: String::new(),
+                    parent_place_id: None,
+                    date: String::new(),
+                    names: Vec::new(),
                     latitude,
                     longitude,
                 })));
@@ -611,6 +619,7 @@ mod tests {
             name: "Uppsala, Sweden".to_string(),
             latitude: Some(59.8586),
             longitude: Some(17.6389),
+            ..PlaceRecord::default()
         }
     }
 
@@ -618,10 +627,8 @@ mod tests {
         PlaceSummary {
             id: id.to_string(),
             name: name.to_string(),
-            notes: None,
-            latitude: None,
-            longitude: None,
             event_count: events,
+            ..PlaceSummary::default()
         }
     }
 
