@@ -1525,6 +1525,12 @@ mod tests {
         family(&conn, "f_merge", Some("merge"), Some("spouse"));
         child(&conn, "f_merge", "child");
         conn.execute(
+            "UPDATE family_children SET pedigree = 'adopted'
+             WHERE family_id = 'f_merge' AND child_id = 'child'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
             "INSERT INTO notes (id, body, family_id) VALUES ('fn1', 'Family note', 'f_merge')",
             [],
         )
@@ -1621,6 +1627,15 @@ mod tests {
             ),
             1
         );
+        let pedigree: String = conn
+            .query_row(
+                "SELECT pedigree FROM family_children
+                 WHERE family_id = 'f_keep' AND child_id = 'child'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pedigree, "adopted", "pedigree survives the family merge");
         assert_eq!(
             count_for(
                 &conn,
