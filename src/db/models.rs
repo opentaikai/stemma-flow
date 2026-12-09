@@ -1,6 +1,71 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// How a child is related to the parents of a family (GEDCOM `PEDI`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pedigree {
+    #[default]
+    Birth,
+    Adopted,
+    Foster,
+    Step,
+    Sealing,
+}
+
+impl Pedigree {
+    /// Every value offered by the editor and accepted on import.
+    pub const ALL: [Self; 5] = [
+        Self::Birth,
+        Self::Adopted,
+        Self::Foster,
+        Self::Step,
+        Self::Sealing,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Birth => "birth",
+            Self::Adopted => "adopted",
+            Self::Foster => "foster",
+            Self::Step => "step",
+            Self::Sealing => "sealing",
+        }
+    }
+
+    /// Reads a stored value; legacy `unknown` and empty values mean birth.
+    pub fn from_db(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "adopted" | "adoptive" => Self::Adopted,
+            "foster" => Self::Foster,
+            "step" => Self::Step,
+            "sealing" => Self::Sealing,
+            _ => Self::Birth,
+        }
+    }
+
+    /// Parses a GEDCOM `PEDI` value.
+    pub fn from_gedcom(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "birth" => Some(Self::Birth),
+            "adopted" | "adoptive" => Some(Self::Adopted),
+            "foster" => Some(Self::Foster),
+            "step" => Some(Self::Step),
+            "sealing" => Some(Self::Sealing),
+            _ => None,
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Birth => "pedigree.birth",
+            Self::Adopted => "pedigree.adopted",
+            Self::Foster => "pedigree.foster",
+            Self::Step => "pedigree.step",
+            Self::Sealing => "pedigree.sealing",
+        }
+    }
+}
+
 /// A person in the family tree.
 ///
 /// `created_at` and `updated_at` are written by the database defaults on

@@ -695,8 +695,8 @@ fn consolidate_duplicate_families(
 
 fn merge_family(conn: &Connection, keep_id: &str, discard_id: &str) -> DbResult<()> {
     conn.execute(
-        "INSERT OR IGNORE INTO family_children (family_id, child_id)
-         SELECT ?1, child_id FROM family_children WHERE family_id = ?2",
+        "INSERT OR IGNORE INTO family_children (family_id, child_id, pedigree)
+         SELECT ?1, child_id, pedigree FROM family_children WHERE family_id = ?2",
         params![keep_id, discard_id],
     )?;
     conn.execute(
