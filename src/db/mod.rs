@@ -91,19 +91,23 @@ pub struct FamilyTree {
     pub child_links: Vec<(String, String)>,
 }
 
-/// Maps one `people` row in the column order used by [`load_family_tree`].
+/// Columns that make up a full [`Person`] row, in schema order.
+pub(crate) const PERSON_COLUMNS: &str = "id, given_name, middle_name, surname, nickname, name_prefix, name_suffix, \
+     gender, created_at, updated_at";
+
+/// Maps one `people` row by column name, independent of SELECT order.
 pub(crate) fn person_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Person> {
     Ok(Person {
-        id: row.get(0)?,
-        given_name: row.get(1)?,
-        middle_name: row.get(2)?,
-        surname: row.get(3)?,
-        nickname: row.get(4)?,
-        name_prefix: row.get(5)?,
-        name_suffix: row.get(6)?,
-        gender: row.get(7)?,
-        created_at: row.get(8)?,
-        updated_at: row.get(9)?,
+        id: row.get("id")?,
+        given_name: row.get("given_name")?,
+        middle_name: row.get("middle_name")?,
+        surname: row.get("surname")?,
+        nickname: row.get("nickname")?,
+        name_prefix: row.get("name_prefix")?,
+        name_suffix: row.get("name_suffix")?,
+        gender: row.get("gender")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
     })
 }
 
@@ -111,11 +115,8 @@ pub(crate) fn person_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Perso
 /// loads produce identical canvas layouts.
 pub fn load_family_tree(conn: &Connection) -> rusqlite::Result<FamilyTree> {
     let mut people = Vec::new();
-    let mut stmt = conn.prepare(
-        "SELECT id, given_name, middle_name, surname, nickname, name_prefix, name_suffix,
-                gender, created_at, updated_at
-         FROM people ORDER BY rowid",
-    )?;
+    let sql = format!("SELECT {PERSON_COLUMNS} FROM people ORDER BY rowid");
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], person_from_row)?;
     for row in rows {
         people.push(row?);
