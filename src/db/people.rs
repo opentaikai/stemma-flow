@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::db::{DbError, DbResult, Person};
+use crate::db::{DbError, DbResult, PERSON_COLUMNS, Person};
 use crate::model::audit::AuditEntry;
 
 /// The fields the inspector and watch list edit on a person.
@@ -587,14 +587,9 @@ fn is_descendant(conn: &Connection, ancestor_id: &str, person_id: &str) -> DbRes
 
 /// Loads one person by id.
 pub fn load_person(conn: &Connection, person_id: &str) -> rusqlite::Result<Option<Person>> {
-    conn.query_row(
-        "SELECT id, given_name, middle_name, surname, nickname, name_prefix, name_suffix,
-                gender, created_at, updated_at
-         FROM people WHERE id = ?1",
-        params![person_id],
-        crate::db::person_from_row,
-    )
-    .optional()
+    let sql = format!("SELECT {PERSON_COLUMNS} FROM people WHERE id = ?1");
+    conn.query_row(&sql, params![person_id], crate::db::person_from_row)
+        .optional()
 }
 
 /// A raw `BIRTH`/`DEATH` row: person, type, date, place, event id.

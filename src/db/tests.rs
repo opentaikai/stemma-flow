@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
 
-use super::{Citation, Event, Family, Person, init_db, open_connection};
+use super::{Citation, Event, Family, PERSON_COLUMNS, Person, init_db, open_connection};
 use crate::model::fact::builtin_facts;
 
 const TABLES: [&str; 30] = [
@@ -241,6 +241,45 @@ fn test_foreign_keys_and_pragmas() -> rusqlite::Result<()> {
         orphan.is_ok(),
         "Expected orphan row to be accepted while foreign_keys is OFF"
     );
+    Ok(())
+}
+
+#[test]
+fn person_from_row_maps_columns_by_name() -> rusqlite::Result<()> {
+    let conn = Connection::open_in_memory()?;
+    let person = conn.query_row(
+        "SELECT 'created' AS created_at, 'p1' AS id, 'Ada' AS given_name,
+                '' AS middle_name, 'King' AS surname, '' AS nickname,
+                'Dr' AS name_prefix, 'Jr' AS name_suffix, 'F' AS gender,
+                'updated' AS updated_at",
+        [],
+        super::person_from_row,
+    )?;
+    assert_eq!(person.id, "p1");
+    assert_eq!(person.given_name, "Ada");
+    assert_eq!(person.middle_name, "");
+    assert_eq!(person.surname, "King");
+    assert_eq!(person.nickname, "");
+    assert_eq!(person.name_prefix, "Dr");
+    assert_eq!(person.name_suffix, "Jr");
+    assert_eq!(person.gender, "F");
+    assert_eq!(person.created_at, "created");
+    assert_eq!(person.updated_at, "updated");
+    Ok(())
+}
+
+#[test]
+fn person_columns_select_a_full_row() -> rusqlite::Result<()> {
+    let conn = setup_test_db()?;
+    let person = Person::new("Ada", "King", "F");
+    insert_person(&conn, &person)?;
+
+    let sql = format!("SELECT {PERSON_COLUMNS} FROM people WHERE id = ?1");
+    let loaded = conn.query_row(&sql, [&person.id], super::person_from_row)?;
+    assert_eq!(loaded.id, person.id);
+    assert_eq!(loaded.given_name, "Ada");
+    assert_eq!(loaded.surname, "King");
+    assert_eq!(loaded.gender, "F");
     Ok(())
 }
 
