@@ -213,11 +213,44 @@ pub fn template_label(key: &str, fallback: &str) -> String {
 }
 
 /// Looks up a string and replaces `{name}` placeholders.
-pub fn tr_args(key: &str, args: &[(&str, String)]) -> String {
-    let mut text = tr_dynamic(key);
-    for (name, value) in args {
-        text = text.replace(&format!("{{{name}}}"), value);
+pub fn tr_args<V: AsRef<str>>(key: &str, args: &[(&str, V)]) -> String {
+    let template = match lookup(key) {
+        Some(template) => template,
+        None => {
+            debug_assert!(false, "unknown translation key {key}");
+            key
+        }
+    };
+    substitute(template, args)
+}
+
+/// Replaces `{name}` placeholders in one pass, leaving unknown or malformed
+/// braces untouched.
+fn substitute<V: AsRef<str>>(template: &str, args: &[(&str, V)]) -> String {
+    if args.is_empty() {
+        return template.to_string();
     }
+    let mut text = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        text.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            text.push_str(&rest[open..]);
+            return text;
+        };
+        let name = &after[..close];
+        match args.iter().find(|(arg, _)| *arg == name) {
+            Some((_, value)) => text.push_str(value.as_ref()),
+            None => {
+                text.push('{');
+                text.push_str(name);
+                text.push('}');
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    text.push_str(rest);
     text
 }
 
@@ -314,12 +347,44 @@ pub(crate) mod tests {
             tr_args("menu.active_tree", &[("name", "Tree".to_string())]),
             "Active Tree: Tree"
         );
+        assert_eq!(
+            tr_args("menu.active_tree", &[("name", "Tree")]),
+            "Active Tree: Tree",
+            "borrowed values are accepted"
+        );
+        assert_eq!(
+            tr_args("menu.active_tree", &[("other", "Tree")]),
+            "Active Tree: {name}",
+            "unknown placeholders are preserved"
+        );
         assert_eq!(trn("media.links", 1), "1 link");
         assert_eq!(trn("media.links", 2), "2 links");
         assert_eq!(
             trn_args("status.coordinates_updated", 2, &[]),
             "Updated coordinates for 2 places"
         );
+    }
+
+    #[test]
+    fn placeholders_substitute_in_one_pass() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        assert_eq!(
+            substitute("a {x} b {y}", &[("x", "1"), ("y", "2")]),
+            "a 1 b 2"
+        );
+        assert_eq!(substitute("{x}{x}", &[("x", "1")]), "11");
+        assert_eq!(substitute("{missing}", &[("x", "1")]), "{missing}");
+        assert_eq!(substitute("no close {x", &[("x", "1")]), "no close {x");
+        assert_eq!(
+            substitute("{x}", &[] as &[(&str, &str)]),
+            "{x}",
+            "empty args leave the template alone"
+        );
+        assert_eq!(substitute("<empty>", &[] as &[(&str, &str)]), "<empty>");
+        assert_eq!(substitute("{x}", &[("x", "borrowed")]), "borrowed");
+        assert_eq!(substitute("{x}", &[("x", "owned".to_string())]), "owned");
     }
 
     #[test]
