@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::db::{FamilyTree, MarriageInfo, Person};
+use crate::db::{FamilyTree, MarriageInfo, Pedigree, Person};
 
 /// One relative listed in the inspector; `id` drives click-to-focus.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +11,9 @@ pub struct Relative {
     pub label: String,
     /// Marriage date and place, set on spouse rows when known.
     pub marriage: Option<MarriageInfo>,
+    /// Family and relationship type, set on child rows.
+    pub family_id: Option<String>,
+    pub pedigree: Option<Pedigree>,
 }
 
 /// One family record the person belongs to, with a display label.
@@ -38,6 +41,7 @@ pub fn connections(
     tree: &FamilyTree,
     person_id: &str,
     marriages: &HashMap<String, MarriageInfo>,
+    child_pedigrees: &HashMap<(String, String), Pedigree>,
     surname_first: bool,
 ) -> Connections {
     let mut parent_ids: Vec<String> = Vec::new();
@@ -77,7 +81,7 @@ pub fn connections(
     }
 
     let mut spouse_ids: Vec<(String, Option<MarriageInfo>)> = Vec::new();
-    let mut child_ids: Vec<String> = Vec::new();
+    let mut child_links: Vec<(String, String)> = Vec::new();
     for family in &tree.families {
         let is_spouse = family.husband_id.as_deref() == Some(person_id)
             || family.wife_id.as_deref() == Some(person_id);
@@ -96,8 +100,11 @@ pub fn connections(
             spouse_ids.push((spouse_id.to_string(), marriages.get(&family.id).cloned()));
         }
         for (family_id, child_id) in &tree.child_links {
-            if family_id == &family.id && child_id != person_id && !child_ids.contains(child_id) {
-                child_ids.push(child_id.clone());
+            if family_id == &family.id && child_id != person_id {
+                let link = (family_id.clone(), child_id.clone());
+                if !child_links.contains(&link) {
+                    child_links.push(link);
+                }
             }
         }
     }
@@ -151,7 +158,12 @@ pub fn connections(
                 .filter_map(|(id, marriage)| relative(tree, &id, marriage, surname_first))
                 .collect(),
         ),
-        children: by_label(relatives(tree, child_ids, surname_first)),
+        children: by_label(child_relatives(
+            tree,
+            child_links,
+            child_pedigrees,
+            surname_first,
+        )),
         families,
     }
 }
@@ -168,7 +180,34 @@ fn relative(
         id: person.id.clone(),
         label: person_label(person, surname_first),
         marriage,
+        family_id: None,
+        pedigree: None,
     })
+}
+
+fn child_relatives(
+    tree: &FamilyTree,
+    links: Vec<(String, String)>,
+    pedigrees: &HashMap<(String, String), Pedigree>,
+    surname_first: bool,
+) -> Vec<Relative> {
+    links
+        .into_iter()
+        .filter_map(|(family_id, child_id)| {
+            let person = tree.people.iter().find(|person| person.id == child_id)?;
+            let pedigree = pedigrees
+                .get(&(family_id.clone(), child_id))
+                .copied()
+                .unwrap_or_default();
+            Some(Relative {
+                id: person.id.clone(),
+                label: person_label(person, surname_first),
+                marriage: None,
+                family_id: Some(family_id),
+                pedigree: Some(pedigree),
+            })
+        })
+        .collect()
 }
 
 fn relatives(tree: &FamilyTree, ids: Vec<String>, surname_first: bool) -> Vec<Relative> {

@@ -667,6 +667,7 @@ impl TreeWindow {
             &self.session.tree,
             person_id,
             &self.session.marriages,
+            &self.session.child_pedigrees,
             self.session.tree_settings.surname_first,
         );
         let portrait = self
@@ -2784,6 +2785,7 @@ impl TreeWindow {
                 &self.session.tree,
                 &person.id,
                 &self.session.marriages,
+                &self.session.child_pedigrees,
                 self.session.tree_settings.surname_first,
             );
             let relatives = |items: &[inspector::Relative]| -> Vec<SiteLink> {

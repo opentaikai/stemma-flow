@@ -1,6 +1,7 @@
 //! Person editor, inspector, notes, citations and relation actions.
 
 use crate::app::UiStatus;
+use crate::db::Pedigree;
 use crate::db::notes::NoteOwner;
 use crate::db::people::{ParentRole, PersonDetails};
 use crate::gui::associations::{self as associations_dialog, AssociationOutcome};
@@ -254,6 +255,15 @@ impl TreeWindow {
         }
     }
 
+    fn set_child_pedigree(&mut self, family_id: String, child_id: String, pedigree: Pedigree) {
+        match self.app.set_child_pedigree(&family_id, &child_id, pedigree) {
+            Ok(()) => self
+                .app
+                .set_status(UiStatus::success("status.child_relationship_saved")),
+            Err(error) => self.app.set_status(super::error_status(error)),
+        }
+    }
+
     pub(super) fn apply_editor_action(
         &mut self,
         editor: &mut PersonEditor,
@@ -293,6 +303,11 @@ impl TreeWindow {
             }
             InspectorAction::AddSpouse => self.open_relation(&person_id, RelationKind::Spouse),
             InspectorAction::AddChild => self.open_relation(&person_id, RelationKind::Child),
+            InspectorAction::SetChildPedigree {
+                family_id,
+                child_id,
+                pedigree,
+            } => self.set_child_pedigree(family_id, child_id, pedigree),
             InspectorAction::EditParticipants(event_id) => self.open_participants(&event_id),
             InspectorAction::ManageMedia { owner, title } => self.open_media(owner, title),
             InspectorAction::ManageTasks { owner, title } => self.open_tasks(owner, title),
@@ -424,6 +439,7 @@ impl TreeWindow {
             &self.session.tree,
             &person_id,
             &self.session.marriages,
+            &self.session.child_pedigrees,
             self.session.tree_settings.surname_first,
         );
         if self.config.reverse_place_names {
@@ -576,6 +592,7 @@ impl TreeWindow {
             &self.session.tree,
             person_id,
             &self.session.marriages,
+            &self.session.child_pedigrees,
             self.session.tree_settings.surname_first,
         );
         if self.config.reverse_place_names {
@@ -633,6 +650,11 @@ impl TreeWindow {
             }
             InspectorAction::AddSpouse => self.open_relation(person_id, RelationKind::Spouse),
             InspectorAction::AddChild => self.open_relation(person_id, RelationKind::Child),
+            InspectorAction::SetChildPedigree {
+                family_id,
+                child_id,
+                pedigree,
+            } => self.set_child_pedigree(family_id, child_id, pedigree),
             InspectorAction::OpenEditor => self.open_person_editor(person_id),
             InspectorAction::SetRoot => self.set_root_person(Some(person_id)),
             InspectorAction::ClearRoot => self.set_root_person(None),

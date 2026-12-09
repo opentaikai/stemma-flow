@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use egui::{RichText, Ui};
 
+use crate::db::Pedigree;
 use crate::db::people::ParentRole;
 use crate::i18n::{tr, tr_args};
 use crate::model::age;
@@ -124,6 +125,35 @@ pub(super) fn relative_row(
             action = Some(InspectorAction::EditParticipants(event_id));
         }
     });
+    if kind == Some(RelationKind::Child)
+        && let Some(family_id) = relative.family_id.as_deref()
+        && let Some(pedigree) = relative.pedigree
+    {
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(tr("inspector.child_relationship"))
+                    .weak()
+                    .size(12.0),
+            );
+            egui::ComboBox::from_id_salt(("child_pedigree", family_id, relative.id.as_str()))
+                .selected_text(tr(pedigree.label_key()))
+                .show_ui(ui, |ui| {
+                    for option in Pedigree::ALL {
+                        if ui
+                            .selectable_label(option == pedigree, tr(option.label_key()))
+                            .clicked()
+                        {
+                            action = Some(InspectorAction::SetChildPedigree {
+                                family_id: family_id.to_string(),
+                                child_id: relative.id.clone(),
+                                pedigree: option,
+                            });
+                        }
+                    }
+                });
+        });
+    }
     action
 }
 

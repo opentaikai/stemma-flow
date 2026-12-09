@@ -4947,6 +4947,43 @@ mod tests {
     }
 
     #[test]
+    fn child_relationship_edits_reload_the_session_map() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n\
+             0 @I1@ INDI\n1 NAME Parent /One/\n\
+             0 @I2@ INDI\n1 NAME Child /One/\n\
+             0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I2@\n0 TRLR\n",
+        );
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let family_id = window.session.tree.families[0].id.clone();
+        let child_id = window
+            .session
+            .rows
+            .iter()
+            .find(|row| row.given_name == "Child")
+            .expect("child")
+            .id
+            .clone();
+
+        window
+            .app
+            .set_child_pedigree(&family_id, &child_id, crate::db::Pedigree::Adopted)
+            .expect("pedigree update");
+        window.apply_pending_changes();
+        assert_eq!(
+            window.session.child_pedigrees.get(&(family_id, child_id)),
+            Some(&crate::db::Pedigree::Adopted)
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
     fn submitting_a_parent_relation_links_both_people() {
         let db_file = temp_path("db");
         import_people(
@@ -4981,6 +5018,7 @@ mod tests {
                 &window.session.tree,
                 &person_id,
                 &window.session.marriages,
+                &window.session.child_pedigrees,
                 false
             )
             .parents

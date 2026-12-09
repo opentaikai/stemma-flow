@@ -20,6 +20,7 @@ pub use relation::{RelationForm, RelationKind, RelationOutcome, relation_window}
 
 use egui::Color32;
 
+use crate::db::Pedigree;
 use crate::db::citations::CitationEdit;
 use crate::db::media::MediaOwner;
 use crate::db::names::AlternateNameDraft;
@@ -40,6 +41,12 @@ pub enum InspectorAction {
     AddParentAs(ParentRole),
     AddSpouse,
     AddChild,
+    /// Change how a child is related to one of their families.
+    SetChildPedigree {
+        family_id: String,
+        child_id: String,
+        pedigree: Pedigree,
+    },
     /// Mark this person as the tree root.
     SetRoot,
     /// Clear the tree root.
@@ -272,8 +279,13 @@ mod tests {
                 place: Some("Uppsala".to_string()),
             },
         );
+        let mut pedigrees = HashMap::new();
+        pedigrees.insert(
+            ("f-own".to_string(), grandchild.id.clone()),
+            crate::db::Pedigree::Adopted,
+        );
 
-        let found = connections(&tree, &child.id, &marriages, false);
+        let found = connections(&tree, &child.id, &marriages, &pedigrees, false);
         assert_eq!(
             found
                 .parents
@@ -300,6 +312,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Baby Spouse"]
         );
+        let child_row = found.children.first().expect("child row");
+        assert_eq!(child_row.family_id.as_deref(), Some("f-own"));
+        assert_eq!(child_row.pedigree, Some(crate::db::Pedigree::Adopted));
         assert_eq!(found.spouses.len(), 1, "one spouse row");
         let spouse_row = found.spouses.first().expect("spouse row exists");
         assert_eq!(spouse_row.label, "Partner Spouse");
@@ -437,6 +452,8 @@ mod tests {
                     date: None,
                     place: Some("Uppsala, Sweden".to_string()),
                 }),
+                family_id: None,
+                pedigree: None,
             }],
             ..Connections::default()
         };
