@@ -153,6 +153,7 @@ Goal: connect people to locations and sources of evidence beyond text.
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
 | Place list with reverse order and usage counts | done | P1 | Uses the M1 place authority |
+| Hierarchical places: types, enclosed_by, alternate names and date ranges | done | P1 | Parent tree with cycle checks, typed/dated alternate names, PlaceClean merge support and GEDCOM extensions |
 | Edit people and events directly from the place list | done | P1 | Person selection and direct event editing |
 | PlaceClean and place-name standardisation | done | P2 | Component rules, rename/merge preview and batch apply |
 | Geocoding of places (latitude and longitude) | done | P2 | Opt-in Nominatim lookups, tree-local cache and review before apply |
