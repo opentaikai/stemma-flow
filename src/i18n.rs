@@ -3,7 +3,8 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::{OnceLock, RwLock};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
@@ -87,10 +88,34 @@ fn catalog_for(code: &str) -> &'static Catalog {
     catalogs().get(code).unwrap_or_else(english)
 }
 
-/// The process-wide active catalog, swapped by [`set_language`].
-fn active() -> &'static RwLock<&'static Catalog> {
-    static ACTIVE: OnceLock<RwLock<&'static Catalog>> = OnceLock::new();
-    ACTIVE.get_or_init(|| RwLock::new(english()))
+/// Sorted, immutable catalog list addressed by the process-wide atomic index.
+fn catalog_list() -> &'static [&'static Catalog] {
+    static LIST: OnceLock<Vec<&'static Catalog>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut list: Vec<&'static Catalog> = catalogs().values().collect();
+        list.sort_by(|left, right| left.code.cmp(&right.code));
+        list
+    })
+}
+
+fn catalog_index(code: &str) -> Option<usize> {
+    catalog_list()
+        .iter()
+        .position(|catalog| catalog.code.as_str() == code)
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "en.toml is embedded at build time and verified by the catalog tests"
+)]
+fn english_index() -> usize {
+    catalog_index("en").expect("English locale is embedded")
+}
+
+/// The process-wide active catalog index, swapped by [`set_language`].
+fn active() -> &'static AtomicUsize {
+    static ACTIVE: OnceLock<AtomicUsize> = OnceLock::new();
+    ACTIVE.get_or_init(|| AtomicUsize::new(english_index()))
 }
 
 thread_local! {
@@ -102,7 +127,10 @@ fn current_catalog() -> &'static Catalog {
     if let Some(catalog) = LANGUAGE_OVERRIDE.with(|current| current.get()) {
         return catalog;
     }
-    *active().read().unwrap_or_else(|poison| poison.into_inner())
+    catalog_list()
+        .get(active().load(Ordering::Acquire))
+        .copied()
+        .unwrap_or_else(english)
 }
 
 fn lookup(key: &str) -> Option<&'static str> {
@@ -147,9 +175,8 @@ pub fn current_language() -> String {
 
 /// Switches the process-wide UI language; unknown codes fall back to English.
 pub fn set_language(code: &str) {
-    *active()
-        .write()
-        .unwrap_or_else(|poison| poison.into_inner()) = catalog_for(code);
+    let index = catalog_index(code).unwrap_or_else(english_index);
+    active().store(index, Ordering::Release);
 }
 
 /// Looks up a compile-time key, borrowing the text from the embedded catalogs.
@@ -186,11 +213,44 @@ pub fn template_label(key: &str, fallback: &str) -> String {
 }
 
 /// Looks up a string and replaces `{name}` placeholders.
-pub fn tr_args(key: &str, args: &[(&str, String)]) -> String {
-    let mut text = tr_dynamic(key);
-    for (name, value) in args {
-        text = text.replace(&format!("{{{name}}}"), value);
+pub fn tr_args<V: AsRef<str>>(key: &str, args: &[(&str, V)]) -> String {
+    let template = match lookup(key) {
+        Some(template) => template,
+        None => {
+            debug_assert!(false, "unknown translation key {key}");
+            key
+        }
+    };
+    substitute(template, args)
+}
+
+/// Replaces `{name}` placeholders in one pass, leaving unknown or malformed
+/// braces untouched.
+fn substitute<V: AsRef<str>>(template: &str, args: &[(&str, V)]) -> String {
+    if args.is_empty() {
+        return template.to_string();
     }
+    let mut text = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        text.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            text.push_str(&rest[open..]);
+            return text;
+        };
+        let name = &after[..close];
+        match args.iter().find(|(arg, _)| *arg == name) {
+            Some((_, value)) => text.push_str(value.as_ref()),
+            None => {
+                text.push('{');
+                text.push_str(name);
+                text.push('}');
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    text.push_str(rest);
     text
 }
 
@@ -287,12 +347,44 @@ pub(crate) mod tests {
             tr_args("menu.active_tree", &[("name", "Tree".to_string())]),
             "Active Tree: Tree"
         );
+        assert_eq!(
+            tr_args("menu.active_tree", &[("name", "Tree")]),
+            "Active Tree: Tree",
+            "borrowed values are accepted"
+        );
+        assert_eq!(
+            tr_args("menu.active_tree", &[("other", "Tree")]),
+            "Active Tree: {name}",
+            "unknown placeholders are preserved"
+        );
         assert_eq!(trn("media.links", 1), "1 link");
         assert_eq!(trn("media.links", 2), "2 links");
         assert_eq!(
             trn_args("status.coordinates_updated", 2, &[]),
             "Updated coordinates for 2 places"
         );
+    }
+
+    #[test]
+    fn placeholders_substitute_in_one_pass() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        assert_eq!(
+            substitute("a {x} b {y}", &[("x", "1"), ("y", "2")]),
+            "a 1 b 2"
+        );
+        assert_eq!(substitute("{x}{x}", &[("x", "1")]), "11");
+        assert_eq!(substitute("{missing}", &[("x", "1")]), "{missing}");
+        assert_eq!(substitute("no close {x", &[("x", "1")]), "no close {x");
+        assert_eq!(
+            substitute("{x}", &[] as &[(&str, &str)]),
+            "{x}",
+            "empty args leave the template alone"
+        );
+        assert_eq!(substitute("<empty>", &[] as &[(&str, &str)]), "<empty>");
+        assert_eq!(substitute("{x}", &[("x", "borrowed")]), "borrowed");
+        assert_eq!(substitute("{x}", &[("x", "owned".to_string())]), "owned");
     }
 
     #[test]
