@@ -251,6 +251,79 @@ fn import_backfills_famc_and_fams_pointers() -> Result<(), GedcomError> {
 }
 
 #[test]
+fn import_and_export_child_pedigree() -> Result<(), GedcomError> {
+    let gedcom = "\
+0 HEAD
+1 SOUR TEST
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Child /One/
+1 FAMC @F1@
+2 PEDI adopted
+0 @I2@ INDI
+1 NAME Parent /One/
+0 @F1@ FAM
+1 HUSB @I2@
+1 CHIL @I1@
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(gedcom))?;
+    assert_eq!(report.child_links, 1, "FAMC updates the CHIL link");
+    let pedigree: String =
+        conn.query_row("SELECT pedigree FROM family_children", [], |row| row.get(0))?;
+    assert_eq!(pedigree, "adopted");
+
+    let exported = export_to_gedcom(&conn)?;
+    assert!(exported.contains("1 FAMC @F1@"));
+    assert!(exported.contains("2 PEDI adopted"));
+
+    let mut fresh = setup_test_db().map_err(GedcomError::Db)?;
+    import_gedcom(&mut fresh, Cursor::new(exported))?;
+    let pedigree: String =
+        fresh.query_row("SELECT pedigree FROM family_children", [], |row| row.get(0))?;
+    assert_eq!(pedigree, "adopted", "PEDI round-trips");
+    Ok(())
+}
+
+#[test]
+fn import_warns_on_unknown_pedigree_and_defaults_to_birth() -> Result<(), GedcomError> {
+    let gedcom = "\
+0 HEAD
+1 SOUR TEST
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Child /One/
+1 FAMC @F1@
+2 PEDI nonsense
+0 @I2@ INDI
+1 NAME Parent /One/
+0 @F1@ FAM
+1 HUSB @I2@
+1 CHIL @I1@
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(gedcom))?;
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("PEDI")),
+        "invalid PEDI must warn: {:?}",
+        report.warnings
+    );
+    let pedigree: String =
+        conn.query_row("SELECT pedigree FROM family_children", [], |row| row.get(0))?;
+    assert_eq!(pedigree, "birth");
+    Ok(())
+}
+
+#[test]
 fn import_reports_dangling_and_malformed_lines() -> Result<(), GedcomError> {
     let mut conn = setup_test_db().map_err(GedcomError::Db)?;
     let report = import_gedcom(&mut conn, Cursor::new(BROKEN))?;
@@ -356,6 +429,10 @@ fn export_round_trips_imported_data() -> Result<(), GedcomError> {
             "export must contain {expected:?}"
         );
     }
+    assert!(
+        !exported.contains("2 PEDI"),
+        "birth links keep the GEDCOM default and omit PEDI"
+    );
     assert_eq!(
         export_to_gedcom(&conn)?,
         exported,

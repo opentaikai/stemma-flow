@@ -14,6 +14,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
+use crate::db::Pedigree;
 use crate::db::facts::FactLookup;
 use crate::db::media::MediaOwner;
 use crate::db::tasks::TaskOwner;
@@ -137,9 +138,16 @@ pub(crate) struct IndiRecord {
     /// Every `1 NOTE` block, including `2 CONT`/`2 CONC` continuations.
     pub notes: Vec<String>,
     pub events: Vec<ParsedEvent>,
-    pub famc: Vec<String>,
+    pub famc: Vec<ParsedFamc>,
     pub fams: Vec<String>,
     pub private: bool,
+}
+
+/// A parsed `1 FAMC` pointer with its optional `2 PEDI`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ParsedFamc {
+    pub xref: String,
+    pub pedigree: Option<Pedigree>,
 }
 
 /// A secondary `1 NAME` record on a person.
@@ -572,6 +580,7 @@ enum Current {
         alternate_slot: Option<usize>,
         in_name: bool,
         association_slot: Option<usize>,
+        famc_slot: Option<usize>,
         media: MediaParseState,
         event_media: MediaParseState,
         event_association: Option<usize>,
@@ -926,6 +935,7 @@ impl<R: BufRead> RecordReader<R> {
                         alternate_slot: None,
                         in_name: false,
                         association_slot: None,
+                        famc_slot: None,
                         media: MediaParseState::default(),
                         event_media: MediaParseState::default(),
                         event_association: None,
@@ -1281,6 +1291,7 @@ impl<R: BufRead> RecordReader<R> {
                 alternate_slot,
                 in_name,
                 association_slot,
+                famc_slot,
                 media,
                 event_media,
                 event_association,
@@ -1289,6 +1300,7 @@ impl<R: BufRead> RecordReader<R> {
                     *event_slot = None;
                     *note_slot = None;
                     *association_slot = None;
+                    *famc_slot = None;
                     *media = MediaParseState::default();
                     *event_media = MediaParseState::default();
                     *event_association = None;
@@ -1316,7 +1328,18 @@ impl<R: BufRead> RecordReader<R> {
                         }
                         "SEX" => rec.gender = normalize_gender(line.payload),
                         "RESN" => rec.private = !line.payload.trim().is_empty(),
-                        "FAMC" => push_pointer(&mut rec.famc, line, "FAMC", line_no, &mut warning),
+                        "FAMC" => {
+                            if is_pointer(line.payload) {
+                                rec.famc.push(ParsedFamc {
+                                    xref: line.payload.trim().to_string(),
+                                    pedigree: None,
+                                });
+                                *famc_slot = Some(rec.famc.len() - 1);
+                            } else {
+                                warning =
+                                    Some(format!("line {line_no}: FAMC without pointer ignored"));
+                            }
+                        }
                         "FAMS" => push_pointer(&mut rec.fams, line, "FAMS", line_no, &mut warning),
                         "ASSO" => {
                             if is_pointer(line.payload) {
@@ -1390,6 +1413,27 @@ impl<R: BufRead> RecordReader<R> {
                         }
                         _ => {
                             *association_slot = None;
+                            warning = Some(unknown_tag_warning(line_no, &line));
+                        }
+                    }
+                } else if let Some(slot) = *famc_slot {
+                    match (line.level, line.tag) {
+                        (2, "PEDI") => match Pedigree::from_gedcom(line.payload) {
+                            Some(pedigree) => {
+                                if let Some(link) = rec.famc.get_mut(slot) {
+                                    link.pedigree = Some(pedigree);
+                                }
+                            }
+                            None => {
+                                warning = Some(format!(
+                                    "line {line_no}: unknown PEDI value {}",
+                                    line.payload.trim()
+                                ));
+                            }
+                        },
+                        (2, "STAT") => {}
+                        _ => {
+                            *famc_slot = None;
                             warning = Some(unknown_tag_warning(line_no, &line));
                         }
                     }
@@ -1841,7 +1885,7 @@ struct PersonLinks {
     id: String,
     xref: String,
     gender: String,
-    famc: Vec<String>,
+    famc: Vec<ParsedFamc>,
     fams: Vec<String>,
 }
 
@@ -2286,9 +2330,10 @@ impl<'conn> ImportSession<'conn> {
                 match self.id_map.get(child) {
                     Some(uuid) => {
                         let changed = self.tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![family.id, uuid],
-                    )?;
+                            "INSERT OR IGNORE INTO family_children
+                         (family_id, child_id, pedigree) VALUES (?1, ?2, 'birth')",
+                            params![family.id, uuid],
+                        )?;
                         self.report.child_links += changed;
                     }
                     None => self.report.warnings.push(format!(
@@ -2300,19 +2345,28 @@ impl<'conn> ImportSession<'conn> {
         }
 
         for person in &self.person_links {
-            for family in &person.famc {
-                match self.id_map.get(family) {
+            for link in &person.famc {
+                match self.id_map.get(&link.xref) {
                     Some(uuid) => {
-                        let changed = self.tx.execute(
-                        "INSERT OR IGNORE INTO family_children (family_id, child_id) VALUES (?1, ?2)",
-                        params![uuid, person.id],
-                    )?;
-                        self.report.child_links += changed;
+                        let pedigree = link.pedigree.unwrap_or(Pedigree::Birth);
+                        let updated = self.tx.execute(
+                            "UPDATE family_children SET pedigree = ?3
+                             WHERE family_id = ?1 AND child_id = ?2",
+                            params![uuid, person.id, pedigree.as_str()],
+                        )?;
+                        if updated == 0 {
+                            self.tx.execute(
+                                "INSERT INTO family_children (family_id, child_id, pedigree)
+                                 VALUES (?1, ?2, ?3)",
+                                params![uuid, person.id, pedigree.as_str()],
+                            )?;
+                            self.report.child_links += 1;
+                        }
                     }
-                    None => self
-                        .report
-                        .warnings
-                        .push(format!("dangling FAMC pointer {family} on {}", person.xref)),
+                    None => self.report.warnings.push(format!(
+                        "dangling FAMC pointer {} on {}",
+                        link.xref, person.xref
+                    )),
                 }
             }
             for family in &person.fams {
