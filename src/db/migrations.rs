@@ -313,6 +313,24 @@ pub(super) fn migrate_v23_to_v24(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Adds hierarchical place metadata, alternate names and dates.
+pub(super) fn migrate_v24_to_v25(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    ensure_column(&tx, "places", "place_type", "TEXT")?;
+    ensure_column(
+        &tx,
+        "places",
+        "parent_place_id",
+        "TEXT REFERENCES places(id) ON DELETE SET NULL",
+    )?;
+    ensure_column(&tx, "places", "date", "TEXT")?;
+    tx.execute_batch(super::schema::PLACE_NAMES_TABLE_SQL)?;
+    tx.execute_batch(super::schema::PLACE_NAMES_INDEX_SQL)?;
+    tx.execute_batch(super::schema::PLACES_PARENT_INDEX_SQL)?;
+    tx.pragma_update(None, "user_version", 25)?;
+    tx.commit()
+}
+
 /// Copies distinct event places into `places` and links the events.
 fn migrate_places(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(

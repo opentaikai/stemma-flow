@@ -8,7 +8,7 @@
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Current schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 24;
+pub const SCHEMA_VERSION: i64 = 25;
 
 /// Tables shared by fresh databases and migrations.
 pub(super) const CORE_TABLES_SQL: &str = r#"
@@ -417,6 +417,25 @@ pub(super) const ALTERNATE_NAMES_INDEX_SQL: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_alternate_names_person ON alternate_names(person_id);
 "#;
 
+/// Alternate names for places, with validity dates and an optional language.
+pub(super) const PLACE_NAMES_TABLE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS place_names (
+    id TEXT PRIMARY KEY,
+    place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    name_type TEXT,
+    date TEXT,
+    language TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+pub(super) const PLACE_NAMES_INDEX_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS idx_place_names_place ON place_names(place_id);";
+
+pub(super) const PLACES_PARENT_INDEX_SQL: &str =
+    "CREATE INDEX IF NOT EXISTS idx_places_parent ON places(parent_place_id);";
+
 /// Roles belong to one fact type and feed future shared events.
 pub(super) const FACT_ROLES_TABLE_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS fact_type_roles (
@@ -595,7 +614,8 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v20_to_v21(conn)?;
         super::migrations::migrate_v21_to_v22(conn)?;
         super::migrations::migrate_v22_to_v23(conn)?;
-        return super::migrations::migrate_v23_to_v24(conn);
+        super::migrations::migrate_v23_to_v24(conn)?;
+        return super::migrations::migrate_v24_to_v25(conn);
     }
     if version < SCHEMA_VERSION {
         if version < 2 {
@@ -652,7 +672,8 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v20_to_v21(conn)?;
         super::migrations::migrate_v21_to_v22(conn)?;
         super::migrations::migrate_v22_to_v23(conn)?;
-        return super::migrations::migrate_v23_to_v24(conn);
+        super::migrations::migrate_v23_to_v24(conn)?;
+        return super::migrations::migrate_v24_to_v25(conn);
     }
     ensure_v16(conn)
 }
@@ -749,6 +770,17 @@ fn ensure_v16(conn: &Connection) -> rusqlite::Result<()> {
         "pedigree",
         "TEXT NOT NULL DEFAULT 'unknown'",
     )?;
+    ensure_column(conn, "places", "place_type", "TEXT")?;
+    ensure_column(
+        conn,
+        "places",
+        "parent_place_id",
+        "TEXT REFERENCES places(id) ON DELETE SET NULL",
+    )?;
+    ensure_column(conn, "places", "date", "TEXT")?;
+    conn.execute_batch(PLACE_NAMES_TABLE_SQL)?;
+    conn.execute_batch(PLACE_NAMES_INDEX_SQL)?;
+    conn.execute_batch(PLACES_PARENT_INDEX_SQL)?;
     conn.execute_batch(PROBLEM_DISMISSALS_TABLE_SQL)?;
     Ok(())
 }

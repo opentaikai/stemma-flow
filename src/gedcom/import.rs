@@ -7,7 +7,7 @@
 //! and yields completed `INDI`/`FAM` records, so memory stays proportional
 //! to the number of pointers rather than the file size.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::path::Path;
 
@@ -285,11 +285,24 @@ pub(crate) struct GroupParse {
 pub(crate) struct PlaceParse {
     pub xref: String,
     pub name: String,
+    pub place_type: Option<String>,
+    pub parent: Option<String>,
+    pub date: Option<String>,
+    pub alternate_names: Vec<ParsedPlaceName>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub notes: Vec<String>,
     pub media: Vec<String>,
     pub tasks: Vec<String>,
+}
+
+/// A parsed `1 _ALT_NAME` block on a place.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ParsedPlaceName {
+    pub name: String,
+    pub name_type: Option<String>,
+    pub date: Option<String>,
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -299,6 +312,7 @@ enum CustomField {
     Title,
     Name,
     Note,
+    PlaceName,
 }
 
 /// A parsed level-0 `OBJE` record.
@@ -619,6 +633,7 @@ enum Current {
     Place {
         rec: PlaceParse,
         field: CustomField,
+        name_slot: Option<usize>,
     },
     Repo(RepositoryRecord),
     Skipped,
@@ -1059,6 +1074,7 @@ impl<R: BufRead> RecordReader<R> {
                             ..PlaceParse::default()
                         },
                         field: CustomField::None,
+                        name_slot: None,
                     }),
                     None => Some(Current::Skipped),
                 };
@@ -1219,36 +1235,93 @@ impl<R: BufRead> RecordReader<R> {
                 },
                 _ => warning = Some(unknown_tag_warning(line_no, &line)),
             },
-            Some(Current::Place { rec, field }) => match (line.level, line.tag) {
-                (1, "NAME") => {
-                    rec.name = line.payload.to_string();
-                    *field = CustomField::Name;
+            Some(Current::Place {
+                rec,
+                field,
+                name_slot,
+            }) => {
+                if line.level == 1 && line.tag != "_ALT_NAME" {
+                    *name_slot = None;
                 }
-                (1, "NOTE") => {
-                    rec.notes.push(line.payload.to_string());
-                    *field = CustomField::Note;
-                }
-                (1, "OBJE") => {
-                    if is_pointer(line.payload) {
-                        rec.media.push(line.payload.trim().to_string());
+                match (line.level, line.tag) {
+                    (1, "NAME") => {
+                        rec.name = line.payload.to_string();
+                        *field = CustomField::Name;
                     }
-                }
-                (1, "_TASK") => {
-                    if is_pointer(line.payload) {
-                        rec.tasks.push(line.payload.trim().to_string());
+                    (1, "NOTE") => {
+                        rec.notes.push(line.payload.to_string());
+                        *field = CustomField::Note;
                     }
-                }
-                (1, "_LATI") => rec.latitude = parse_latitude(line.payload),
-                (1, "_LONG") => rec.longitude = parse_longitude(line.payload),
-                (2, "CONT") | (2, "CONC") => {
-                    if *field == CustomField::Note
-                        && let Some(note) = rec.notes.last_mut()
-                    {
-                        append_text(note, line.payload, line.tag == "CONT");
+                    (1, "_TYPE") => rec.place_type = optional_payload(line.payload),
+                    (1, "_ENCLOSED_BY") => {
+                        if is_pointer(line.payload) {
+                            rec.parent = Some(line.payload.trim().to_string());
+                        } else {
+                            warning = Some(format!(
+                                "line {line_no}: _ENCLOSED_BY without pointer ignored"
+                            ));
+                        }
                     }
+                    (1, "_DATE") => rec.date = optional_payload(line.payload),
+                    (1, "_ALT_NAME") => {
+                        rec.alternate_names.push(ParsedPlaceName {
+                            name: line.payload.to_string(),
+                            ..ParsedPlaceName::default()
+                        });
+                        *name_slot = Some(rec.alternate_names.len() - 1);
+                        *field = CustomField::PlaceName;
+                    }
+                    (2, "_TYPE") => {
+                        if let Some(slot) = *name_slot
+                            && let Some(name) = rec.alternate_names.get_mut(slot)
+                        {
+                            name.name_type = optional_payload(line.payload);
+                        }
+                    }
+                    (2, "_DATE") => {
+                        if let Some(slot) = *name_slot
+                            && let Some(name) = rec.alternate_names.get_mut(slot)
+                        {
+                            name.date = optional_payload(line.payload);
+                        }
+                    }
+                    (2, "_LANG") => {
+                        if let Some(slot) = *name_slot
+                            && let Some(name) = rec.alternate_names.get_mut(slot)
+                        {
+                            name.language = optional_payload(line.payload);
+                        }
+                    }
+                    (1, "OBJE") => {
+                        if is_pointer(line.payload) {
+                            rec.media.push(line.payload.trim().to_string());
+                        }
+                    }
+                    (1, "_TASK") => {
+                        if is_pointer(line.payload) {
+                            rec.tasks.push(line.payload.trim().to_string());
+                        }
+                    }
+                    (1, "_LATI") => rec.latitude = parse_latitude(line.payload),
+                    (1, "_LONG") => rec.longitude = parse_longitude(line.payload),
+                    (2, "CONT") | (2, "CONC") => match *field {
+                        CustomField::Note => {
+                            if let Some(note) = rec.notes.last_mut() {
+                                append_text(note, line.payload, line.tag == "CONT");
+                            }
+                        }
+                        CustomField::PlaceName => {
+                            if let Some(slot) = *name_slot
+                                && let Some(name) = rec.alternate_names.get_mut(slot)
+                            {
+                                append_text(&mut name.name, line.payload, line.tag == "CONT");
+                            }
+                        }
+                        _ => {}
+                    },
+                    _ => warning = Some(unknown_tag_warning(line_no, &line)),
                 }
-                _ => warning = Some(unknown_tag_warning(line_no, &line)),
-            },
+            }
             Some(Current::Repo(repo)) => {
                 if line.level == 1 {
                     match line.tag {
@@ -2009,6 +2082,13 @@ struct ImportSession<'conn> {
     pending_group_members: Vec<PendingGroupMember>,
     inline_sources: HashMap<String, String>,
     place_cache: HashMap<String, String>,
+    place_xrefs: HashMap<String, String>,
+    pending_place_parents: Vec<PendingPlaceParent>,
+}
+
+struct PendingPlaceParent {
+    place_id: String,
+    parent_xref: String,
 }
 
 impl<'conn> ImportSession<'conn> {
@@ -2035,6 +2115,8 @@ impl<'conn> ImportSession<'conn> {
             pending_group_members: Vec::new(),
             inline_sources: HashMap::new(),
             place_cache: HashMap::new(),
+            place_xrefs: HashMap::new(),
+            pending_place_parents: Vec::new(),
         }
     }
 
@@ -2048,6 +2130,7 @@ impl<'conn> ImportSession<'conn> {
         self.parse_records(reader, base_dir, tree_base)?;
 
         self.resolve_links()?;
+        self.resolve_place_parents()?;
 
         self.write_participants()?;
 
@@ -2407,6 +2490,34 @@ impl<'conn> ImportSession<'conn> {
         self.report.warnings.extend(reader.into_warnings());
         Ok(())
     }
+    /// Resolves deferred `_ENCLOSED_BY` place pointers after every place is
+    /// known, rejecting dangling pointers and cycles.
+    fn resolve_place_parents(&mut self) -> Result<(), GedcomError> {
+        for pending in &self.pending_place_parents {
+            let Some(parent_id) = self.place_xrefs.get(&pending.parent_xref).cloned() else {
+                self.report.warnings.push(format!(
+                    "dangling _ENCLOSED_BY pointer {}",
+                    pending.parent_xref
+                ));
+                continue;
+            };
+            if parent_id == pending.place_id
+                || place_parent_creates_cycle(&self.tx, &pending.place_id, &parent_id)?
+            {
+                self.report.warnings.push(format!(
+                    "_ENCLOSED_BY cycle ignored for {}",
+                    pending.parent_xref
+                ));
+                continue;
+            }
+            self.tx.execute(
+                "UPDATE places SET parent_place_id = ?1 WHERE id = ?2",
+                params![parent_id, pending.place_id],
+            )?;
+        }
+        Ok(())
+    }
+
     /// Writes one `INDI` record, its events, media, tasks and associations.
     fn write_indi(
         &mut self,
@@ -2767,6 +2878,64 @@ impl<'conn> ImportSession<'conn> {
                                 longitude = COALESCE(longitude, ?2) WHERE id = ?3",
                             params![place.latitude, place.longitude, place_id],
                         )?;
+                    }
+                    let place_type = place
+                        .place_type
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
+                    let place_date = import_place_date(
+                        place.date.as_deref(),
+                        &mut self.report.warnings,
+                        "place date",
+                    );
+                    self.tx.execute(
+                        "UPDATE places SET place_type = COALESCE(?1, place_type),
+                            date = COALESCE(?2, date) WHERE id = ?3",
+                        params![place_type, place_date, place_id],
+                    )?;
+                    for (sort_order, alternate) in place.alternate_names.iter().enumerate() {
+                        let alternate_name = alternate.name.trim();
+                        if alternate_name.is_empty() {
+                            continue;
+                        }
+                        let name_type = alternate
+                            .name_type
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty());
+                        let language = alternate
+                            .language
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty());
+                        let date = import_place_date(
+                            alternate.date.as_deref(),
+                            &mut self.report.warnings,
+                            "alternate place name date",
+                        );
+                        self.tx.execute(
+                            "INSERT INTO place_names
+                             (id, place_id, name, name_type, date, language, sort_order)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            params![
+                                Uuid::new_v4().to_string(),
+                                place_id,
+                                alternate_name,
+                                name_type,
+                                date,
+                                language,
+                                sort_order as i64
+                            ],
+                        )?;
+                    }
+                    self.place_xrefs
+                        .insert(place.xref.clone(), place_id.clone());
+                    if let Some(parent) = &place.parent {
+                        self.pending_place_parents.push(PendingPlaceParent {
+                            place_id: place_id.clone(),
+                            parent_xref: parent.clone(),
+                        });
                     }
                     insert_notes(
                         &self.tx,
@@ -3181,6 +3350,52 @@ fn insert_notes(
         }
     }
     Ok(())
+}
+
+/// Canonicalises a place or alternate-name date, warning on invalid input.
+fn import_place_date(
+    value: Option<&str>,
+    warnings: &mut Vec<String>,
+    label: &str,
+) -> Option<String> {
+    let value = value?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    match crate::model::date::canonicalize(value) {
+        Ok(date) => Some(date),
+        Err(error) => {
+            warnings.push(format!("{label}: {error}"));
+            None
+        }
+    }
+}
+
+/// Whether setting `parent_id` under `place_id` would create a cycle.
+fn place_parent_creates_cycle(
+    conn: &Connection,
+    place_id: &str,
+    parent_id: &str,
+) -> rusqlite::Result<bool> {
+    let mut current = Some(parent_id.to_string());
+    let mut seen = HashSet::new();
+    while let Some(id) = current {
+        if id == place_id {
+            return Ok(true);
+        }
+        if !seen.insert(id.clone()) {
+            return Ok(true);
+        }
+        current = conn
+            .query_row(
+                "SELECT parent_place_id FROM places WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+    }
+    Ok(false)
 }
 
 /// Finds or creates a place for a trimmed non-empty name.

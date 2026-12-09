@@ -130,6 +130,13 @@ fn apply_name(conn: &Connection, cleanup: &NameCleanup) -> DbResult<bool> {
     Ok(true)
 }
 
+struct PlaceMergeSource {
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    place_type: Option<String>,
+    date: Option<String>,
+}
+
 fn apply_place(conn: &Connection, cleanup: &PlaceCleanup) -> DbResult<bool> {
     let keep_exists: Option<String> = conn
         .query_row(
@@ -143,22 +150,76 @@ fn apply_place(conn: &Connection, cleanup: &PlaceCleanup) -> DbResult<bool> {
     }
 
     for duplicate_id in &cleanup.merged_ids {
-        let duplicate: Option<(Option<f64>, Option<f64>)> = conn
+        let duplicate: Option<PlaceMergeSource> = conn
             .query_row(
-                "SELECT latitude, longitude FROM places WHERE id = ?1",
+                "SELECT latitude, longitude, place_type, date FROM places WHERE id = ?1",
                 params![duplicate_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| {
+                    Ok(PlaceMergeSource {
+                        latitude: row.get(0)?,
+                        longitude: row.get(1)?,
+                        place_type: row.get(2)?,
+                        date: row.get(3)?,
+                    })
+                },
             )
             .optional()?;
-        let Some((latitude, longitude)) = duplicate else {
+        let Some(source) = duplicate else {
             return Err(DbError::not_found("place", duplicate_id));
         };
         conn.execute(
             "UPDATE places
              SET latitude = COALESCE(latitude, ?1),
-                 longitude = COALESCE(longitude, ?2)
-             WHERE id = ?3",
-            params![latitude, longitude, cleanup.keep_id],
+                 longitude = COALESCE(longitude, ?2),
+                 place_type = COALESCE(place_type, ?3),
+                 date = COALESCE(date, ?4)
+             WHERE id = ?5",
+            params![
+                source.latitude,
+                source.longitude,
+                source.place_type,
+                source.date,
+                cleanup.keep_id
+            ],
+        )?;
+
+        // Reparent the duplicate's children, skipping any ancestor of the
+        // kept place so the hierarchy cannot become cyclic.
+        let mut stmt = conn.prepare("SELECT id FROM places WHERE parent_place_id = ?1")?;
+        let children = stmt.query_map(params![duplicate_id], |row| row.get::<_, String>(0))?;
+        let mut moves = Vec::new();
+        for child in children {
+            let child = child?;
+            if child == cleanup.keep_id || place_is_ancestor(conn, &child, &cleanup.keep_id)? {
+                continue;
+            }
+            moves.push(child);
+        }
+        drop(stmt);
+        for child in moves {
+            conn.execute(
+                "UPDATE places SET parent_place_id = ?1 WHERE id = ?2",
+                params![cleanup.keep_id, child],
+            )?;
+        }
+
+        // Move alternate names, dropping exact duplicates of names already
+        // attached to the kept place.
+        conn.execute(
+            "UPDATE place_names SET place_id = ?1 WHERE place_id = ?2
+             AND NOT EXISTS (
+                 SELECT 1 FROM place_names kept
+                 WHERE kept.place_id = ?1
+                   AND kept.name = place_names.name
+                   AND COALESCE(kept.name_type, '') = COALESCE(place_names.name_type, '')
+                   AND COALESCE(kept.date, '') = COALESCE(place_names.date, '')
+                   AND COALESCE(kept.language, '') = COALESCE(place_names.language, '')
+             )",
+            params![cleanup.keep_id, duplicate_id],
+        )?;
+        conn.execute(
+            "DELETE FROM place_names WHERE place_id = ?1",
+            params![duplicate_id],
         )?;
 
         conn.execute(
@@ -201,6 +262,28 @@ fn apply_place(conn: &Connection, cleanup: &PlaceCleanup) -> DbResult<bool> {
         return Err(DbError::not_found("place", cleanup.keep_id.as_str()));
     }
     Ok(!cleanup.merged_ids.is_empty())
+}
+
+fn place_is_ancestor(conn: &Connection, ancestor: &str, place: &str) -> DbResult<bool> {
+    let mut current = Some(place.to_string());
+    let mut seen = HashSet::new();
+    while let Some(id) = current {
+        if id == ancestor {
+            return Ok(true);
+        }
+        if !seen.insert(id.clone()) {
+            return Ok(false);
+        }
+        current = conn
+            .query_row(
+                "SELECT parent_place_id FROM places WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -277,6 +360,77 @@ mod tests {
             )
             .expect("alternate");
         assert_eq!(alternate, ("Augusta".to_string(), "King".to_string()));
+    }
+
+    #[test]
+    fn merging_places_moves_children_and_alternate_names() {
+        let mut conn = connection();
+        let keep = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Keep".to_string(),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("keep place");
+        let duplicate = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Merge".to_string(),
+                date: "1900".to_string(),
+                names: vec![crate::db::places::PlaceNameDraft {
+                    name: "Alternate Merge".to_string(),
+                    ..crate::db::places::PlaceNameDraft::default()
+                }],
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("duplicate place");
+        let child = save_place(
+            &mut conn,
+            &PlaceDraft {
+                name: "Child".to_string(),
+                parent_place_id: Some(duplicate.clone()),
+                ..PlaceDraft::default()
+            },
+        )
+        .expect("child place");
+
+        apply_place(
+            &conn,
+            &crate::model::dataclean::PlaceCleanup {
+                key: "merge".to_string(),
+                keep_id: keep.clone(),
+                merged_ids: vec![duplicate],
+                before_names: vec!["Merge".to_string()],
+                after: "Keep".to_string(),
+                event_count: 0,
+            },
+        )
+        .expect("place merge");
+
+        let parent: Option<String> = conn
+            .query_row(
+                "SELECT parent_place_id FROM places WHERE id = ?1",
+                [&child],
+                |row| row.get(0),
+            )
+            .expect("child parent");
+        assert_eq!(parent.as_deref(), Some(keep.as_str()));
+        let date: Option<String> = conn
+            .query_row("SELECT date FROM places WHERE id = ?1", [&keep], |row| {
+                row.get(0)
+            })
+            .expect("kept date");
+        assert_eq!(date.as_deref(), Some("1900"));
+        let name: String = conn
+            .query_row(
+                "SELECT name FROM place_names WHERE place_id = ?1",
+                [&keep],
+                |row| row.get(0),
+            )
+            .expect("moved alternate name");
+        assert_eq!(name, "Alternate Merge");
     }
 
     #[test]

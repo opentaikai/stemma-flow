@@ -10,7 +10,7 @@ use rusqlite::{Connection, params};
 use super::{Citation, Event, Family, PERSON_COLUMNS, Pedigree, Person, init_db, open_connection};
 use crate::model::fact::builtin_facts;
 
-const TABLES: [&str; 30] = [
+const TABLES: [&str; 31] = [
     "people",
     "families",
     "family_children",
@@ -41,8 +41,9 @@ const TABLES: [&str; 30] = [
     "problem_dismissals",
     "audit_logs",
     "person_drafts",
+    "place_names",
 ];
-const INDEXES: [&str; 49] = [
+const INDEXES: [&str; 51] = [
     "idx_families_husband",
     "idx_families_wife",
     "idx_family_children_child",
@@ -53,6 +54,8 @@ const INDEXES: [&str; 49] = [
     "idx_citations_event",
     "idx_people_names",
     "idx_places_name",
+    "idx_places_parent",
+    "idx_place_names_place",
     "idx_sources_title",
     "idx_sources_repository",
     "idx_source_fields_source",

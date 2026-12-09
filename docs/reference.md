@@ -80,8 +80,10 @@ exempt so a failing test still fails loudly.
   `template_id`; `source_repositories` links a source to one or more
   repositories with a call number and media type; `source_fields` stores
   template values, `source_templates` and `source_template_fields` hold the
-  built-in Evidence Explained style catalogue. Places carry latitude and
-  longitude and are shared by every event that mentions them. `notes` stores
+  built-in Evidence Explained style catalogue. Places carry a type, an
+  optional enclosed-by parent, an existence date, latitude and longitude,
+  and are shared by every event that mentions them; `place_names` stores
+  alternate names with their own type, date and language. `notes` stores
   ordered plain-text notes for people, families, events/facts, citations and
   places; each note has exactly one owner and cascades with it.
   `associations` stores directed person-to-person links with a free-text
@@ -223,7 +225,8 @@ show a span; phrases, BC/dual years and unusable dates produce no age.
   notes travel as inline `NOTE` lines with `CONT` continuations on
   people, families, facts and citations, so notes round-trip losslessly;
   Places also get `_PLACE` records with coordinates, notes, media and task
-  links. Associations export as `1 ASSO` + `2 RELA` on people and events and
+  links; place types, enclosed-by pointers, dates and alternate names travel
+  as `_TYPE`, `_ENCLOSED_BY`, `_DATE` and `_ALT_NAME` extensions. Associations export as `1 ASSO` + `2 RELA` on people and events and
   are omitted when either person is filtered out. Visible media export as
   shared `0 @M@ OBJE` records with `FILE`/`FORM`/`TITL`/`NOTE`, linked from
   people, families, facts, sources, citations and places; media with no
@@ -645,9 +648,12 @@ views (the app always launches on Graph View):
   the place editor. Notes are plain text and save independently of the
   person form.
 - **Places** — a filterable, sortable grid of the tree's shared place
-  records with event counts, notes, latitude and longitude. The editor
-  changes the canonical name and decimal-degree coordinates; renaming
-  a place updates every event that references it. Deleting a place asks for
+  records with type, parent, event counts, notes, latitude and longitude.
+  The editor changes the canonical name, place type, enclosed-by parent,
+  existence date, decimal-degree coordinates and alternate names; renaming
+  a place updates every event that references it. The parent picker never
+  offers the place itself or its descendants, and saving rejects cycles.
+  Deleting a parent detaches its children; deleting a place asks for
   confirmation and clears the place from its events. The editor also lists
   every event that uses the place; clicking a person or either marriage
   spouse opens their inspector without leaving the Places tab, and

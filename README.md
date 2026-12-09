@@ -30,8 +30,9 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
 - **Evidence and research:** sources, citations and reusable citation links;
   facts and events with witnesses; notes, tasks, groups, labels and
   bookmarks.
-- **Places and maps:** shared place records, optional OpenStreetMap
-  geocoding and raster tiles, and gazetteer search.
+- **Places and maps:** hierarchical place records with types, enclosed-by
+  links, alternate names and date ranges; optional OpenStreetMap geocoding
+  and raster tiles, and gazetteer search.
 - **Search and cleanup:** Find Everywhere, search and replace, duplicate
   detection and merge, DataClean and PlaceClean.
 - **Reports and publishing:** family group sheets, individual summaries and

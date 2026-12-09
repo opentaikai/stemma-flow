@@ -1,12 +1,32 @@
 //! Places tab: a sortable grid and place editor.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use egui::{RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
-use crate::db::places::{PlaceDraft, PlaceRecord, PlaceSummary, PlaceUsage, reverse_name};
+use crate::db::places::{
+    PlaceDraft, PlaceNameDraft, PlaceRecord, PlaceSummary, PlaceUsage, reverse_name,
+};
 use crate::i18n::{tr, tr_args, trn};
+
+const PLACE_TYPES: &[&str] = &[
+    "Building",
+    "Cemetery",
+    "Church",
+    "City",
+    "Country",
+    "County",
+    "District",
+    "Municipality",
+    "Parish",
+    "Province",
+    "Region",
+    "State",
+    "Town",
+    "Village",
+];
 
 /// What the user asked the shell to do from the places tab.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +49,8 @@ pub enum PlacesEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortColumn {
     Name,
+    Type,
+    Parent,
     Events,
     Latitude,
     Longitude,
@@ -39,6 +61,8 @@ impl SortColumn {
     fn label(self) -> &'static str {
         match self {
             Self::Name => "places.column_name",
+            Self::Type => "places.column_type",
+            Self::Parent => "places.column_parent",
             Self::Events => "places.column_events",
             Self::Latitude => "places.column_latitude",
             Self::Longitude => "places.column_longitude",
@@ -52,8 +76,21 @@ impl SortColumn {
 pub struct PlaceEdit {
     pub id: Option<String>,
     pub name: String,
+    pub place_type: String,
+    pub parent_id: Option<String>,
+    pub date: String,
+    pub names: Vec<PlaceNameEdit>,
     pub latitude: String,
     pub longitude: String,
+}
+
+/// An alternate place name buffered as text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlaceNameEdit {
+    pub name: String,
+    pub name_type: String,
+    pub date: String,
+    pub language: String,
 }
 
 /// State owned by the window while the places tab is open.
@@ -64,6 +101,7 @@ pub struct PlacesState {
     pub draft: PlaceEdit,
     pub usage: Vec<PlaceUsage>,
     pub filter: String,
+    pub parent_filter: String,
     pub sort: Option<(SortColumn, bool)>,
     pub editing: bool,
     pub error: Option<String>,
@@ -75,6 +113,19 @@ pub fn draft_from_record(record: &PlaceRecord) -> PlaceEdit {
     PlaceEdit {
         id: Some(record.id.clone()),
         name: record.name.clone(),
+        place_type: record.place_type.clone().unwrap_or_default(),
+        parent_id: record.parent_place_id.clone(),
+        date: record.date.clone().unwrap_or_default(),
+        names: record
+            .names
+            .iter()
+            .map(|name| PlaceNameEdit {
+                name: name.name.clone(),
+                name_type: name.name_type.clone().unwrap_or_default(),
+                date: name.date.clone().unwrap_or_default(),
+                language: name.language.clone().unwrap_or_default(),
+            })
+            .collect(),
         latitude: format_coordinate(record.latitude),
         longitude: format_coordinate(record.longitude),
     }
@@ -86,6 +137,20 @@ impl PlaceEdit {
         Ok(PlaceDraft {
             id: self.id.clone(),
             name: self.name.clone(),
+            place_type: self.place_type.clone(),
+            parent_place_id: self.parent_id.clone(),
+            date: self.date.clone(),
+            names: self
+                .names
+                .iter()
+                .map(|name| PlaceNameDraft {
+                    id: None,
+                    name: name.name.clone(),
+                    name_type: name.name_type.clone(),
+                    date: name.date.clone(),
+                    language: name.language.clone(),
+                })
+                .collect(),
             latitude: parse_coordinate(&self.latitude, 90.0, tr("places.latitude"))?,
             longitude: parse_coordinate(&self.longitude, 180.0, tr("places.longitude"))?,
         })
@@ -172,6 +237,8 @@ pub fn show(ui: &mut Ui, state: &mut PlacesState, reverse: bool) -> Option<Place
             .striped(true)
             .resizable(true)
             .column(Column::auto().at_least(160.0))
+            .column(Column::auto().at_least(90.0))
+            .column(Column::auto().at_least(140.0))
             .column(Column::auto().at_least(60.0))
             .column(Column::auto().at_least(90.0))
             .column(Column::auto().at_least(90.0))
@@ -180,6 +247,8 @@ pub fn show(ui: &mut Ui, state: &mut PlacesState, reverse: bool) -> Option<Place
             .header(22.0, |mut header| {
                 for column in [
                     SortColumn::Name,
+                    SortColumn::Type,
+                    SortColumn::Parent,
                     SortColumn::Events,
                     SortColumn::Latitude,
                     SortColumn::Longitude,
@@ -225,6 +294,22 @@ pub fn show(ui: &mut Ui, state: &mut PlacesState, reverse: bool) -> Option<Place
                     row.col(|ui| {
                         let name = display_name(place, reverse);
                         selectable_cell(ui, &name, &place.id, &mut event);
+                    });
+                    row.col(|ui| {
+                        selectable_cell(
+                            ui,
+                            place.place_type.as_deref().unwrap_or_default(),
+                            &place.id,
+                            &mut event,
+                        );
+                    });
+                    row.col(|ui| {
+                        selectable_cell(
+                            ui,
+                            place.parent_name.as_deref().unwrap_or_default(),
+                            &place.id,
+                            &mut event,
+                        );
                     });
                     row.col(|ui| {
                         if ui
@@ -334,12 +419,65 @@ fn editor(ui: &mut Ui, state: &mut PlacesState, event: &mut Option<PlacesEvent>,
                 );
             }
 
+            let parent_options = parent_options(state);
             egui::Grid::new("place_fields")
                 .num_columns(2)
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
                     ui.label(RichText::new(tr("places.name_required")).strong());
                     ui.text_edit_singleline(&mut state.draft.name);
+                    ui.end_row();
+
+                    ui.label(tr("places.place_type"));
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(&mut state.draft.place_type);
+                        egui::ComboBox::from_id_salt("place_type_choice")
+                            .selected_text("…")
+                            .show_ui(ui, |ui| {
+                                for value in PLACE_TYPES {
+                                    if ui
+                                        .selectable_label(state.draft.place_type == *value, *value)
+                                        .clicked()
+                                    {
+                                        state.draft.place_type = (*value).to_string();
+                                    }
+                                }
+                            });
+                    });
+                    ui.end_row();
+
+                    ui.label(tr("places.parent"));
+                    let current = state
+                        .draft
+                        .parent_id
+                        .as_deref()
+                        .and_then(|id| state.places.iter().find(|place| place.id == id))
+                        .map(|place| place.name.clone())
+                        .unwrap_or_else(|| tr("places.no_parent").to_string());
+                    egui::ComboBox::from_id_salt("place_parent")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(
+                                    state.draft.parent_id.is_none(),
+                                    tr("places.no_parent"),
+                                )
+                                .clicked()
+                            {
+                                state.draft.parent_id = None;
+                            }
+                            for (id, name) in &parent_options {
+                                let selected =
+                                    state.draft.parent_id.as_deref() == Some(id.as_str());
+                                if ui.selectable_label(selected, name).clicked() {
+                                    state.draft.parent_id = Some(id.clone());
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label(tr("places.date"));
+                    ui.text_edit_singleline(&mut state.draft.date);
                     ui.end_row();
 
                     ui.label(tr("places.latitude"));
@@ -350,6 +488,42 @@ fn editor(ui: &mut Ui, state: &mut PlacesState, event: &mut Option<PlacesEvent>,
                     ui.text_edit_singleline(&mut state.draft.longitude);
                     ui.end_row();
                 });
+
+            ui.separator();
+            ui.label(RichText::new(tr("places.alternate_names")).strong());
+            let mut remove_name = None;
+            egui::Grid::new("place_alternate_names")
+                .num_columns(5)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    for header in [
+                        tr("places.name"),
+                        tr("places.name_type"),
+                        tr("places.date"),
+                        tr("places.language"),
+                        "",
+                    ] {
+                        ui.label(RichText::new(header).weak().small());
+                    }
+                    ui.end_row();
+                    for (index, name) in state.draft.names.iter_mut().enumerate() {
+                        ui.text_edit_singleline(&mut name.name);
+                        ui.text_edit_singleline(&mut name.name_type);
+                        ui.text_edit_singleline(&mut name.date);
+                        ui.text_edit_singleline(&mut name.language);
+                        if ui.small_button("×").clicked() {
+                            remove_name = Some(index);
+                        }
+                        ui.end_row();
+                    }
+                });
+            if ui.button(tr("places.add_alternate_name")).clicked() {
+                state.draft.names.push(PlaceNameEdit::default());
+            }
+            if let Some(index) = remove_name {
+                state.draft.names.remove(index);
+            }
+
             if let Some(id) = state.draft.id.clone() {
                 if ui.button(tr("places.notes")).clicked() {
                     *event = Some(PlacesEvent::Notes {
@@ -419,14 +593,9 @@ fn editor(ui: &mut Ui, state: &mut PlacesState, event: &mut Option<PlacesEvent>,
                     egui::Button::new(RichText::new(tr("common.save")).strong()),
                 )
                 .clicked()
-                && let (Ok(latitude), Ok(longitude)) = (latitude, longitude)
+                && let Ok(draft) = state.draft.to_draft()
             {
-                *event = Some(PlacesEvent::Save(Box::new(PlaceDraft {
-                    id: state.draft.id.clone(),
-                    name: state.draft.name.clone(),
-                    latitude,
-                    longitude,
-                })));
+                *event = Some(PlacesEvent::Save(Box::new(draft)));
             }
 
             ui.separator();
@@ -519,6 +688,38 @@ fn coordinate_cell(ui: &mut Ui, value: Option<f64>, id: &str, event: &mut Option
     }
 }
 
+fn parent_options(state: &PlacesState) -> Vec<(String, String)> {
+    let forbidden = forbidden_parents(state);
+    let mut options: Vec<(String, String)> = state
+        .places
+        .iter()
+        .filter(|place| !forbidden.contains(&place.id))
+        .map(|place| (place.id.clone(), place.name.clone()))
+        .collect();
+    options.sort_by_cached_key(|(_, name)| name.to_lowercase());
+    options
+}
+
+fn forbidden_parents(state: &PlacesState) -> HashSet<String> {
+    let Some(self_id) = state.draft.id.as_deref() else {
+        return HashSet::new();
+    };
+    let mut forbidden = HashSet::from([self_id.to_string()]);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for place in &state.places {
+            if let Some(parent) = place.parent_place_id.as_deref()
+                && forbidden.contains(parent)
+                && forbidden.insert(place.id.clone())
+            {
+                changed = true;
+            }
+        }
+    }
+    forbidden
+}
+
 fn visible_indices(state: &PlacesState, reverse: bool) -> Vec<usize> {
     let needle = state.filter.trim().to_lowercase();
     let mut indices: Vec<usize> = state
@@ -538,6 +739,22 @@ fn visible_indices(state: &PlacesState, reverse: bool) -> Vec<usize> {
                     .unwrap_or_default()
                     .to_lowercase()
                     .contains(&needle)
+                || place
+                    .place_type
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&needle)
+                || place
+                    .parent_name
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&needle)
+                || place
+                    .alternate_names
+                    .iter()
+                    .any(|name| name.to_lowercase().contains(&needle))
         })
         .map(|(index, _)| index)
         .collect();
@@ -551,6 +768,30 @@ fn visible_indices(state: &PlacesState, reverse: bool) -> Vec<usize> {
                 SortColumn::Name => display_name(left, reverse)
                     .to_lowercase()
                     .cmp(&display_name(right, reverse).to_lowercase()),
+                SortColumn::Type => left
+                    .place_type
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .cmp(
+                        &right
+                            .place_type
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase(),
+                    ),
+                SortColumn::Parent => left
+                    .parent_name
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .cmp(
+                        &right
+                            .parent_name
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase(),
+                    ),
                 SortColumn::Events => left.event_count.cmp(&right.event_count),
                 SortColumn::Latitude => compare_coordinate(left.latitude, right.latitude),
                 SortColumn::Longitude => compare_coordinate(left.longitude, right.longitude),
@@ -611,6 +852,7 @@ mod tests {
             name: "Uppsala, Sweden".to_string(),
             latitude: Some(59.8586),
             longitude: Some(17.6389),
+            ..PlaceRecord::default()
         }
     }
 
@@ -618,10 +860,8 @@ mod tests {
         PlaceSummary {
             id: id.to_string(),
             name: name.to_string(),
-            notes: None,
-            latitude: None,
-            longitude: None,
             event_count: events,
+            ..PlaceSummary::default()
         }
     }
 
@@ -634,6 +874,77 @@ mod tests {
         assert_eq!(parsed.id.as_deref(), Some("p1"));
         assert_eq!(parsed.latitude, Some(59.8586));
         assert_eq!(parsed.longitude, Some(17.6389));
+    }
+
+    #[test]
+    fn drafts_round_trip_hierarchy_type_dates_and_names() {
+        let record = PlaceRecord {
+            id: "p1".to_string(),
+            name: "Uppsala, Sweden".to_string(),
+            place_type: Some("City".to_string()),
+            parent_place_id: Some("p0".to_string()),
+            date: Some("1900".to_string()),
+            names: vec![crate::db::places::PlaceNameRecord {
+                id: "n1".to_string(),
+                name: "Uppsala socken".to_string(),
+                name_type: Some("Historical".to_string()),
+                date: Some("1800".to_string()),
+                language: Some("sv".to_string()),
+                sort_order: 0,
+            }],
+            latitude: None,
+            longitude: None,
+        };
+        let edit = draft_from_record(&record);
+        assert_eq!(edit.place_type, "City");
+        assert_eq!(edit.parent_id.as_deref(), Some("p0"));
+        assert_eq!(edit.date, "1900");
+        assert_eq!(edit.names.len(), 1);
+        assert_eq!(edit.names[0].name, "Uppsala socken");
+
+        let draft = edit.to_draft().expect("draft parses");
+        assert_eq!(draft.place_type, "City");
+        assert_eq!(draft.parent_place_id.as_deref(), Some("p0"));
+        assert_eq!(draft.date, "1900");
+        assert_eq!(draft.names[0].name, "Uppsala socken");
+        assert_eq!(draft.names[0].language, "sv");
+    }
+
+    #[test]
+    fn parent_options_exclude_self_and_descendants() {
+        let mut child = summary("p2", "Child", 0);
+        child.parent_place_id = Some("p1".to_string());
+        let mut grandchild = summary("p3", "Grandchild", 0);
+        grandchild.parent_place_id = Some("p2".to_string());
+        let mut state = PlacesState {
+            places: vec![
+                summary("p1", "Root", 0),
+                child,
+                grandchild,
+                summary("p4", "Other", 0),
+            ],
+            ..PlacesState::default()
+        };
+        state.draft.id = Some("p1".to_string());
+        let options = parent_options(&state);
+        let ids: Vec<&str> = options.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["p4"]);
+    }
+
+    #[test]
+    fn filters_match_type_parent_and_alternate_names() {
+        let mut place = summary("p1", "Uppsala", 0);
+        place.place_type = Some("City".to_string());
+        place.parent_name = Some("Sweden".to_string());
+        place.alternate_names = vec!["Uppsala socken".to_string()];
+        let mut state = PlacesState {
+            places: vec![place],
+            ..PlacesState::default()
+        };
+        for needle in ["city", "sweden", "socken"] {
+            state.filter = needle.to_string();
+            assert_eq!(visible_indices(&state, false), vec![0]);
+        }
     }
 
     #[test]

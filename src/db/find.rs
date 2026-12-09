@@ -390,6 +390,11 @@ fn search_places(conn: &Connection, needle: &str, limit: usize) -> DbResult<Opti
         FROM places p
         WHERE instr(stemma_fold(
             coalesce(p.name, '') || ' ' ||
+            coalesce(p.place_type, '') || ' ' ||
+            coalesce((SELECT parent.name FROM places parent
+                      WHERE parent.id = p.parent_place_id), '') || ' ' ||
+            coalesce((SELECT group_concat(n.name, ' ')
+                      FROM place_names n WHERE n.place_id = p.id), '') || ' ' ||
             coalesce((SELECT group_concat(n.body, ' ')
                       FROM notes n WHERE n.place_id = p.id), '')
         ), ?1) > 0
@@ -814,6 +819,38 @@ mod tests {
         let places = group(&results, FindKind::Place).expect("place hit");
         assert_eq!(places.hits[0].title, "Москва");
         assert_eq!(places.hits[0].target, FindTarget::Place("pl2".to_string()));
+    }
+
+    #[test]
+    fn place_search_includes_type_parent_and_alternate_names() {
+        let conn = connection();
+        conn.execute("UPDATE places SET place_type = 'City' WHERE id = 'pl1'", [])
+            .expect("place type");
+        conn.execute("INSERT INTO places (id, name) VALUES ('pl3', 'Sweden')", [])
+            .expect("parent place");
+        conn.execute(
+            "UPDATE places SET parent_place_id = 'pl3' WHERE id = 'pl1'",
+            [],
+        )
+        .expect("parent link");
+        conn.execute(
+            "INSERT INTO place_names (id, place_id, name, name_type)
+             VALUES ('pn1', 'pl1', 'Londinium', 'Historical')",
+            [],
+        )
+        .expect("alternate name");
+
+        for needle in ["city", "sweden", "londinium"] {
+            let results = find_everywhere(&conn, needle, false, 25).expect("search");
+            let places = group(&results, FindKind::Place).expect("place hit");
+            assert!(
+                places
+                    .hits
+                    .iter()
+                    .any(|hit| hit.target == FindTarget::Place("pl1".to_string())),
+                "place metadata should match {needle}"
+            );
+        }
     }
 
     #[test]
