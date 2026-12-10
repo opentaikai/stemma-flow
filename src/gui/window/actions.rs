@@ -737,7 +737,7 @@ impl TreeWindow {
                     self.places.editing = true;
                     self.places.error = None;
                     self.reload_places();
-                    self.reload_scene_quiet();
+                    self.apply_pending_changes();
                     self.inspector.inspected = None;
                 }
                 Err(error) => self.places.error = Some(super::error_text(&error)),
@@ -751,7 +751,7 @@ impl TreeWindow {
                     self.places.editing = false;
                     self.places.error = None;
                     self.reload_places();
-                    self.reload_scene_quiet();
+                    self.apply_pending_changes();
                     self.inspector.inspected = None;
                 }
                 Err(error) => self.places.error = Some(super::error_text(&error)),
@@ -852,7 +852,7 @@ impl TreeWindow {
             Ok(()) => {
                 let person_id = editor.person_id.clone();
                 self.reload_places();
-                self.reload_scene_quiet();
+                self.apply_pending_changes();
                 self.inspector.inspected = None;
                 self.refresh_person_editor_after_event(person_id.as_deref());
             }
@@ -2171,7 +2171,7 @@ impl TreeWindow {
                         self.fact_types.error = None;
                         self.reload_fact_types();
                         self.places.loaded = false;
-                        self.reload_scene_quiet();
+                        self.apply_pending_changes();
                     }
                     Err(error) => self.fact_types.error = Some(super::error_text(&error)),
                 }
@@ -2184,7 +2184,7 @@ impl TreeWindow {
                     self.fact_types.error = None;
                     self.reload_fact_types();
                     self.places.loaded = false;
-                    self.reload_scene_quiet();
+                    self.apply_pending_changes();
                 }
                 Err(error) => self.fact_types.error = Some(super::error_text(&error)),
             },

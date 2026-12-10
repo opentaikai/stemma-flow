@@ -935,7 +935,7 @@ impl TreeWindow {
                 event_id,
                 participants,
             }) => match self.app.save_event_participants(&event_id, &participants) {
-                Ok(()) => self.reload_scene_quiet(),
+                Ok(()) => self.apply_pending_changes(),
                 Err(error) => {
                     form.error = Some(super::error_text(&error));
                     self.inspector.pending_participants = Some(form);

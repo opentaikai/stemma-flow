@@ -1,4 +1,7 @@
 //! Events, fact types, places and repositories.
+//!
+//! Every successful write marks the scene data it invalidates. The UI drains
+//! these through `take_changes` instead of reloading the scene itself.
 
 use crate::db::events::{self as event_store, PlaceEventDraft, PlaceEventRecord};
 use crate::db::facts::{
@@ -38,6 +41,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         participant_store::save_event_participants(&mut conn, event_id, participants)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.witnesses_saved"));
         Ok(())
     }
@@ -59,6 +63,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         let key = fact_store::save_fact_type(&mut conn, draft)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.fact_type_saved"));
         Ok(key)
     }
@@ -72,6 +77,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         fact_store::save_fact_roles(&mut conn, key, roles)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.fact_roles_saved"));
         Ok(())
     }
@@ -81,6 +87,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         fact_store::delete_fact_type(&mut conn, key)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.fact_type_deleted"));
         Ok(())
     }
@@ -127,6 +134,7 @@ impl StemmaApp {
         let conn = self.tree.conn()?;
         event_store::save_event(&conn, draft)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.event_saved"));
         Ok(())
     }
@@ -136,6 +144,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         let id = place_store::save_place(&mut conn, draft)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.place_saved"));
         Ok(id)
     }
@@ -145,6 +154,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         place_store::delete_place(&mut conn, id)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.place_deleted"));
         Ok(())
     }
@@ -166,6 +176,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         let id = repository_store::save_repository(&mut conn, draft)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.repository_saved"));
         Ok(id)
     }
@@ -175,6 +186,7 @@ impl StemmaApp {
         let mut conn = self.tree.conn_mut()?;
         repository_store::delete_repository(&mut conn, id)?;
         drop(conn);
+        self.tree.mark_rows_changed();
         self.set_status(UiStatus::success("status.repository_deleted"));
         Ok(())
     }
