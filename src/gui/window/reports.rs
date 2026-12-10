@@ -105,13 +105,7 @@ impl TreeWindow {
     }
 
     fn export_chart_svg(&mut self, html: String, name: impl FnOnce(&str) -> String) {
-        let timestamp = match crate::backup::timestamp_suffix() {
-            Ok(timestamp) => timestamp,
-            Err(error) => {
-                self.app.set_status(super::error_status(error));
-                return;
-            }
-        };
+        let timestamp = crate::backup::timestamp_suffix();
         let default_name = name(&timestamp);
         match crate::report::svg::standalone(&html) {
             Ok(svg) => self.app.begin_svg_export(default_name, svg),
@@ -214,7 +208,7 @@ impl TreeWindow {
         Ok(crate::report::photo_tree::PhotoTreeReport {
             title: "Photo Tree".to_string(),
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             scene,
@@ -282,7 +276,7 @@ impl TreeWindow {
         }
         Ok(crate::report::scrapbook::ScrapbookReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             albums: sections,
         })
     }
@@ -385,7 +379,7 @@ impl TreeWindow {
         Ok(crate::report::pedigree::PedigreeReport {
             title: crate::report::pedigree::TITLE.to_string(),
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             scene,
@@ -527,7 +521,7 @@ impl TreeWindow {
         let marriage = self.session.marriages.get(family_id);
         Ok(crate::report::family_group::FamilyGroupSheetReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             family_label,
             husband,
             wife,
@@ -715,7 +709,7 @@ impl TreeWindow {
         };
         Ok(crate::report::individual_summary::IndividualSummaryReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             name: inspector::person_label(person, self.session.tree_settings.surname_first),
             photo: portrait,
             birth: dates
@@ -815,7 +809,7 @@ impl TreeWindow {
             .collect();
         Ok(crate::report::individual_list::IndividualListReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             filter: self.individual_list_filter(),
             columns: headings,
             rows,
@@ -908,7 +902,7 @@ impl TreeWindow {
         entries.sort_by_key(|entry| entry.number);
         Ok(crate::report::ahnentafel_list::AhnentafelListReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             entries,
@@ -1059,7 +1053,7 @@ impl TreeWindow {
             .collect();
         Ok(crate::report::descendant_list::DescendantListReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             target_name,
             generations,
@@ -1183,7 +1177,7 @@ impl TreeWindow {
         });
         Ok(crate::report::kinship::KinshipReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             subject_name: inspector::person_label(
                 subject,
                 self.session.tree_settings.surname_first,
@@ -1253,7 +1247,7 @@ impl TreeWindow {
             });
         Ok(crate::report::relationship::RelationshipReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             from_name: inspector::person_label(from, self.session.tree_settings.surname_first),
             to_name: inspector::person_label(to, self.session.tree_settings.surname_first),
             kinship: result.kinship.label(),
@@ -1355,7 +1349,7 @@ impl TreeWindow {
         Ok(crate::report::calendar::CalendarReport {
             mode,
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             range_label,
             year: (mode == CalendarMode::Year).then_some(year),
             orientation,
@@ -1514,7 +1508,7 @@ impl TreeWindow {
         Ok(crate::report::timeline::TimelineReport {
             mode,
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             subject_name,
             entries: self.timeline_entries(&member_ids, mode),
         })
@@ -1689,8 +1683,7 @@ impl TreeWindow {
     ) -> Result<crate::report::administrative::AdministrativeReport, AppError> {
         use crate::report::administrative::AdministrativeReport;
         let tree_name = self.tree_name();
-        let generated_at =
-            crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string());
+        let generated_at = crate::backup::timestamp_text();
         match mode {
             crate::report::administrative::AdministrativeMode::Places => {
                 let rows = self
@@ -1964,8 +1957,7 @@ impl TreeWindow {
     ) -> Result<crate::report::cleanup::CleanupReport, AppError> {
         use crate::report::cleanup::{CleanupMode, CleanupReport};
         let tree_name = self.tree_name();
-        let generated_at =
-            crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string());
+        let generated_at = crate::backup::timestamp_text();
         match mode {
             CleanupMode::Duplicates => {
                 let rows = crate::model::duplicates::find_all_duplicates(
@@ -2193,7 +2185,7 @@ impl TreeWindow {
             .collect();
         Ok(FanChartReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
             span_degrees,
@@ -2293,7 +2285,7 @@ impl TreeWindow {
         Ok(CombinedChartReport {
             mode,
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             root_id: root.id.clone(),
             root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             ancestor_generations,
@@ -2446,7 +2438,7 @@ impl TreeWindow {
         Ok(WallChartReport {
             mode,
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             root_id: root.id.clone(),
             root_name: inspector::person_label(root, self.session.tree_settings.surname_first),
             generations,
@@ -2657,7 +2649,7 @@ impl TreeWindow {
             subtitle: book.subtitle.clone(),
             author: book.author.clone(),
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             chapters,
         })
     }
@@ -2700,7 +2692,7 @@ impl TreeWindow {
             .collect();
         Ok(crate::report::group_roster::GroupRosterReport {
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             group_name: group.name.clone(),
             description: group.description.clone().unwrap_or_default(),
             rule: group.rule.clone(),
@@ -3055,7 +3047,7 @@ impl TreeWindow {
         Ok(WebsiteReport {
             title: title.to_string(),
             tree_name: self.tree_name(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             people,
             families,
             places,

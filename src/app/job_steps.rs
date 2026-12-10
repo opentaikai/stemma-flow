@@ -60,10 +60,7 @@ pub(super) fn run_backup(db_path: Option<PathBuf>) -> JobEvent {
     let Some(db_path) = db_path else {
         return JobEvent::Failed("No tree is open".to_string());
     };
-    let timestamp = match backup::timestamp_suffix() {
-        Ok(timestamp) => timestamp,
-        Err(error) => return JobEvent::Failed(error.to_string()),
-    };
+    let timestamp = backup::timestamp_suffix();
     let default_name = backup::backup_file_name(&db_path, &timestamp);
     let directory = db_path.parent();
     match dialogs::prompt_backup_path(&default_name, directory) {
@@ -79,10 +76,7 @@ pub(super) fn run_restore() -> JobEvent {
     let Some(archive) = dialogs::pick_backup_restore_path() else {
         return JobEvent::Cancelled;
     };
-    let timestamp = match backup::timestamp_suffix() {
-        Ok(timestamp) => timestamp,
-        Err(error) => return JobEvent::Failed(error.to_string()),
-    };
+    let timestamp = backup::timestamp_suffix();
     let default_name = backup::restore_file_name(&archive, &timestamp);
     let directory = archive.parent();
     match dialogs::prompt_restore_target(&default_name, directory) {
@@ -103,10 +97,7 @@ pub(super) fn run_audit_log(
     let Some(db_path) = db_path else {
         return JobEvent::Failed("No tree is open".to_string());
     };
-    let timestamp = match backup::timestamp_suffix() {
-        Ok(timestamp) => timestamp,
-        Err(error) => return JobEvent::Failed(error.to_string()),
-    };
+    let timestamp = backup::timestamp_suffix();
     let default_name = audit_report::file_name(&tree_name, &timestamp);
     let directory = db_path.parent();
     let path = match format {
@@ -133,7 +124,7 @@ pub(super) fn run_audit_log(
     };
     let report = AuditReport {
         tree_name,
-        generated_at: backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+        generated_at: backup::timestamp_text(),
         filter,
         rows,
     };
@@ -200,10 +191,7 @@ pub(super) fn run_share_bundle(
     let Some(parent) = dialogs::pick_folder() else {
         return JobEvent::Cancelled;
     };
-    let timestamp = match backup::timestamp_suffix() {
-        Ok(timestamp) => timestamp,
-        Err(error) => return JobEvent::Failed(error.to_string()),
-    };
+    let timestamp = backup::timestamp_suffix();
     match backup::share_folder(&db_path, &parent, &name, &timestamp, include_audit) {
         Ok(report) => {
             let _ = open::that_detached(&report.path);
@@ -222,10 +210,7 @@ pub(super) fn run_website(report: Box<WebsiteReport>) -> JobEvent {
     let Some(folder) = dialogs::pick_folder() else {
         return JobEvent::Cancelled;
     };
-    let timestamp = match backup::timestamp_suffix() {
-        Ok(timestamp) => timestamp,
-        Err(error) => return JobEvent::Failed(error.to_string()),
-    };
+    let timestamp = backup::timestamp_suffix();
     let directory = folder.join(format!("family-website-{timestamp}"));
     match crate::report::website::write_site(&directory, &report) {
         Ok(stats) => {
@@ -265,10 +250,7 @@ pub(super) fn run_maintenance(
     };
     let mut backup_path = None;
     if backup_first {
-        let timestamp = match backup::timestamp_suffix() {
-            Ok(timestamp) => timestamp,
-            Err(error) => return JobEvent::Failed(error.to_string()),
-        };
+        let timestamp = backup::timestamp_suffix();
         let default_name = backup::backup_file_name(&db_path, &timestamp);
         let Some(dest) = dialogs::prompt_backup_path(&default_name, db_path.parent()) else {
             return JobEvent::Cancelled;
@@ -292,10 +274,7 @@ pub(super) fn run_report(
     db_path: Option<PathBuf>,
     report_format: ReportFormat,
 ) -> JobEvent {
-    let timestamp = match backup::timestamp_suffix() {
-        Ok(timestamp) => timestamp,
-        Err(error) => return JobEvent::Failed(error.to_string()),
-    };
+    let timestamp = backup::timestamp_suffix();
     let default_name = payload.file_name(&timestamp);
     let directory = db_path.as_deref().and_then(Path::parent);
     match dialogs::prompt_report_path(&default_name, directory, report_format) {
