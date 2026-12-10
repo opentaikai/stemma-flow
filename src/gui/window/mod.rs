@@ -211,6 +211,56 @@ impl TreeWindow {
         window.reload_scene();
         window
     }
+
+    /// Shows the tree-scoped and global modal dialogs in their fixed z-order.
+    fn show_modals(&mut self, ctx: &egui::Context) {
+        if self.app.active_db().is_some() {
+            self.show_relation_window(ctx);
+            self.show_new_person_window(ctx);
+            self.show_participant_window(ctx);
+            self.show_association_window(ctx);
+            self.show_media_attach(ctx);
+            self.show_media_repair_window(ctx);
+            self.show_person_editor(ctx);
+            self.show_photo_tree_window(ctx);
+            self.show_scrapbook_window(ctx);
+            self.show_pedigree_chart_window(ctx);
+            self.show_family_sheet_window(ctx);
+            self.show_family_book_window(ctx);
+            self.show_website_export_window(ctx);
+            self.show_share_bundle_window(ctx);
+            self.show_individual_summary_window(ctx);
+            self.show_individual_list_window(ctx);
+            self.show_ahnentafel_list_window(ctx);
+            self.show_descendant_list_window(ctx);
+            self.show_kinship_report_window(ctx);
+            self.show_calendar_report_window(ctx);
+            self.show_timeline_window(ctx);
+            self.show_administrative_lists_window(ctx);
+            self.show_cleanup_report_window(ctx);
+            self.show_audit_report(ctx);
+            self.show_fan_chart_window(ctx);
+            self.show_hourglass_chart_window(ctx);
+            self.show_wall_chart_window(ctx);
+            self.show_print_settings_window(ctx);
+            self.show_event_editor(ctx);
+            self.show_relationship_calculator(ctx);
+            self.show_merge_window(ctx);
+            self.show_database_tools(ctx);
+            self.show_data_clean_window(ctx);
+            self.show_place_clean_window(ctx);
+            self.show_geocode_window(ctx);
+            self.show_gazetteer_window(ctx);
+            self.show_advanced_search_window(ctx);
+            self.show_find_window(ctx);
+            self.show_search_replace_window(ctx);
+            self.show_task_attach(ctx);
+            self.show_notes(ctx);
+            self.show_export_dialog(ctx);
+        }
+        self.show_date_calculator(ctx);
+        self.show_soundex(ctx);
+    }
 }
 
 impl App for TreeWindow {
@@ -319,52 +369,7 @@ impl App for TreeWindow {
         } else {
             self.welcome(ui, frame);
         }
-        if self.app.active_db().is_some() {
-            self.show_relation_window(ui.ctx());
-            self.show_new_person_window(ui.ctx());
-            self.show_participant_window(ui.ctx());
-            self.show_association_window(ui.ctx());
-            self.show_media_attach(ui.ctx());
-            self.show_media_repair_window(ui.ctx());
-            self.show_person_editor(ui.ctx());
-            self.show_photo_tree_window(ui.ctx());
-            self.show_scrapbook_window(ui.ctx());
-            self.show_pedigree_chart_window(ui.ctx());
-            self.show_family_sheet_window(ui.ctx());
-            self.show_family_book_window(ui.ctx());
-            self.show_website_export_window(ui.ctx());
-            self.show_share_bundle_window(ui.ctx());
-            self.show_individual_summary_window(ui.ctx());
-            self.show_individual_list_window(ui.ctx());
-            self.show_ahnentafel_list_window(ui.ctx());
-            self.show_descendant_list_window(ui.ctx());
-            self.show_kinship_report_window(ui.ctx());
-            self.show_calendar_report_window(ui.ctx());
-            self.show_timeline_window(ui.ctx());
-            self.show_administrative_lists_window(ui.ctx());
-            self.show_cleanup_report_window(ui.ctx());
-            self.show_audit_report(ui.ctx());
-            self.show_fan_chart_window(ui.ctx());
-            self.show_hourglass_chart_window(ui.ctx());
-            self.show_wall_chart_window(ui.ctx());
-            self.show_print_settings_window(ui.ctx());
-            self.show_event_editor(ui.ctx());
-            self.show_relationship_calculator(ui.ctx());
-            self.show_merge_window(ui.ctx());
-            self.show_database_tools(ui.ctx());
-            self.show_data_clean_window(ui.ctx());
-            self.show_place_clean_window(ui.ctx());
-            self.show_geocode_window(ui.ctx());
-            self.show_gazetteer_window(ui.ctx());
-            self.show_advanced_search_window(ui.ctx());
-            self.show_find_window(ui.ctx());
-            self.show_search_replace_window(ui.ctx());
-            self.show_task_attach(ui.ctx());
-            self.show_notes(ui.ctx());
-            self.show_export_dialog(ui.ctx());
-        }
-        self.show_date_calculator(ui.ctx());
-        self.show_soundex(ui.ctx());
+        self.show_modals(ui.ctx());
         let audit_mode_before = self.session.tree_settings.audit_mode;
         if self.show_settings
             && let Some(error) = settings::show(
