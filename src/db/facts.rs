@@ -662,7 +662,7 @@ pub fn load_person_facts(
     for row in rows {
         let (person_id, mut fact) = row?;
         if let Some(event_participants) = participants.get(&fact.event_id) {
-            fact.participants = event_participants.clone();
+            fact.participants.clone_from(event_participants);
         }
         facts.entry(person_id).or_default().push(fact);
     }
@@ -745,7 +745,7 @@ pub fn load_person_facts(
     for row in rows {
         let (person_id, mut fact) = row?;
         if let Some(event_participants) = participants.get(&fact.event_id) {
-            fact.participants = event_participants.clone();
+            fact.participants.clone_from(event_participants);
         }
         facts.entry(person_id).or_default().push(fact);
     }
