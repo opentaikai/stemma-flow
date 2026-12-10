@@ -75,8 +75,8 @@ mod tests {
     #[test]
     fn escapes_markup_characters() {
         assert_eq!(
-            escape_html("Ada & <King> \"quoted\""),
-            "Ada &amp; &lt;King&gt; &quot;quoted&quot;"
+            escape_html("Ada & <King> \"quoted\" 'x'"),
+            "Ada &amp; &lt;King&gt; &quot;quoted&quot; &#39;x&#39;"
         );
     }
 

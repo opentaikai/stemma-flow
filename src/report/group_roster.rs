@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::i18n::{tr, tr_args};
 use crate::model::person_search::{PersonSearchCriteria, describe_criteria};
+use crate::report::html::escape_html;
 
 /// One person in the roster.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -139,21 +140,6 @@ pub fn write_html(path: &Path, report: &GroupRosterReport) -> Result<usize, Stri
         &report.tree_name,
         &report.generated_at,
     )
-}
-
-fn escape_html(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            _ => escaped.push(character),
-        }
-    }
-    escaped
 }
 
 const CSS: &str = r#"
