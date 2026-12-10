@@ -13,14 +13,15 @@ use super::{StemmaApp, UiStatus};
 
 impl StemmaApp {
     /// Inserts an unlinked person into the active tree.
-    pub(crate) fn add_person(&mut self, details: &PersonDetails) -> Result<String, AppError> {
+    pub(crate) fn add_person(&mut self, details: PersonDetails) -> Result<String, AppError> {
+        let name = details.display_name();
         let mut conn = self.tree.conn_mut()?;
         let person_id = people::insert_person(&mut conn, details)?;
         drop(conn);
         self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
-            &[("name", details.display_name())],
+            &[("name", name)],
         ));
         Ok(person_id)
     }
@@ -81,15 +82,16 @@ impl StemmaApp {
     pub(crate) fn edit_person(
         &mut self,
         person_id: &str,
-        details: &PersonDetails,
+        details: PersonDetails,
     ) -> Result<(), AppError> {
+        let name = details.display_name();
         let mut conn = self.tree.conn_mut()?;
         people::update_person(&mut conn, person_id, details)?;
         drop(conn);
         self.tree.mark_people_changed([person_id.to_string()]);
         self.set_status(UiStatus::success_args(
             "status.person_saved",
-            &[("name", details.display_name())],
+            &[("name", name)],
         ));
         Ok(())
     }
@@ -98,7 +100,7 @@ impl StemmaApp {
     pub(crate) fn edit_person_audited(
         &mut self,
         person_id: &str,
-        details: &PersonDetails,
+        details: PersonDetails,
         input: AuditInput,
         expected_base: Option<String>,
     ) -> Result<(), AppError> {
@@ -113,15 +115,16 @@ impl StemmaApp {
             people::load_person_details(conn, person_id)?
                 .ok_or_else(|| db::DbError::not_found("person", person_id))
         })?;
+        let name = details.display_name();
         let entry = AuditEntry {
             user_id: crate::model::audit::author(&input.user_id),
             entity_type: "person".to_string(),
             entity_id: person_id.to_string(),
-            entity_label: details.display_name(),
+            entity_label: name.clone(),
             action: AuditAction::Updated,
             category: input.category,
             explanation: input.explanation.trim().to_string(),
-            diff: person_diff(&previous, details),
+            diff: person_diff(&previous, &details),
         };
         {
             let mut conn = self.tree.conn_mut()?;
@@ -136,7 +139,7 @@ impl StemmaApp {
         self.tree.mark_people_changed([person_id.to_string()]);
         self.set_status(UiStatus::success_args(
             "status.person_saved",
-            &[("name", details.display_name())],
+            &[("name", name)],
         ));
         Ok(())
     }
@@ -190,15 +193,16 @@ impl StemmaApp {
         &mut self,
         child_id: &str,
         role: ParentRole,
-        details: &PersonDetails,
+        details: PersonDetails,
     ) -> Result<String, AppError> {
+        let name = details.display_name();
         let mut conn = self.tree.conn_mut()?;
         let person_id = people::link_parent(&mut conn, child_id, role, details)?;
         drop(conn);
         self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
-            &[("name", details.display_name())],
+            &[("name", name)],
         ));
         Ok(person_id)
     }
@@ -207,15 +211,16 @@ impl StemmaApp {
     pub(crate) fn add_spouse(
         &mut self,
         person_id: &str,
-        details: &PersonDetails,
+        details: PersonDetails,
     ) -> Result<String, AppError> {
+        let name = details.display_name();
         let mut conn = self.tree.conn_mut()?;
         let spouse_id = people::link_spouse(&mut conn, person_id, details)?;
         drop(conn);
         self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
-            &[("name", details.display_name())],
+            &[("name", name)],
         ));
         Ok(spouse_id)
     }
@@ -224,15 +229,16 @@ impl StemmaApp {
     pub(crate) fn add_child(
         &mut self,
         person_id: &str,
-        details: &PersonDetails,
+        details: PersonDetails,
     ) -> Result<String, AppError> {
+        let name = details.display_name();
         let mut conn = self.tree.conn_mut()?;
         let child_id = people::link_child(&mut conn, person_id, details)?;
         drop(conn);
         self.tree.mark_tree_changed();
         self.set_status(UiStatus::success_args(
             "status.person_added",
-            &[("name", details.display_name())],
+            &[("name", name)],
         ));
         Ok(child_id)
     }

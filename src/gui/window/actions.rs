@@ -2699,14 +2699,14 @@ impl TreeWindow {
         ) {
             None => self.inspector.pending_new_person = Some(state),
             Some(NewPersonOutcome::Cancel) => {}
-            Some(NewPersonOutcome::Submit(details)) => self.submit_new_person(&details),
+            Some(NewPersonOutcome::Submit(details)) => self.submit_new_person(*details),
             Some(NewPersonOutcome::CreateBlank) => self.create_blank_person(),
             Some(NewPersonOutcome::SelectExisting(person_id)) => self.focus_person(&person_id),
         }
     }
 
     /// Inserts the details entered in the New Person dialog.
-    pub(super) fn submit_new_person(&mut self, details: &PersonDetails) {
+    pub(super) fn submit_new_person(&mut self, details: PersonDetails) {
         match self.app.add_person(details) {
             Ok(person_id) => {
                 self.app.set_selected_person(Some(person_id));
@@ -2718,7 +2718,7 @@ impl TreeWindow {
 
     /// Fast path: inserts an unnamed person and focuses it for editing.
     pub(super) fn create_blank_person(&mut self) {
-        match self.app.add_person(&PersonDetails::unnamed()) {
+        match self.app.add_person(PersonDetails::unnamed()) {
             Ok(person_id) => {
                 self.app.set_selected_person(Some(person_id));
                 self.apply_pending_changes();

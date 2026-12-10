@@ -136,7 +136,7 @@ pub fn merge_people(conn: &mut Connection, draft: &MergeDraft) -> DbResult<Merge
     if let Some(blocked) = direct_blocker(&tx, &draft.keep_id, &draft.merge_id)? {
         return Err(DbError::validation(blocked.message()));
     }
-    let details = people::normalize_named(&draft.details)?;
+    let details = people::normalize_named(draft.details.clone())?;
     let keep_original = people::load_person_details(&tx, &draft.keep_id)?
         .ok_or_else(|| DbError::not_found("person", draft.keep_id.clone()))?;
     let merge_original = people::load_person_details(&tx, &draft.merge_id)?

@@ -709,7 +709,7 @@ mod tests {
         create_tree(&path)?;
         let mut app = StemmaApp::new();
         app.activate_tree(&path);
-        app.add_person(&PersonDetails::new("Ada", "", "King", "", "F", None, None))?;
+        app.add_person(PersonDetails::new("Ada", "", "King", "", "F", None, None))?;
 
         let results = app.find_everywhere("Ada", false)?;
         let people = results
@@ -824,7 +824,7 @@ mod tests {
         create_tree(&path)?;
         let mut app = StemmaApp::new();
         app.activate_tree(&path);
-        app.add_person(&PersonDetails::new("ADA", "", "KING", "", "F", None, None))?;
+        app.add_person(PersonDetails::new("ADA", "", "KING", "", "F", None, None))?;
 
         let plan = app.data_clean_plan()?;
         assert_eq!(plan.names.len(), 1);
@@ -845,7 +845,7 @@ mod tests {
         create_tree(&path)?;
         let mut app = StemmaApp::new();
         app.activate_tree(&path);
-        app.add_person(&PersonDetails::new("Ann", "", "King", "", "F", None, None))?;
+        app.add_person(PersonDetails::new("Ann", "", "King", "", "F", None, None))?;
 
         let request = ReplaceRequest {
             find: "Ann".to_string(),

@@ -230,7 +230,7 @@ impl TreeWindow {
         }
         let details = editor.form.to_details();
         self.app
-            .edit_person(&editor.person_id, &details)
+            .edit_person(&editor.person_id, details)
             .map_err(|error| super::error_text(&error))?;
         editor.saved_form = editor.form.clone();
         self.apply_pending_changes();
@@ -271,7 +271,7 @@ impl TreeWindow {
     ) {
         let person_id = editor.person_id.clone();
         match action {
-            InspectorAction::Save(details) => self.commit_editor_profile(editor, &details),
+            InspectorAction::Save(details) => self.commit_editor_profile(editor, *details),
             InspectorAction::SaveDraft(details) => self.save_editor_draft(editor, &details),
             InspectorAction::DiscardDraft => self.discard_editor_draft(editor),
             InspectorAction::Close => editor.prompt = Some(EditorPrompt::Close),
@@ -642,7 +642,7 @@ impl TreeWindow {
     /// Applies an action emitted by the inspector for `person_id`.
     pub(super) fn apply_inspector_action(&mut self, action: InspectorAction, person_id: &str) {
         match action {
-            InspectorAction::Save(details) => self.edit_person(&details),
+            InspectorAction::Save(details) => self.edit_person(*details),
             InspectorAction::SaveDraft(details) => self.save_inspector_draft(&details),
             InspectorAction::DiscardDraft => self.discard_inspector_draft(),
             InspectorAction::AddParentAs(role) => {
@@ -1056,7 +1056,7 @@ impl TreeWindow {
     }
 
     /// Persists the buffered profile through the app layer.
-    pub(super) fn edit_person(&mut self, details: &PersonDetails) {
+    pub(super) fn edit_person(&mut self, details: PersonDetails) {
         if self.app.is_busy() {
             self.app.set_status(UiStatus::Error(
                 crate::i18n::tr("status.tree_busy").to_string(),
@@ -1108,7 +1108,7 @@ impl TreeWindow {
         }
     }
 
-    fn commit_editor_profile(&mut self, editor: &mut PersonEditor, details: &PersonDetails) {
+    fn commit_editor_profile(&mut self, editor: &mut PersonEditor, details: PersonDetails) {
         let person_id = editor.person_id.clone();
         let result = if self.session.tree_settings.audit_mode {
             let input = editor.audit.input(self.config.researcher_name.clone());
@@ -1303,9 +1303,9 @@ impl TreeWindow {
     pub(super) fn submit_relation(&mut self, form: RelationForm) {
         let details = form.details.to_details();
         let result = match form.kind {
-            RelationKind::Parent => self.app.add_parent(&form.target, form.role, &details),
-            RelationKind::Spouse => self.app.add_spouse(&form.target, &details),
-            RelationKind::Child => self.app.add_child(&form.target, &details),
+            RelationKind::Parent => self.app.add_parent(&form.target, form.role, details),
+            RelationKind::Spouse => self.app.add_spouse(&form.target, details),
+            RelationKind::Child => self.app.add_child(&form.target, details),
         };
         match result {
             Ok(_) => self.apply_pending_changes(),

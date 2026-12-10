@@ -137,23 +137,22 @@ pub struct VitalDates {
     pub death_events: usize,
 }
 
-pub(crate) fn normalize(details: &PersonDetails) -> DbResult<PersonDetails> {
+pub(crate) fn normalize(mut details: PersonDetails) -> DbResult<PersonDetails> {
     if !matches!(details.gender.as_str(), "M" | "F" | "U") {
         return Err(DbError::validation(format!(
             "unknown gender code {}",
             details.gender
         )));
     }
-    let mut normalized = details.clone();
-    normalized.birth_date = normalize_date(details.birth_date.as_deref(), "Birth date")?;
-    normalized.death_date = normalize_date(details.death_date.as_deref(), "Death date")?;
-    normalized.name_prefix = normalized.name_prefix.trim().to_string();
-    normalized.name_suffix = normalized.name_suffix.trim().to_string();
-    Ok(normalized)
+    details.birth_date = normalize_date(details.birth_date.as_deref(), "Birth date")?;
+    details.death_date = normalize_date(details.death_date.as_deref(), "Death date")?;
+    details.name_prefix = details.name_prefix.trim().to_string();
+    details.name_suffix = details.name_suffix.trim().to_string();
+    Ok(details)
 }
 
 /// Like [`normalize`], but requires a given name or surname.
-pub(crate) fn normalize_named(details: &PersonDetails) -> DbResult<PersonDetails> {
+pub(crate) fn normalize_named(details: PersonDetails) -> DbResult<PersonDetails> {
     let normalized = normalize(details)?;
     if let Some(error) = normalized.name_error() {
         return Err(DbError::validation(error));
@@ -171,7 +170,7 @@ fn normalize_date(value: Option<&str>, label: &str) -> DbResult<Option<String>> 
 }
 
 /// Writes a new person plus optional birth/death events, returning the id.
-pub fn insert_person(conn: &mut Connection, details: &PersonDetails) -> DbResult<String> {
+pub fn insert_person(conn: &mut Connection, details: PersonDetails) -> DbResult<String> {
     let details = normalize(details)?;
     let tx = super::write_transaction(conn)?;
     let id = write_person(&tx, &details)?;
@@ -187,7 +186,7 @@ pub fn insert_person(conn: &mut Connection, details: &PersonDetails) -> DbResult
 pub fn update_person(
     conn: &mut Connection,
     person_id: &str,
-    details: &PersonDetails,
+    details: PersonDetails,
 ) -> DbResult<()> {
     update_person_audited(conn, person_id, details, None, None)
 }
@@ -199,7 +198,7 @@ pub fn update_person(
 pub fn update_person_audited(
     conn: &mut Connection,
     person_id: &str,
-    details: &PersonDetails,
+    details: PersonDetails,
     audit: Option<&AuditEntry>,
     expected_base: Option<&str>,
 ) -> DbResult<()> {
@@ -269,7 +268,7 @@ pub fn link_parent(
     conn: &mut Connection,
     child_id: &str,
     role: ParentRole,
-    details: &PersonDetails,
+    details: PersonDetails,
 ) -> DbResult<String> {
     let details = normalize_named(details)?;
     let tx = super::write_transaction(conn)?;
@@ -285,7 +284,7 @@ pub fn link_parent(
 pub fn link_spouse(
     conn: &mut Connection,
     person_id: &str,
-    details: &PersonDetails,
+    details: PersonDetails,
 ) -> DbResult<String> {
     let details = normalize_named(details)?;
     let tx = super::write_transaction(conn)?;
@@ -302,7 +301,7 @@ pub fn link_spouse(
 pub fn link_child(
     conn: &mut Connection,
     person_id: &str,
-    details: &PersonDetails,
+    details: PersonDetails,
 ) -> DbResult<String> {
     let details = normalize_named(details)?;
     let tx = super::write_transaction(conn)?;
@@ -925,7 +924,7 @@ mod tests {
         let mut profile = details("Ada", "F");
         profile.name_prefix = "  Dr. ".to_string();
         profile.name_suffix = " Jr.  ".to_string();
-        let id = insert_person(&mut conn, &profile).expect("insert succeeds");
+        let id = insert_person(&mut conn, profile.clone()).expect("insert succeeds");
         let (prefix, suffix): (String, String) = conn
             .query_row(
                 "SELECT name_prefix, name_suffix FROM people WHERE id = ?1",
@@ -958,7 +957,7 @@ mod tests {
             Some("1940".to_string()),
             None,
         );
-        let id = insert_person(&mut conn, &profile).expect("insert succeeds");
+        let id = insert_person(&mut conn, profile).expect("insert succeeds");
 
         let (given, middle, surname, nickname, gender): (String, String, String, String, String) =
             conn.query_row(
@@ -1000,7 +999,7 @@ mod tests {
         let mut conn = connection();
         let error = insert_person(
             &mut conn,
-            &PersonDetails::new("X", "", "Y", "", "Z", None, None),
+            PersonDetails::new("X", "", "Y", "", "Z", None, None),
         )
         .expect_err("bad gender fails");
         assert!(
@@ -1022,7 +1021,7 @@ mod tests {
             Some("12 jan 1850".to_string()),
             Some("1852-03-04".to_string()),
         );
-        let id = insert_person(&mut conn, &profile).expect("insert succeeds");
+        let id = insert_person(&mut conn, profile).expect("insert succeeds");
 
         let stored = load_vital_dates(&conn).expect("vitals load");
         let vitals = stored.get(&id).expect("vitals exist");
@@ -1035,7 +1034,7 @@ mod tests {
         let mut conn = connection();
         let error = insert_person(
             &mut conn,
-            &PersonDetails::new(
+            PersonDetails::new(
                 "Ada",
                 "",
                 "King",
@@ -1056,9 +1055,9 @@ mod tests {
     #[test]
     fn update_person_rejects_invalid_dates() {
         let mut conn = connection();
-        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert succeeds");
+        let id = insert_person(&mut conn, details("Ada", "F")).expect("insert succeeds");
         let edited = PersonDetails::new("Ada", "", "King", "", "F", None, Some("soon".to_string()));
-        let error = update_person(&mut conn, &id, &edited).expect_err("bad death date fails");
+        let error = update_person(&mut conn, &id, edited).expect_err("bad death date fails");
         assert!(
             error.to_string().contains("Death date"),
             "message names the field: {error}"
@@ -1068,7 +1067,7 @@ mod tests {
     #[test]
     fn update_person_refreshes_fields_and_vitals() {
         let mut conn = connection();
-        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert succeeds");
+        let id = insert_person(&mut conn, details("Ada", "F")).expect("insert succeeds");
         conn.execute(
             "UPDATE people SET updated_at = '2000-01-01 00:00:00' WHERE id = ?1",
             params![id],
@@ -1084,7 +1083,7 @@ mod tests {
             None,
             Some("1815".to_string()),
         );
-        update_person(&mut conn, &id, &edited).expect("update succeeds");
+        update_person(&mut conn, &id, edited).expect("update succeeds");
 
         let (given, middle, surname, nickname, updated): (String, String, String, String, String) =
             conn.query_row(
@@ -1132,7 +1131,7 @@ mod tests {
     fn update_person_requires_a_known_person() {
         let mut conn = connection();
         let error =
-            update_person(&mut conn, "ghost", &details("Ada", "F")).expect_err("missing id fails");
+            update_person(&mut conn, "ghost", details("Ada", "F")).expect_err("missing id fails");
         assert!(
             matches!(
                 error,
@@ -1148,9 +1147,9 @@ mod tests {
     #[test]
     fn delete_person_cascades_and_prunes_empty_families() {
         let mut conn = connection();
-        let father = insert_person(&mut conn, &details("Otto", "M")).expect("father insert");
-        let mother = insert_person(&mut conn, &details("Ada", "F")).expect("mother insert");
-        let child = insert_person(&mut conn, &details("Kid", "U")).expect("child insert");
+        let father = insert_person(&mut conn, details("Otto", "M")).expect("father insert");
+        let mother = insert_person(&mut conn, details("Ada", "F")).expect("mother insert");
+        let child = insert_person(&mut conn, details("Kid", "U")).expect("child insert");
         conn.execute(
             "INSERT INTO families (id, husband_id, wife_id) VALUES ('fam-a', ?1, ?2)",
             params![father, mother],
@@ -1161,7 +1160,7 @@ mod tests {
             params![child],
         )
         .expect("child link");
-        let shell = insert_person(&mut conn, &details("Solo", "M")).expect("shell insert");
+        let shell = insert_person(&mut conn, details("Solo", "M")).expect("shell insert");
         conn.execute(
             "INSERT INTO families (id, husband_id) VALUES ('fam-b', ?1)",
             params![shell],
@@ -1239,8 +1238,8 @@ mod tests {
     #[test]
     fn link_parent_fills_a_free_slot_before_creating_a_family() {
         let mut conn = connection();
-        let child = insert_person(&mut conn, &details("Kid", "U")).expect("child insert");
-        let mother = insert_person(&mut conn, &details("Ada", "F")).expect("mother insert");
+        let child = insert_person(&mut conn, details("Kid", "U")).expect("child insert");
+        let mother = insert_person(&mut conn, details("Ada", "F")).expect("mother insert");
         conn.execute(
             "INSERT INTO families (id, wife_id) VALUES ('fam-m', ?1)",
             params![mother],
@@ -1252,7 +1251,7 @@ mod tests {
         )
         .expect("child link");
 
-        let father = link_parent(&mut conn, &child, ParentRole::Father, &details("Otto", "M"))
+        let father = link_parent(&mut conn, &child, ParentRole::Father, details("Otto", "M"))
             .expect("father link succeeds");
         let slot: String = conn
             .query_row(
@@ -1263,13 +1262,8 @@ mod tests {
             .expect("family row");
         assert_eq!(slot, father, "slot filled in place");
 
-        let second = link_parent(
-            &mut conn,
-            &child,
-            ParentRole::Father,
-            &details("Erich", "M"),
-        )
-        .expect("second father link succeeds");
+        let second = link_parent(&mut conn, &child, ParentRole::Father, details("Erich", "M"))
+            .expect("second father link succeeds");
         assert_ne!(second, father);
         assert_eq!(
             count(&conn, "SELECT COUNT(*) FROM families"),
@@ -1290,9 +1284,9 @@ mod tests {
     fn link_spouse_places_partners_by_gender() {
         let mut conn = connection();
 
-        let male = insert_person(&mut conn, &details("Otto", "M")).expect("male insert");
+        let male = insert_person(&mut conn, details("Otto", "M")).expect("male insert");
         let spouse_of_male =
-            link_spouse(&mut conn, &male, &details("Ada", "F")).expect("spouse of male");
+            link_spouse(&mut conn, &male, details("Ada", "F")).expect("spouse of male");
         let (husband, wife): (Option<String>, Option<String>) = conn
             .query_row(
                 "SELECT husband_id, wife_id FROM families ORDER BY rowid LIMIT 1",
@@ -1303,9 +1297,9 @@ mod tests {
         assert_eq!(husband.as_deref(), Some(male.as_str()));
         assert_eq!(wife.as_deref(), Some(spouse_of_male.as_str()));
 
-        let female = insert_person(&mut conn, &details("Ada", "F")).expect("female insert");
+        let female = insert_person(&mut conn, details("Ada", "F")).expect("female insert");
         let spouse_of_female =
-            link_spouse(&mut conn, &female, &details("Otto", "M")).expect("spouse of female");
+            link_spouse(&mut conn, &female, details("Otto", "M")).expect("spouse of female");
         let (husband, wife): (Option<String>, Option<String>) = conn
             .query_row(
                 "SELECT husband_id, wife_id FROM families ORDER BY rowid DESC LIMIT 1",
@@ -1316,8 +1310,8 @@ mod tests {
         assert_eq!(husband.as_deref(), Some(spouse_of_female.as_str()));
         assert_eq!(wife.as_deref(), Some(female.as_str()));
 
-        let unknown = insert_person(&mut conn, &details("Alex", "U")).expect("unknown insert");
-        link_spouse(&mut conn, &unknown, &details("Sam", "U")).expect("spouse of unknown");
+        let unknown = insert_person(&mut conn, details("Alex", "U")).expect("unknown insert");
+        link_spouse(&mut conn, &unknown, details("Sam", "U")).expect("spouse of unknown");
         let (husband, wife): (Option<String>, Option<String>) = conn
             .query_row(
                 "SELECT husband_id, wife_id FROM families ORDER BY rowid DESC LIMIT 1",
@@ -1336,15 +1330,15 @@ mod tests {
     #[test]
     fn link_child_uses_the_primary_family_and_creates_one_when_single() {
         let mut conn = connection();
-        let father = insert_person(&mut conn, &details("Otto", "M")).expect("father insert");
-        let mother = insert_person(&mut conn, &details("Ada", "F")).expect("mother insert");
+        let father = insert_person(&mut conn, details("Otto", "M")).expect("father insert");
+        let mother = insert_person(&mut conn, details("Ada", "F")).expect("mother insert");
         conn.execute(
             "INSERT INTO families (id, husband_id, wife_id) VALUES ('fam-p', ?1, ?2)",
             params![father, mother],
         )
         .expect("primary family");
 
-        let linked = link_child(&mut conn, &father, &details("Kid", "U")).expect("child link");
+        let linked = link_child(&mut conn, &father, details("Kid", "U")).expect("child link");
         let family: String = conn
             .query_row(
                 "SELECT family_id FROM family_children WHERE child_id = ?1",
@@ -1354,8 +1348,8 @@ mod tests {
             .expect("junction row");
         assert_eq!(family, "fam-p", "the child joins the existing family");
 
-        let single = insert_person(&mut conn, &details("Solo", "F")).expect("single insert");
-        let born = link_child(&mut conn, &single, &details("Babe", "U")).expect("new child");
+        let single = insert_person(&mut conn, details("Solo", "F")).expect("single insert");
+        let born = link_child(&mut conn, &single, details("Babe", "U")).expect("new child");
         let (wife, links): (Option<String>, i64) = conn
             .query_row(
                 "SELECT wife_id,
@@ -1381,9 +1375,9 @@ mod tests {
             Some("1815".to_string()),
             Some("1852".to_string()),
         );
-        let full = insert_person(&mut conn, &both).expect("insert with both dates");
-        let partial = insert_person(&mut conn, &details("Kid", "U")).expect("birth only");
-        let bare = insert_person(&mut conn, &PersonDetails::unnamed()).expect("no events");
+        let full = insert_person(&mut conn, both).expect("insert with both dates");
+        let partial = insert_person(&mut conn, details("Kid", "U")).expect("birth only");
+        let bare = insert_person(&mut conn, PersonDetails::unnamed()).expect("no events");
 
         let dates = load_vital_dates(&conn).expect("dates load");
         let full_dates = dates.get(&full).expect("full person present");
@@ -1404,7 +1398,7 @@ mod tests {
         let mut profile = details("Ada", "F");
         profile.birth_place = Some("London".to_string());
         profile.death_place = Some("Cuckfield".to_string());
-        let id = insert_person(&mut conn, &profile).expect("insert succeeds");
+        let id = insert_person(&mut conn, profile).expect("insert succeeds");
 
         let dates = load_vital_dates(&conn).expect("dates load");
         let vitals = dates.get(&id).expect("person has vitals");
@@ -1413,7 +1407,7 @@ mod tests {
         assert_eq!(vitals.death.as_deref(), None, "no death date stored");
         assert_eq!(vitals.death_place.as_deref(), Some("Cuckfield"));
         let cleared = details("Ada", "F");
-        update_person(&mut conn, &id, &cleared).expect("clear update");
+        update_person(&mut conn, &id, cleared.clone()).expect("clear update");
 
         let dates = load_vital_dates(&conn).expect("dates reload");
         let vitals = dates.get(&id).expect("person still has vitals");
@@ -1428,7 +1422,7 @@ mod tests {
             .expect("death count runs");
         assert_eq!(death_rows, 1, "clearing keeps the event row");
 
-        update_person(&mut conn, &id, &cleared).expect("second update succeeds");
+        update_person(&mut conn, &id, cleared.clone()).expect("second update succeeds");
     }
     #[test]
     fn extras_group_people_list_counts_and_note_preview() {
@@ -1478,8 +1472,8 @@ mod tests {
     #[test]
     fn link_existing_parent_attaches_and_rejects_conflicts() {
         let mut conn = connection();
-        let child = insert_person(&mut conn, &details("Kid", "U")).expect("child");
-        let father = insert_person(&mut conn, &details("Papa", "M")).expect("father");
+        let child = insert_person(&mut conn, details("Kid", "U")).expect("child");
+        let father = insert_person(&mut conn, details("Papa", "M")).expect("father");
 
         link_existing_parent(&mut conn, &child, &father, ParentRole::Father)
             .expect("link succeeds");
@@ -1499,7 +1493,7 @@ mod tests {
             .expect_err("self link rejected");
         assert!(self_link.to_string().contains("own parent"), "{self_link}");
 
-        let mother = insert_person(&mut conn, &details("Mama", "F")).expect("mother");
+        let mother = insert_person(&mut conn, details("Mama", "F")).expect("mother");
         let mismatch = link_existing_parent(&mut conn, &child, &mother, ParentRole::Father)
             .expect_err("gender mismatch rejected");
         assert!(mismatch.to_string().contains("Mother"), "{mismatch}");
@@ -1508,8 +1502,8 @@ mod tests {
     #[test]
     fn link_existing_parent_rejects_cycles() {
         let mut conn = connection();
-        let parent = insert_person(&mut conn, &details("Parent", "U")).expect("parent");
-        let child = insert_person(&mut conn, &details("Child", "U")).expect("child");
+        let parent = insert_person(&mut conn, details("Parent", "U")).expect("parent");
+        let child = insert_person(&mut conn, details("Child", "U")).expect("child");
         link_existing_parent(&mut conn, &child, &parent, ParentRole::Father)
             .expect("forward link succeeds");
 
@@ -1521,8 +1515,8 @@ mod tests {
     #[test]
     fn link_existing_child_attaches_and_rejects_cycles() {
         let mut conn = connection();
-        let parent = insert_person(&mut conn, &details("Parent", "U")).expect("parent");
-        let child = insert_person(&mut conn, &details("Child", "U")).expect("child");
+        let parent = insert_person(&mut conn, details("Parent", "U")).expect("parent");
+        let child = insert_person(&mut conn, details("Child", "U")).expect("child");
 
         link_existing_child(&mut conn, &parent, &child).expect("link succeeds");
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM family_children"), 1);
@@ -1541,8 +1535,8 @@ mod tests {
     #[test]
     fn link_existing_spouse_attaches_and_reuses_a_free_slot() {
         let mut conn = connection();
-        let person = insert_person(&mut conn, &details("Ada", "F")).expect("person");
-        let spouse = insert_person(&mut conn, &details("Otto", "M")).expect("spouse");
+        let person = insert_person(&mut conn, details("Ada", "F")).expect("person");
+        let spouse = insert_person(&mut conn, details("Otto", "M")).expect("spouse");
 
         link_existing_spouse(&mut conn, &person, &spouse).expect("link succeeds");
         assert_eq!(family_count(&conn), 1);
@@ -1553,8 +1547,8 @@ mod tests {
             link_existing_spouse(&mut conn, &person, &person).expect_err("self rejected");
         assert!(self_link.to_string().contains("own spouse"), "{self_link}");
 
-        let single = insert_person(&mut conn, &details("Solo", "M")).expect("single");
-        let partner = insert_person(&mut conn, &details("Other", "F")).expect("partner");
+        let single = insert_person(&mut conn, details("Solo", "M")).expect("single");
+        let partner = insert_person(&mut conn, details("Other", "F")).expect("partner");
         conn.execute(
             "INSERT INTO families (id, husband_id, wife_id) VALUES ('f-solo', ?1, NULL)",
             params![single],
@@ -1591,11 +1585,11 @@ mod tests {
     #[test]
     fn update_person_rejects_blank_names() {
         let mut conn = connection();
-        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert succeeds");
+        let id = insert_person(&mut conn, details("Ada", "F")).expect("insert succeeds");
         let mut blank = details("", "F");
         blank.surname = String::new();
 
-        let error = update_person(&mut conn, &id, &blank).expect_err("blank name rejected");
+        let error = update_person(&mut conn, &id, blank).expect_err("blank name rejected");
         assert!(error.to_string().contains("first or last name"), "{error}");
         let stored: String = conn
             .query_row(
@@ -1610,15 +1604,16 @@ mod tests {
     #[test]
     fn relation_creation_requires_a_name() {
         let mut conn = connection();
-        let child = insert_person(&mut conn, &details("Kid", "U")).expect("child");
+        let child = insert_person(&mut conn, details("Kid", "U")).expect("child");
         let blank = PersonDetails::unnamed();
 
-        let error = link_parent(&mut conn, &child, ParentRole::Father, &blank)
+        let error = link_parent(&mut conn, &child, ParentRole::Father, blank.clone())
             .expect_err("blank parent rejected");
         assert!(error.to_string().contains("first or last name"), "{error}");
-        let error = link_spouse(&mut conn, &child, &blank).expect_err("blank spouse rejected");
+        let error =
+            link_spouse(&mut conn, &child, blank.clone()).expect_err("blank spouse rejected");
         assert!(error.to_string().contains("first or last name"), "{error}");
-        let error = link_child(&mut conn, &child, &blank).expect_err("blank child rejected");
+        let error = link_child(&mut conn, &child, blank).expect_err("blank child rejected");
         assert!(error.to_string().contains("first or last name"), "{error}");
         assert_eq!(
             count(&conn, "SELECT COUNT(*) FROM people"),
@@ -1633,7 +1628,7 @@ mod tests {
         use serde_json::json;
 
         let mut conn = connection();
-        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert");
+        let id = insert_person(&mut conn, details("Ada", "F")).expect("insert");
         let old = load_person_details(&conn, &id)
             .expect("load")
             .expect("person");
@@ -1656,7 +1651,7 @@ mod tests {
         update_person_audited(
             &mut conn,
             &id,
-            &new,
+            new,
             Some(&entry),
             Some(draft.base_payload.as_str()),
         )
@@ -1685,7 +1680,7 @@ mod tests {
         use crate::model::audit::{AuditAction, AuditEntry, person_diff};
 
         let mut conn = connection();
-        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert");
+        let id = insert_person(&mut conn, details("Ada", "F")).expect("insert");
         let old = load_person_details(&conn, &id)
             .expect("load")
             .expect("person");
@@ -1713,7 +1708,7 @@ mod tests {
         let error = update_person_audited(
             &mut conn,
             &id,
-            &new,
+            new,
             Some(&entry),
             Some(draft.base_payload.as_str()),
         )
@@ -1733,7 +1728,7 @@ mod tests {
     #[test]
     fn loads_one_person_and_its_vitals() {
         let mut conn = connection();
-        let id = insert_person(&mut conn, &details("Ada", "F")).expect("insert succeeds");
+        let id = insert_person(&mut conn, details("Ada", "F")).expect("insert succeeds");
 
         let person = load_person(&conn, &id)
             .expect("person query runs")

@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn drafts_round_trip_and_flag_stale_bases() {
         let mut conn = connection();
-        let id = people::insert_person(&mut conn, &details("Ada")).expect("insert");
+        let id = people::insert_person(&mut conn, details("Ada")).expect("insert");
 
         save(&conn, &id, &details("Augusta")).expect("save draft");
         let draft = load(&conn, &id).expect("load").expect("draft exists");
