@@ -406,9 +406,12 @@ mod tests {
     use crate::db;
     use crate::db::albums::AlbumDraft;
     use crate::db::dataclean::DataCleanSelection;
+    use crate::db::events::PlaceEventDraft;
+    use crate::db::facts::FactTypeDraft;
     use crate::db::media::{MediaDraft, MediaOwner};
     use crate::db::people::PersonDetails;
     use crate::db::places::PlaceDraft;
+    use crate::db::repositories::RepositoryDraft;
     use crate::db::search_replace::ReplaceSelection;
     use crate::model::search_replace::ReplaceRequest;
     use std::sync::mpsc::channel;
@@ -547,6 +550,55 @@ mod tests {
         app.close_tree();
         assert_eq!(app.active_db(), None, "closing returns to the dashboard");
         assert_eq!(app.selected_person_id(), None, "closing clears selection");
+    }
+
+    #[test]
+    fn event_writes_mark_scene_rows() -> Result<(), AppError> {
+        let source = temp_path("ged");
+        let db = temp_path("db");
+        std::fs::write(
+            &source,
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n1 BIRT\n2 DATE 1 JAN 1900\n0 TRLR\n",
+        )?;
+        perform_import(&db, &source)?;
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db);
+        assert!(!app.has_pending_changes());
+
+        app.save_place(&PlaceDraft {
+            name: "Uppsala".to_string(),
+            ..PlaceDraft::default()
+        })?;
+        assert!(matches!(app.take_changes(), Changes { rows: true, .. }));
+
+        let event_id: String = app.with_conn(|conn| {
+            Ok(conn.query_row("SELECT id FROM events LIMIT 1", [], |row| row.get(0))?)
+        })?;
+        app.save_event(&PlaceEventDraft {
+            id: event_id,
+            date: "2 JAN 1900".to_string(),
+            ..PlaceEventDraft::default()
+        })?;
+        assert!(matches!(app.take_changes(), Changes { rows: true, .. }));
+
+        app.save_fact_type(&FactTypeDraft {
+            label: "Heirloom".to_string(),
+            category: "Other".to_string(),
+            gedcom_tag: "_HEIR".to_string(),
+            ..FactTypeDraft::default()
+        })?;
+        assert!(matches!(app.take_changes(), Changes { rows: true, .. }));
+
+        app.save_repository(&RepositoryDraft {
+            name: "Archive".to_string(),
+            ..RepositoryDraft::default()
+        })?;
+        assert!(matches!(app.take_changes(), Changes { rows: true, .. }));
+
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&db);
+        Ok(())
     }
 
     #[test]
