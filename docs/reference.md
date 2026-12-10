@@ -1105,10 +1105,12 @@ released, and its number input commits only on Enter or when focus moves
 away (Escape cancels) — so neither dragging nor typing makes the
 interface jump (one disk write per commit instead of one per drag frame).
 `src/config.rs` creates
-the file on first launch, rewrites it when missing or corrupt, resets
-insane font sizes to the 14pt baseline, and writes atomically through a
-temporary file plus rename. Read/write failures fall back to in-memory
-defaults — a read-only filesystem only surfaces a status-bar message and
-never crashes the app. The stored config is loaded when the window starts
-and applied before the first frame paints, so preferences survive
-restarts without any manual step.
+the file on first launch, resets insane font sizes to the 14pt baseline,
+and writes atomically through a temporary file plus rename. A corrupt or
+invalid-UTF-8 file is renamed to `config.toml.corrupt-<timestamp>` before
+defaults are written, and the status bar reports the backup path; if the
+rename fails the original file is left untouched. Read/write failures fall
+back to in-memory defaults — a read-only filesystem only surfaces a
+status-bar message and never crashes the app. The stored config is loaded
+when the window starts and applied before the first frame paints, so
+preferences survive restarts without any manual step.
