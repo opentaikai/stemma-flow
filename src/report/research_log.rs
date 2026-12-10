@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::db::tasks::{TaskStatus, TaskSummary};
 use crate::i18n::{tr, tr_args};
+use crate::report::html::escape_html;
 
 /// Everything needed to render one research-log report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,22 +210,6 @@ fn priority_label(priority: Option<i64>) -> &'static str {
         Some(3) => "research_report.priority_high",
         _ => "research_report.priority_urgent",
     })
-}
-
-/// Escapes text for use in HTML element content and attribute values.
-pub fn escape_html(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            _ => escaped.push(character),
-        }
-    }
-    escaped
 }
 
 const CSS: &str = r#"
