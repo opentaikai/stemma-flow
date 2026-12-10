@@ -1,6 +1,7 @@
 //! Persistent user preferences stored in the OS configuration directory.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -78,13 +79,75 @@ impl Default for AppConfig {
     }
 }
 
+/// A loaded configuration plus a non-fatal warning when the file was repaired.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedConfig {
+    pub config: AppConfig,
+    pub warning: Option<ConfigWarning>,
+}
+
+/// Why the configuration file could not be used as-is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfigWarning {
+    /// The file was corrupt; the original was moved to `backup`.
+    Corrupt {
+        backup: PathBuf,
+        write_error: Option<String>,
+    },
+    /// The file was corrupt but could not be moved aside; it was not overwritten.
+    CorruptBackupFailed { error: String },
+    /// The file could not be read for a reason other than corruption.
+    ReadFailed { error: String },
+    /// The file was missing and the defaults could not be written.
+    DefaultWriteFailed { error: String },
+}
+
+impl ConfigWarning {
+    /// User-facing text, localized with the active UI language.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Corrupt {
+                backup,
+                write_error,
+            } => {
+                let path = backup.display().to_string();
+                match write_error {
+                    Some(error) => crate::i18n::tr_args(
+                        "status.config_corrupt_write_failed",
+                        &[("path", path), ("error", error.clone())],
+                    ),
+                    None => crate::i18n::tr_args("status.config_corrupt", &[("path", path)]),
+                }
+            }
+            Self::CorruptBackupFailed { error } => {
+                crate::i18n::tr_args("status.config_backup_failed", &[("error", error.clone())])
+            }
+            Self::ReadFailed { error } => {
+                crate::i18n::tr_args("status.config_read_failed", &[("error", error.clone())])
+            }
+            Self::DefaultWriteFailed { error } => {
+                crate::i18n::tr_args("status.config_write_failed", &[("error", error.clone())])
+            }
+        }
+    }
+}
+
 impl AppConfig {
     /// Reads `config.toml` from the OS config directory, falling back to
-    /// defaults (and a best-effort rewrite) when it is missing or corrupt.
+    /// defaults when it is missing or corrupt.
     pub fn load() -> AppConfig {
+        Self::load_with_warning().config
+    }
+
+    /// Like [`Self::load`], but reports how a corrupt or unreadable file was
+    /// handled so the caller can surface it.
+    pub fn load_with_warning() -> LoadedConfig {
         match config_path() {
-            Some(path) => Self::load_from(&path),
-            None => AppConfig::default(),
+            Some(path) => Self::load_from_with_warning(&path),
+            None => LoadedConfig {
+                config: AppConfig::default(),
+                warning: None,
+            },
         }
     }
 
@@ -97,16 +160,63 @@ impl AppConfig {
         }
     }
 
+    #[cfg(test)]
     fn load_from(path: &Path) -> AppConfig {
-        let mut config = match fs::read_to_string(path) {
+        Self::load_from_with_warning(path).config
+    }
+
+    fn load_from_with_warning(path: &Path) -> LoadedConfig {
+        match fs::read_to_string(path) {
             Ok(text) => match toml::from_str::<AppConfig>(&text) {
-                Ok(config) => config,
-                Err(_) => rewrite_default(path),
+                Ok(mut config) => {
+                    config.sanitize();
+                    LoadedConfig {
+                        config,
+                        warning: None,
+                    }
+                }
+                Err(error) => Self::repair_corrupt(path, error.to_string()),
             },
-            Err(_) => rewrite_default(path),
-        };
-        config.sanitize();
-        config
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let config = AppConfig::default();
+                let warning = config
+                    .save_to(path)
+                    .err()
+                    .map(|error| ConfigWarning::DefaultWriteFailed { error });
+                LoadedConfig { config, warning }
+            }
+            Err(error) if error.kind() == ErrorKind::InvalidData => {
+                Self::repair_corrupt(path, error.to_string())
+            }
+            Err(error) => LoadedConfig {
+                config: AppConfig::default(),
+                warning: Some(ConfigWarning::ReadFailed {
+                    error: error.to_string(),
+                }),
+            },
+        }
+    }
+
+    fn repair_corrupt(path: &Path, error: String) -> LoadedConfig {
+        let config = AppConfig::default();
+        match backup_corrupt(path) {
+            Ok(backup) => {
+                let write_error = config.save_to(path).err();
+                LoadedConfig {
+                    config,
+                    warning: Some(ConfigWarning::Corrupt {
+                        backup,
+                        write_error,
+                    }),
+                }
+            }
+            Err(backup_error) => LoadedConfig {
+                config,
+                warning: Some(ConfigWarning::CorruptBackupFailed {
+                    error: format!("{error}; backup failed: {backup_error}"),
+                }),
+            },
+        }
     }
 
     fn save_to(&self, path: &Path) -> Result<(), String> {
@@ -183,12 +293,25 @@ fn config_path() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("stemma-flow").join("config.toml"))
 }
 
-/// Best-effort creation/repair of the config file; I/O failures are not
-/// fatal, the app just runs on in-memory defaults.
-fn rewrite_default(path: &Path) -> AppConfig {
-    let config = AppConfig::default();
-    let _ = config.save_to(path);
-    config
+/// Moves a corrupt config aside so the defaults can be written without
+/// destroying the user's file. Uses a timestamp plus a counter for uniqueness.
+fn backup_corrupt(path: &Path) -> Result<PathBuf, String> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    for attempt in 0..100 {
+        let mut candidate = path.as_os_str().to_owned();
+        if attempt == 0 {
+            candidate.push(format!(".corrupt-{stamp}"));
+        } else {
+            candidate.push(format!(".corrupt-{stamp}-{attempt}"));
+        }
+        let candidate = PathBuf::from(candidate);
+        if candidate.exists() {
+            continue;
+        }
+        fs::rename(path, &candidate).map_err(|error| error.to_string())?;
+        return Ok(candidate);
+    }
+    Err("could not find a free backup name".to_string())
 }
 
 #[cfg(test)]
@@ -246,9 +369,10 @@ mod tests {
         let dir = temp_dir("missing");
         let path = dir.join("nested").join("config.toml");
 
-        let loaded = AppConfig::load_from(&path);
+        let loaded = AppConfig::load_from_with_warning(&path);
 
-        assert_eq!(loaded, AppConfig::default());
+        assert_eq!(loaded.config, AppConfig::default());
+        assert!(loaded.warning.is_none());
         assert!(path.is_file(), "the file was written");
         let saved: AppConfig =
             toml::from_str(&fs::read_to_string(&path).expect("read")).expect("parse");
@@ -258,19 +382,86 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_file_falls_back_to_defaults() {
+    fn corrupt_file_is_backed_up_before_restoring_defaults() {
         let dir = temp_dir("corrupt");
         let path = dir.join("config.toml");
-        fs::write(&path, "theme = [not valid toml").expect("write");
+        let broken = "theme = [not valid toml";
+        fs::write(&path, broken).expect("write");
 
-        let loaded = AppConfig::load_from(&path);
+        let loaded = AppConfig::load_from_with_warning(&path);
 
-        assert_eq!(loaded, AppConfig::default());
+        assert_eq!(loaded.config, AppConfig::default());
+        let backup = match loaded.warning {
+            Some(ConfigWarning::Corrupt {
+                backup,
+                write_error,
+            }) => {
+                assert!(write_error.is_none());
+                backup
+            }
+            other => panic!("unexpected warning: {other:?}"),
+        };
+        assert!(backup.is_file(), "the corrupt file was moved aside");
+        assert_eq!(fs::read_to_string(&backup).expect("backup"), broken);
         let rewritten: AppConfig =
             toml::from_str(&fs::read_to_string(&path).expect("read")).expect("parse");
-        assert_eq!(rewritten, AppConfig::default(), "repaired in place");
+        assert_eq!(rewritten, AppConfig::default(), "defaults restored");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_utf8_config_is_backed_up() {
+        let dir = temp_dir("invalid-utf8");
+        let path = dir.join("config.toml");
+        let bytes = [0xff, 0xfe, 0x00];
+        fs::write(&path, bytes).expect("write");
+
+        let loaded = AppConfig::load_from_with_warning(&path);
+
+        assert_eq!(loaded.config, AppConfig::default());
+        let backup = match loaded.warning {
+            Some(ConfigWarning::Corrupt { backup, .. }) => backup,
+            other => panic!("unexpected warning: {other:?}"),
+        };
+        assert_eq!(fs::read(&backup).expect("backup"), bytes);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_config_is_not_overwritten() {
+        let dir = temp_dir("unreadable");
+        let path = dir.join("config.toml");
+        fs::create_dir(&path).expect("directory");
+
+        let loaded = AppConfig::load_from_with_warning(&path);
+
+        assert_eq!(loaded.config, AppConfig::default());
+        assert!(matches!(
+            loaded.warning,
+            Some(ConfigWarning::ReadFailed { .. })
+        ));
+        assert!(path.is_dir(), "the path is left untouched");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn warnings_render_with_the_backup_path() {
+        let backup = PathBuf::from("/tmp/config.toml.corrupt-20261210");
+        let warning = ConfigWarning::Corrupt {
+            backup: backup.clone(),
+            write_error: None,
+        };
+        let text = crate::i18n::with_language("en", || warning.message());
+        assert!(text.contains(&backup.display().to_string()), "{text}");
+
+        let failed = ConfigWarning::CorruptBackupFailed {
+            error: "permission denied".to_string(),
+        };
+        let text = crate::i18n::with_language("en", || failed.message());
+        assert!(text.contains("permission denied"), "{text}");
     }
 
     #[test]

@@ -142,6 +142,7 @@ impl TreeWindow {
         let recent = storage
             .and_then(|storage| eframe::get_value::<Vec<PathBuf>>(storage, RECENT_TREES_KEY))
             .unwrap_or_default();
+        let config_load = AppConfig::load_with_warning();
         let mut window = Self {
             app,
             canvas: canvas_state::CanvasState::default(),
@@ -182,7 +183,7 @@ impl TreeWindow {
             repositories: repositories::RepositoriesState::default(),
             session: tree_session::TreeSession::default(),
             inspector: inspector_state::InspectorState::default(),
-            config: AppConfig::load(),
+            config: config_load.config,
             show_settings: false,
             show_about: false,
             file_prompt: file_prompt::FilePrompt::default(),
@@ -193,6 +194,9 @@ impl TreeWindow {
             show_import_report: false,
         };
         i18n::set_language(&window.config.language);
+        if let Some(warning) = config_load.warning {
+            window.app.set_status(UiStatus::Error(warning.message()));
+        }
         window
             .app
             .set_print_profiles(window.config.print_profiles.clone());
