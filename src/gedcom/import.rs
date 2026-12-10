@@ -1984,6 +1984,19 @@ struct PendingCitation {
     data_text: Option<String>,
 }
 
+/// The citation fields shared by inline sources and deferred SOUR pointers.
+struct CitationDraft<'a> {
+    page: Option<&'a str>,
+    quality: Option<&'a str>,
+    notes: &'a [String],
+    media: &'a [String],
+    tasks: &'a [String],
+    media_type: Option<&'a str>,
+    data_date: Option<&'a str>,
+    data_text: Option<&'a str>,
+    event_id: Option<&'a str>,
+}
+
 /// An `ASSO @X@` pointer waiting for its event association target.
 struct PendingEventAssociation {
     event_id: String,
@@ -2282,22 +2295,19 @@ impl<'conn> ImportSession<'conn> {
     ) -> Result<(), GedcomError> {
         // Materialise SOUR records as sources, then attach the pending citations.
         // Insertion follows document order so repeated exports stay deterministic.
-        let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(self.sour_order.len());
-        for xref in &self.sour_order {
-            let Some(source) = self.sour_meta.get(xref.as_str()) else {
+        let sour_order = std::mem::take(&mut self.sour_order);
+        let sour_meta = std::mem::take(&mut self.sour_meta);
+        let mut source_ids: HashMap<&str, String> = HashMap::with_capacity(sour_order.len());
+        for xref in &sour_order {
+            let Some(source) = sour_meta.get(xref.as_str()) else {
                 continue;
             };
             let source_id = insert_source(&self.tx, source, &self.repo_ids, &mut self.report)?;
-            collect_media(
-                &self.tx,
+            self.collect_media(
                 &source.media,
                 MediaOwner::Source(source_id.clone()),
-                &self.media_ids,
-                &mut self.pending_media,
-                &mut self.pending_task_links,
                 base_dir,
                 tree_base,
-                &mut self.report,
             )?;
             collect_task_refs(
                 &source.tasks,
@@ -2306,24 +2316,22 @@ impl<'conn> ImportSession<'conn> {
             );
             source_ids.insert(xref.as_str(), source_id);
         }
-        for citation in &self.pending_citations {
+        let pending_citations = std::mem::take(&mut self.pending_citations);
+        for citation in &pending_citations {
             match source_ids.get(citation.xref.as_str()) {
-                Some(source_id) => insert_citation(
-                    &self.tx,
+                Some(source_id) => self.insert_citation(
                     source_id,
-                    citation.page.as_deref(),
-                    citation.quality.as_deref(),
-                    &citation.notes,
-                    &citation.media,
-                    &citation.tasks,
-                    citation.media_type.as_deref(),
-                    citation.data_date.as_deref(),
-                    citation.data_text.as_deref(),
-                    Some(&citation.event_id),
-                    &mut self.pending_shared_notes,
-                    &mut self.pending_media,
-                    &mut self.pending_task_links,
-                    &mut self.report,
+                    &CitationDraft {
+                        page: citation.page.as_deref(),
+                        quality: citation.quality.as_deref(),
+                        notes: &citation.notes,
+                        media: &citation.media,
+                        tasks: &citation.tasks,
+                        media_type: citation.media_type.as_deref(),
+                        data_date: citation.data_date.as_deref(),
+                        data_text: citation.data_text.as_deref(),
+                        event_id: Some(&citation.event_id),
+                    },
                 )?,
                 None => self
                     .report
@@ -2555,16 +2563,11 @@ impl<'conn> ImportSession<'conn> {
             &indi.notes,
             &mut self.pending_shared_notes,
         )?;
-        collect_media(
-            &self.tx,
+        self.collect_media(
             &indi.media,
             MediaOwner::Person(id.clone()),
-            &self.media_ids,
-            &mut self.pending_media,
-            &mut self.pending_task_links,
             base_dir,
             tree_base,
-            &mut self.report,
         )?;
         collect_task_refs(
             &indi.tasks,
@@ -2600,15 +2603,7 @@ impl<'conn> ImportSession<'conn> {
             )?;
         }
         for event in &indi.events {
-            let event_id = insert_event(
-                &self.tx,
-                event,
-                Some(&id),
-                None,
-                &mut self.pending_shared_notes,
-                &mut self.report,
-                &mut self.place_cache,
-            )?;
+            let event_id = self.insert_event(event, Some(&id), None)?;
             for association in &event.associations {
                 self.pending_event_associations
                     .push(PendingEventAssociation {
@@ -2617,16 +2612,11 @@ impl<'conn> ImportSession<'conn> {
                         relationship: association.relationship.clone(),
                     });
             }
-            collect_media(
-                &self.tx,
+            self.collect_media(
                 &event.media,
                 MediaOwner::Event(event_id.clone()),
-                &self.media_ids,
-                &mut self.pending_media,
-                &mut self.pending_task_links,
                 base_dir,
                 tree_base,
-                &mut self.report,
             )?;
             collect_task_refs(
                 &event.tasks,
@@ -2634,17 +2624,7 @@ impl<'conn> ImportSession<'conn> {
                 &mut self.pending_task_links,
             );
             collect_participants(event, &event_id, &mut self.pending_participants);
-            collect_source_refs(
-                &self.tx,
-                event,
-                &event_id,
-                &mut self.report,
-                &mut self.pending_citations,
-                &mut self.inline_sources,
-                &mut self.pending_shared_notes,
-                &mut self.pending_media,
-                &mut self.pending_task_links,
-            )?;
+            self.collect_source_refs(event, &event_id)?;
         }
         self.id_map.insert(indi.xref.clone(), id.clone());
         self.person_links.push(PersonLinks {
@@ -2679,16 +2659,11 @@ impl<'conn> ImportSession<'conn> {
             &fam.notes,
             &mut self.pending_shared_notes,
         )?;
-        collect_media(
-            &self.tx,
+        self.collect_media(
             &fam.media,
             MediaOwner::Family(id.clone()),
-            &self.media_ids,
-            &mut self.pending_media,
-            &mut self.pending_task_links,
             base_dir,
             tree_base,
-            &mut self.report,
         )?;
         collect_task_refs(
             &fam.tasks,
@@ -2697,15 +2672,7 @@ impl<'conn> ImportSession<'conn> {
         );
         self.report.families += 1;
         for event in &fam.events {
-            let event_id = insert_event(
-                &self.tx,
-                event,
-                None,
-                Some(&id),
-                &mut self.pending_shared_notes,
-                &mut self.report,
-                &mut self.place_cache,
-            )?;
+            let event_id = self.insert_event(event, None, Some(&id))?;
             for association in &event.associations {
                 self.pending_event_associations
                     .push(PendingEventAssociation {
@@ -2714,16 +2681,11 @@ impl<'conn> ImportSession<'conn> {
                         relationship: association.relationship.clone(),
                     });
             }
-            collect_media(
-                &self.tx,
+            self.collect_media(
                 &event.media,
                 MediaOwner::Event(event_id.clone()),
-                &self.media_ids,
-                &mut self.pending_media,
-                &mut self.pending_task_links,
                 base_dir,
                 tree_base,
-                &mut self.report,
             )?;
             collect_task_refs(
                 &event.tasks,
@@ -2731,17 +2693,7 @@ impl<'conn> ImportSession<'conn> {
                 &mut self.pending_task_links,
             );
             collect_participants(event, &event_id, &mut self.pending_participants);
-            collect_source_refs(
-                &self.tx,
-                event,
-                &event_id,
-                &mut self.report,
-                &mut self.pending_citations,
-                &mut self.inline_sources,
-                &mut self.pending_shared_notes,
-                &mut self.pending_media,
-                &mut self.pending_task_links,
-            )?;
+            self.collect_source_refs(event, &event_id)?;
         }
         self.id_map.insert(fam.xref.clone(), id.clone());
         self.family_links.push(FamilyLinks {
@@ -3019,118 +2971,93 @@ fn collect_participants(
     }
 }
 
-/// Persists inline source texts immediately and queues `@X@` pointers for the
-/// SOUR resolution pass.
-#[allow(clippy::too_many_arguments)]
-fn collect_source_refs(
-    conn: &Connection,
-    event: &ParsedEvent,
-    event_id: &str,
-    report: &mut ImportReport,
-    pending: &mut Vec<PendingCitation>,
-    inline_sources: &mut HashMap<String, String>,
-    pending_shared_notes: &mut Vec<(String, String)>,
-    pending_media: &mut Vec<PendingMedia>,
-    pending_task_links: &mut Vec<PendingTaskLink>,
-) -> rusqlite::Result<()> {
-    for source in &event.source_refs {
-        if let Some(xref) = &source.xref {
-            pending.push(PendingCitation {
-                event_id: event_id.to_string(),
+impl ImportSession<'_> {
+    /// Persists inline source texts immediately and queues `@X@` pointers for
+    /// the SOUR resolution pass.
+    fn collect_source_refs(&mut self, event: &ParsedEvent, event_id: &str) -> rusqlite::Result<()> {
+        for source in &event.source_refs {
+            if let Some(xref) = &source.xref {
+                self.pending_citations.push(PendingCitation {
+                    event_id: event_id.to_string(),
+                    xref: xref.clone(),
+                    page: source.page.clone(),
+                    quality: source.quality.clone(),
+                    notes: source.notes.clone(),
+                    media: source.media.clone(),
+                    tasks: source.tasks.clone(),
+                    media_type: source.media_type.clone(),
+                    data_date: source.data_date.clone(),
+                    data_text: source.data_text.clone(),
+                });
+            } else if let Some(title) = &source.text {
+                let source_id = insert_inline_source(&self.tx, &mut self.inline_sources, title)?;
+                self.insert_citation(
+                    &source_id,
+                    &CitationDraft {
+                        page: source.page.as_deref(),
+                        quality: source.quality.as_deref(),
+                        notes: &source.notes,
+                        media: &source.media,
+                        tasks: &source.tasks,
+                        media_type: source.media_type.as_deref(),
+                        data_date: source.data_date.as_deref(),
+                        data_text: source.data_text.as_deref(),
+                        event_id: Some(event_id),
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn insert_citation(
+        &mut self,
+        source_id: &str,
+        draft: &CitationDraft<'_>,
+    ) -> rusqlite::Result<()> {
+        let citation_id = Uuid::new_v4().to_string();
+        self.tx.execute(
+            "INSERT INTO citations (id, source_id, page_or_reference,
+                 quality_certainty, media_type, data_date, data_text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                citation_id,
+                source_id,
+                draft.page,
+                draft.quality,
+                draft.media_type,
+                draft.data_date,
+                draft.data_text
+            ],
+        )?;
+        insert_notes(
+            &self.tx,
+            "citation_id",
+            &citation_id,
+            draft.notes,
+            &mut self.pending_shared_notes,
+        )?;
+        for xref in draft.media {
+            self.pending_media.push(PendingMedia {
+                owner: MediaOwner::Citation(citation_id.clone()),
                 xref: xref.clone(),
-                page: source.page.clone(),
-                quality: source.quality.clone(),
-                notes: source.notes.clone(),
-                media: source.media.clone(),
-                tasks: source.tasks.clone(),
-                media_type: source.media_type.clone(),
-                data_date: source.data_date.clone(),
-                data_text: source.data_text.clone(),
             });
-        } else if let Some(title) = &source.text {
-            let source_id = insert_inline_source(conn, inline_sources, title)?;
-            insert_citation(
-                conn,
-                &source_id,
-                source.page.as_deref(),
-                source.quality.as_deref(),
-                &source.notes,
-                &source.media,
-                &source.tasks,
-                source.media_type.as_deref(),
-                source.data_date.as_deref(),
-                source.data_text.as_deref(),
-                Some(event_id),
-                pending_shared_notes,
-                pending_media,
-                pending_task_links,
-                report,
+        }
+        for xref in draft.tasks {
+            self.pending_task_links.push(PendingTaskLink {
+                owner: TaskOwner::Citation(citation_id.clone()),
+                xref: xref.clone(),
+            });
+        }
+        if let Some(event_id) = draft.event_id {
+            self.tx.execute(
+                "INSERT INTO citation_links (citation_id, event_id) VALUES (?1, ?2)",
+                params![citation_id, event_id],
             )?;
         }
+        self.report.citations += 1;
+        Ok(())
     }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn insert_citation(
-    conn: &Connection,
-    source_id: &str,
-    page_or_reference: Option<&str>,
-    quality: Option<&str>,
-    notes: &[String],
-    media: &[String],
-    tasks: &[String],
-    media_type: Option<&str>,
-    data_date: Option<&str>,
-    data_text: Option<&str>,
-    event_id: Option<&str>,
-    pending_shared_notes: &mut Vec<(String, String)>,
-    pending_media: &mut Vec<PendingMedia>,
-    pending_task_links: &mut Vec<PendingTaskLink>,
-    report: &mut ImportReport,
-) -> rusqlite::Result<()> {
-    let citation_id = Uuid::new_v4().to_string();
-    conn.execute(
-        "INSERT INTO citations (id, source_id, page_or_reference,
-             quality_certainty, media_type, data_date, data_text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            citation_id,
-            source_id,
-            page_or_reference,
-            quality,
-            media_type,
-            data_date,
-            data_text
-        ],
-    )?;
-    insert_notes(
-        conn,
-        "citation_id",
-        &citation_id,
-        notes,
-        pending_shared_notes,
-    )?;
-    for xref in media {
-        pending_media.push(PendingMedia {
-            owner: MediaOwner::Citation(citation_id.clone()),
-            xref: xref.clone(),
-        });
-    }
-    for xref in tasks {
-        pending_task_links.push(PendingTaskLink {
-            owner: TaskOwner::Citation(citation_id.clone()),
-            xref: xref.clone(),
-        });
-    }
-    if let Some(event_id) = event_id {
-        conn.execute(
-            "INSERT INTO citation_links (citation_id, event_id) VALUES (?1, ?2)",
-            params![citation_id, event_id],
-        )?;
-    }
-    report.citations += 1;
-    Ok(())
 }
 
 fn insert_source(
@@ -3195,41 +3122,46 @@ fn insert_inline_source(
     Ok(id)
 }
 
-fn insert_event(
-    conn: &Connection,
-    event: &ParsedEvent,
-    person_id: Option<&str>,
-    family_id: Option<&str>,
-    pending_shared_notes: &mut Vec<(String, String)>,
-    report: &mut ImportReport,
-    places: &mut HashMap<String, String>,
-) -> rusqlite::Result<String> {
-    let id = Uuid::new_v4().to_string();
-    let place_id = resolve_place(
-        conn,
-        places,
-        event.place.as_deref(),
-        event.latitude,
-        event.longitude,
-    )?;
-    conn.execute(
-        "INSERT INTO events
-         (id, event_type, date, place_id, person_id, family_id, description, private)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            id,
-            event.event_type,
-            event.date,
-            place_id,
-            person_id,
-            family_id,
-            event.description,
-            event.private as i64
-        ],
-    )?;
-    insert_notes(conn, "event_id", &id, &event.notes, pending_shared_notes)?;
-    report.events += 1;
-    Ok(id)
+impl ImportSession<'_> {
+    fn insert_event(
+        &mut self,
+        event: &ParsedEvent,
+        person_id: Option<&str>,
+        family_id: Option<&str>,
+    ) -> rusqlite::Result<String> {
+        let id = Uuid::new_v4().to_string();
+        let place_id = resolve_place(
+            &self.tx,
+            &mut self.place_cache,
+            event.place.as_deref(),
+            event.latitude,
+            event.longitude,
+        )?;
+        self.tx.execute(
+            "INSERT INTO events
+             (id, event_type, date, place_id, person_id, family_id, description, private)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                id,
+                event.event_type,
+                event.date,
+                place_id,
+                person_id,
+                family_id,
+                event.description,
+                event.private as i64
+            ],
+        )?;
+        insert_notes(
+            &self.tx,
+            "event_id",
+            &id,
+            &event.notes,
+            &mut self.pending_shared_notes,
+        )?;
+        self.report.events += 1;
+        Ok(id)
+    }
 }
 
 fn collect_task_refs(refs: &[String], owner: TaskOwner, pending: &mut Vec<PendingTaskLink>) {
@@ -3295,39 +3227,37 @@ fn link_media(conn: &Connection, media_id: &str, owner: &MediaOwner) -> rusqlite
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn collect_media(
-    conn: &Connection,
-    media: &[ParsedMediaRef],
-    owner: MediaOwner,
-    ids: &HashMap<String, Vec<String>>,
-    pending: &mut Vec<PendingMedia>,
-    pending_tasks: &mut Vec<PendingTaskLink>,
-    base_dir: Option<&Path>,
-    tree_base: Option<&Path>,
-    report: &mut ImportReport,
-) -> rusqlite::Result<()> {
-    let _ = ids;
-    for reference in media {
-        match reference {
-            ParsedMediaRef::Pointer(xref) => pending.push(PendingMedia {
-                owner: owner.clone(),
-                xref: xref.clone(),
-            }),
-            ParsedMediaRef::Inline(media) => {
-                if let Some(media_id) = insert_media(conn, media, base_dir, tree_base, report)? {
-                    link_media(conn, &media_id, &owner)?;
-                    for xref in &media.tasks {
-                        pending_tasks.push(PendingTaskLink {
-                            owner: TaskOwner::Media(media_id.clone()),
-                            xref: xref.clone(),
-                        });
+impl ImportSession<'_> {
+    fn collect_media(
+        &mut self,
+        media: &[ParsedMediaRef],
+        owner: MediaOwner,
+        base_dir: Option<&Path>,
+        tree_base: Option<&Path>,
+    ) -> rusqlite::Result<()> {
+        for reference in media {
+            match reference {
+                ParsedMediaRef::Pointer(xref) => self.pending_media.push(PendingMedia {
+                    owner: owner.clone(),
+                    xref: xref.clone(),
+                }),
+                ParsedMediaRef::Inline(media) => {
+                    if let Some(media_id) =
+                        insert_media(&self.tx, media, base_dir, tree_base, &mut self.report)?
+                    {
+                        link_media(&self.tx, &media_id, &owner)?;
+                        for xref in &media.tasks {
+                            self.pending_task_links.push(PendingTaskLink {
+                                owner: TaskOwner::Media(media_id.clone()),
+                                xref: xref.clone(),
+                            });
+                        }
                     }
                 }
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Inserts ordered notes for one owner.
