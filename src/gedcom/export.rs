@@ -262,125 +262,127 @@ fn format_hemisphere(value: f64, positive: char, negative: char) -> String {
     format!("{hemisphere}{}", value.abs())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_event(
-    out: &mut String,
-    event: &EventRow,
-    facts: &FactLookup,
-    citations: &CitationsByEvent<'_>,
-    source_xrefs: &HashMap<&str, String>,
-    participants: &HashMap<&str, Vec<(&str, &str)>>,
-    notes: &HashMap<String, Vec<String>>,
-    citation_notes: &HashMap<String, Vec<String>>,
-    media: &HashMap<&str, Vec<&str>>,
-    citation_media: &HashMap<&str, Vec<&str>>,
-    event_associations: &HashMap<&str, Vec<(&str, &str)>>,
-    tasks: &HashMap<&str, Vec<&str>>,
-    citation_tasks: &HashMap<&str, Vec<&str>>,
+struct EventWriter<'a, 'b> {
+    facts: &'a FactLookup,
+    citations: &'a CitationsByEvent<'b>,
+    source_xrefs: &'a HashMap<&'b str, String>,
+    participants: &'a HashMap<&'b str, Vec<(&'b str, &'b str)>>,
+    notes: &'a HashMap<String, Vec<String>>,
+    citation_notes: &'a HashMap<String, Vec<String>>,
+    media: &'a HashMap<&'b str, Vec<&'b str>>,
+    citation_media: &'a HashMap<&'b str, Vec<&'b str>>,
+    event_associations: &'a HashMap<&'b str, Vec<(&'b str, &'b str)>>,
+    tasks: &'a HashMap<&'b str, Vec<&'b str>>,
+    citation_tasks: &'a HashMap<&'b str, Vec<&'b str>>,
     write_markers: bool,
-) {
-    let tag = facts
-        .tag_for(&event.event_type)
-        .unwrap_or(&event.event_type);
-    match event
-        .description
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(value) => {
-            let _ = writeln!(out, "1 {tag} {value}");
-        }
-        None => {
-            let _ = writeln!(out, "1 {tag}");
-        }
-    }
-    if let Some(date) = &event.date
-        && let Some(payload) = date_payload(date)
-    {
-        let _ = writeln!(out, "2 DATE {payload}");
-    }
-    if let Some(place) = &event.place {
-        let _ = writeln!(out, "2 PLAC {place}");
-        if event.latitude.is_some() || event.longitude.is_some() {
-            out.push_str("3 MAP\n");
-            if let Some(latitude) = event.latitude {
-                let _ = writeln!(out, "4 LATI {}", format_latitude(latitude));
+}
+
+impl EventWriter<'_, '_> {
+    fn push_event(&self, out: &mut String, event: &EventRow) {
+        let tag = self
+            .facts
+            .tag_for(&event.event_type)
+            .unwrap_or(&event.event_type);
+        match event
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(value) => {
+                let _ = writeln!(out, "1 {tag} {value}");
             }
-            if let Some(longitude) = event.longitude {
-                let _ = writeln!(out, "4 LONG {}", format_longitude(longitude));
+            None => {
+                let _ = writeln!(out, "1 {tag}");
             }
         }
-    }
-    if let Some(cited) = citations.get(event.id.as_str()) {
-        for citation in cited {
-            let Some(xref) = source_xrefs.get(citation.source_id.as_str()) else {
-                continue;
-            };
-            let _ = writeln!(out, "2 SOUR {xref}");
-            if let Some(page) = &citation.page_or_reference {
-                let _ = writeln!(out, "3 PAGE {page}");
-            }
-            if let Some(quality) = &citation.quality {
-                let _ = writeln!(out, "3 QUAY {quality}");
-            }
-            if let Some(citation_notes) = citation_notes.get(&citation.id) {
-                for note in citation_notes {
-                    push_text(out, 3, "NOTE", note);
+        if let Some(date) = &event.date
+            && let Some(payload) = date_payload(date)
+        {
+            let _ = writeln!(out, "2 DATE {payload}");
+        }
+        if let Some(place) = &event.place {
+            let _ = writeln!(out, "2 PLAC {place}");
+            if event.latitude.is_some() || event.longitude.is_some() {
+                out.push_str("3 MAP\n");
+                if let Some(latitude) = event.latitude {
+                    let _ = writeln!(out, "4 LATI {}", format_latitude(latitude));
                 }
-            }
-            if let Some(media) = citation_media.get(citation.id.as_str()) {
-                for xref in media {
-                    let _ = writeln!(out, "3 OBJE {xref}");
-                }
-            }
-            if let Some(tasks) = citation_tasks.get(citation.id.as_str()) {
-                for xref in tasks {
-                    let _ = writeln!(out, "3 _TASK {xref}");
-                }
-            }
-            if let Some(media) = &citation.media_type {
-                let _ = writeln!(out, "3 MEDI {media}");
-            }
-            if citation.data_date.is_some() || citation.data_text.is_some() {
-                out.push_str("3 DATA\n");
-                if let Some(date) = &citation.data_date {
-                    let _ = writeln!(out, "4 DATE {date}");
-                }
-                if let Some(text) = &citation.data_text {
-                    push_text(out, 4, "TEXT", text);
+                if let Some(longitude) = event.longitude {
+                    let _ = writeln!(out, "4 LONG {}", format_longitude(longitude));
                 }
             }
         }
-    }
-    if let Some(event_notes) = notes.get(&event.id) {
-        for note in event_notes {
-            push_text(out, 2, "NOTE", note);
+        if let Some(cited) = self.citations.get(event.id.as_str()) {
+            for citation in cited {
+                let Some(xref) = self.source_xrefs.get(citation.source_id.as_str()) else {
+                    continue;
+                };
+                let _ = writeln!(out, "2 SOUR {xref}");
+                if let Some(page) = &citation.page_or_reference {
+                    let _ = writeln!(out, "3 PAGE {page}");
+                }
+                if let Some(quality) = &citation.quality {
+                    let _ = writeln!(out, "3 QUAY {quality}");
+                }
+                if let Some(citation_notes) = self.citation_notes.get(&citation.id) {
+                    for note in citation_notes {
+                        push_text(out, 3, "NOTE", note);
+                    }
+                }
+                if let Some(media) = self.citation_media.get(citation.id.as_str()) {
+                    for xref in media {
+                        let _ = writeln!(out, "3 OBJE {xref}");
+                    }
+                }
+                if let Some(tasks) = self.citation_tasks.get(citation.id.as_str()) {
+                    for xref in tasks {
+                        let _ = writeln!(out, "3 _TASK {xref}");
+                    }
+                }
+                if let Some(media) = &citation.media_type {
+                    let _ = writeln!(out, "3 MEDI {media}");
+                }
+                if citation.data_date.is_some() || citation.data_text.is_some() {
+                    out.push_str("3 DATA\n");
+                    if let Some(date) = &citation.data_date {
+                        let _ = writeln!(out, "4 DATE {date}");
+                    }
+                    if let Some(text) = &citation.data_text {
+                        push_text(out, 4, "TEXT", text);
+                    }
+                }
+            }
         }
-    }
-    if let Some(media) = media.get(event.id.as_str()) {
-        for xref in media {
-            let _ = writeln!(out, "2 OBJE {xref}");
+        if let Some(event_notes) = self.notes.get(&event.id) {
+            for note in event_notes {
+                push_text(out, 2, "NOTE", note);
+            }
         }
-    }
-    if let Some(associations) = event_associations.get(event.id.as_str()) {
-        for (xref, relationship) in associations {
-            let _ = writeln!(out, "2 ASSO {xref}");
-            push_text(out, 3, "RELA", relationship);
+        if let Some(media) = self.media.get(event.id.as_str()) {
+            for xref in media {
+                let _ = writeln!(out, "2 OBJE {xref}");
+            }
         }
-    }
-    if let Some(tasks) = tasks.get(event.id.as_str()) {
-        for xref in tasks {
-            let _ = writeln!(out, "2 _TASK {xref}");
+        if let Some(associations) = self.event_associations.get(event.id.as_str()) {
+            for (xref, relationship) in associations {
+                let _ = writeln!(out, "2 ASSO {xref}");
+                push_text(out, 3, "RELA", relationship);
+            }
         }
-    }
-    if let Some(witnesses) = participants.get(event.id.as_str()) {
-        for (xref, role) in witnesses {
-            let _ = writeln!(out, "2 _WITN {xref}\n3 _ROLE {role}");
+        if let Some(tasks) = self.tasks.get(event.id.as_str()) {
+            for xref in tasks {
+                let _ = writeln!(out, "2 _TASK {xref}");
+            }
         }
-    }
-    if write_markers && event.private {
-        out.push_str("2 _PRIV Y\n");
+        if let Some(witnesses) = self.participants.get(event.id.as_str()) {
+            for (xref, role) in witnesses {
+                let _ = writeln!(out, "2 _WITN {xref}\n3 _ROLE {role}");
+            }
+        }
+        if self.write_markers && event.private {
+            out.push_str("2 _PRIV Y\n");
+        }
     }
 }
 
@@ -1137,6 +1139,20 @@ pub fn export_to_gedcom_with_bases(
                 .push(citation);
         }
     }
+    let event_writer = EventWriter {
+        facts: &facts,
+        citations: &citations_by_event,
+        source_xrefs: &source_xref,
+        participants: &participants_by_event,
+        notes: &event_notes,
+        citation_notes: &citation_notes,
+        media: &media_by_event,
+        citation_media: &media_by_citation,
+        event_associations: &event_associations_by_event,
+        tasks: &tasks_by_event,
+        citation_tasks: &tasks_by_citation,
+        write_markers: options.write_markers,
+    };
 
     // Repositories and sources precede INDI/FAM so a streaming importer can
     // resolve event pointers in a single forward pass.
@@ -1382,22 +1398,7 @@ pub fn export_to_gedcom_with_bases(
 
         if let Some(person_events) = events_by_person.get(person.id.as_str()) {
             for event in person_events {
-                push_event(
-                    &mut out,
-                    event,
-                    &facts,
-                    &citations_by_event,
-                    &source_xref,
-                    &participants_by_event,
-                    &event_notes,
-                    &citation_notes,
-                    &media_by_event,
-                    &media_by_citation,
-                    &event_associations_by_event,
-                    &tasks_by_event,
-                    &tasks_by_citation,
-                    options.write_markers,
-                );
+                event_writer.push_event(&mut out, event);
             }
         }
         if let Some(families) = famc_by_child.get(person.id.as_str()) {
@@ -1473,22 +1474,7 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(family_events) = events_by_family.get(family.id.as_str()) {
             for event in family_events {
-                push_event(
-                    &mut out,
-                    event,
-                    &facts,
-                    &citations_by_event,
-                    &source_xref,
-                    &participants_by_event,
-                    &event_notes,
-                    &citation_notes,
-                    &media_by_event,
-                    &media_by_citation,
-                    &event_associations_by_event,
-                    &tasks_by_event,
-                    &tasks_by_citation,
-                    options.write_markers,
-                );
+                event_writer.push_event(&mut out, event);
             }
         }
     }
