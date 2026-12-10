@@ -1474,7 +1474,7 @@ mod tests {
         let db_path = dir.join("tree.db");
         let mut conn = connection(&db_path);
         let details = crate::db::people::PersonDetails::new("Ada", "", "King", "", "F", None, None);
-        let id = crate::db::people::insert_person(&mut conn, &details).expect("person");
+        let id = crate::db::people::insert_person(&mut conn, details.clone()).expect("person");
         crate::db::drafts::save(&conn, &id, &details).expect("draft");
         let entry = AuditEntry {
             user_id: "Ada".to_string(),

@@ -1285,7 +1285,7 @@ fn middle_name_and_nickname_round_trip_through_export() -> Result<(), GedcomErro
         None,
         None,
     );
-    crate::db::people::insert_person(&mut conn, &profile).expect("insert succeeds");
+    crate::db::people::insert_person(&mut conn, profile).expect("insert succeeds");
 
     let ged = export_to_gedcom(&conn)?;
     assert!(ged.contains("1 NAME Михаил Андреевич /Соловьев/"), "{ged}");
@@ -1356,7 +1356,7 @@ fn import_keeps_every_indi_note() -> Result<(), GedcomError> {
 fn person_notes_round_trip_through_export() -> Result<(), GedcomError> {
     let mut conn = setup_test_db().map_err(GedcomError::Db)?;
     let profile = crate::db::people::PersonDetails::new("Ann", "", "Lee", "", "F", None, None);
-    crate::db::people::insert_person(&mut conn, &profile).expect("insert succeeds");
+    crate::db::people::insert_person(&mut conn, profile).expect("insert succeeds");
     let person_id: String = conn
         .query_row("SELECT id FROM people", [], |row| row.get(0))
         .map_err(GedcomError::Db)?;
@@ -1552,12 +1552,12 @@ fn association_export_skips_hidden_people() -> Result<(), GedcomError> {
     let mut conn = setup_test_db().map_err(GedcomError::Db)?;
     let ada = crate::db::people::insert_person(
         &mut conn,
-        &crate::db::people::PersonDetails::new("Ada", "", "King", "", "F", None, None),
+        crate::db::people::PersonDetails::new("Ada", "", "King", "", "F", None, None),
     )
     .expect("Ada inserts");
     let charles = crate::db::people::insert_person(
         &mut conn,
-        &crate::db::people::PersonDetails::new("Charles", "", "Babbage", "", "M", None, None),
+        crate::db::people::PersonDetails::new("Charles", "", "Babbage", "", "M", None, None),
     )
     .expect("Charles inserts");
     crate::db::associations::save_association(
@@ -1722,7 +1722,7 @@ fn media_export_skips_hidden_owners() -> Result<(), GedcomError> {
     let mut conn = setup_test_db().map_err(GedcomError::Db)?;
     let ada = crate::db::people::insert_person(
         &mut conn,
-        &crate::db::people::PersonDetails::new("Ada", "", "King", "", "F", None, None),
+        crate::db::people::PersonDetails::new("Ada", "", "King", "", "F", None, None),
     )
     .expect("Ada inserts");
     let media_id = crate::db::media::save_media(

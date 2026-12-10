@@ -987,7 +987,7 @@ mod tests {
 
         let details = PersonDetails::new("New", "", "Person", "", "U", None, None);
         window.inspector.pending_new_person = None;
-        window.submit_new_person(&details);
+        window.submit_new_person(details);
 
         assert_eq!(
             window.session.rows.len(),
@@ -1038,7 +1038,7 @@ mod tests {
         );
 
         let blank = window.inspector.form.to_details();
-        window.edit_person(&blank);
+        window.edit_person(blank);
         assert!(
             matches!(window.app.status(), UiStatus::Error(message) if message.contains("first or last name")),
             "an unnamed draft is rejected"
@@ -1046,7 +1046,7 @@ mod tests {
 
         window.inspector.form.given_name = "New".to_string();
         let named = window.inspector.form.to_details();
-        window.edit_person(&named);
+        window.edit_person(named);
         assert!(matches!(window.app.status(), UiStatus::Success(_)));
         let person = window
             .session
@@ -4166,7 +4166,7 @@ mod tests {
         window.sync_inspector_form();
         window.inspector.form.birth_place = "Uppsala".to_string();
         let details = window.inspector.form.to_details();
-        window.edit_person(&details);
+        window.edit_person(details);
         window.reload_places();
         assert_eq!(window.places.places.len(), 1);
         assert_eq!(window.places.places[0].event_count, 1);
@@ -4227,7 +4227,7 @@ mod tests {
         window.sync_inspector_form();
         window.inspector.form.birth_place = "Uppsala".to_string();
         let details = window.inspector.form.to_details();
-        window.edit_person(&details);
+        window.edit_person(details);
         window.reload_places();
 
         let place_id = window.places.places[0].id.clone();
@@ -4350,7 +4350,7 @@ mod tests {
             window.sync_inspector_form();
             window.inspector.form.birth_place = place.to_string();
             let details = window.inspector.form.to_details();
-            window.edit_person(&details);
+            window.edit_person(details);
         }
         window.reload_places();
         assert_eq!(window.places.places.len(), 2);
@@ -4727,7 +4727,7 @@ mod tests {
         window.inspector.form.birth = "1870".to_string();
         window.inspector.form.birth_place = "Cuckfield".to_string();
         let details = window.inspector.form.to_details();
-        window.edit_person(&details);
+        window.edit_person(details);
 
         let row = window.session.rows.first().expect("the row survived");
         assert_eq!(row.given_name, "Hans");
@@ -4822,7 +4822,7 @@ mod tests {
         window.sync_inspector_form();
         window.inspector.form.given_name = "Zoe".to_string();
         let details = window.inspector.form.to_details();
-        window.edit_person(&details);
+        window.edit_person(details);
 
         let badges = window.session.person_badges.get(&ada).expect("badges");
         assert!(
@@ -4878,7 +4878,7 @@ mod tests {
         window.sync_inspector_form();
         window.inspector.form.given_name = "Zoe".to_string();
         let details = window.inspector.form.to_details();
-        window.edit_person(&details);
+        window.edit_person(details);
 
         assert!(window.session.bookmarks[0].name.contains("Zoe"));
         assert!(window.couple_rows_stale);
@@ -4939,7 +4939,7 @@ mod tests {
         window.sync_inspector_form();
         window.inspector.form.given_name = "Zoe".to_string();
         let details = window.inspector.form.to_details();
-        window.edit_person(&details);
+        window.edit_person(details);
 
         assert!(window.research.groups.counts_dirty);
         assert_eq!(count(&window), 1, "the count waits for the Research tab");
@@ -5140,7 +5140,7 @@ mod tests {
 
         window.media.albums_loaded = true;
         let details = PersonDetails::new("Renamed", "", "Person", "", "U", None, None);
-        window.edit_person(&details);
+        window.edit_person(details);
 
         assert!(
             window.media.albums_loaded,
@@ -5184,7 +5184,7 @@ mod tests {
         window.sync_inspector_form();
 
         let details = PersonDetails::new("Augusta", "", "King", "", "F", None, None);
-        window.edit_person(&details);
+        window.edit_person(details.clone());
         let filter = crate::model::audit::AuditFilter::default();
         assert!(
             window
@@ -5198,7 +5198,7 @@ mod tests {
         assert!(window.inspector.audit.error.is_some());
 
         window.inspector.audit.explanation = "fixed the given name".to_string();
-        window.edit_person(&details);
+        window.edit_person(details.clone());
         let (rows, total) = window.app.load_audit_logs(&filter, None).expect("logs");
         assert_eq!(total, 1);
         assert_eq!(rows[0].entity_id, id);
@@ -5233,7 +5233,7 @@ mod tests {
         let details = PersonDetails::new("Augusta", "", "King", "", "F", None, None);
         window.inspector.audit.explanation = "fixed the given name".to_string();
         window.app.set_busy_for_test(true);
-        window.edit_person(&details);
+        window.edit_person(details.clone());
 
         let filter = crate::model::audit::AuditFilter::default();
         assert!(
@@ -5262,7 +5262,7 @@ mod tests {
         );
 
         window.app.set_busy_for_test(false);
-        window.edit_person(&details);
+        window.edit_person(details);
         assert_eq!(
             window.app.load_audit_logs(&filter, None).expect("logs").1,
             1,
