@@ -105,22 +105,12 @@ struct MediaEntry {
 }
 
 /// Local timestamp suffix used in backup and restored file names.
-pub fn timestamp_suffix() -> Result<String, AppError> {
-    let conn = Connection::open_in_memory()?;
-    Ok(conn.query_row(
-        "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime')",
-        [],
-        |row| row.get(0),
-    )?)
+pub fn timestamp_suffix() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
-pub fn timestamp_text() -> Result<String, AppError> {
-    let conn = Connection::open_in_memory()?;
-    Ok(conn.query_row(
-        "SELECT strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime')",
-        [],
-        |row| row.get(0),
-    )?)
+pub fn timestamp_text() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 /// Default backup name for a tree database.
@@ -218,7 +208,7 @@ fn write_backup(db_path: &Path, dest: &Path, work: &Path) -> Result<BackupReport
     let manifest = BackupManifest {
         format: BACKUP_FORMAT.to_string(),
         version: BACKUP_VERSION,
-        created_at: timestamp_text()?,
+        created_at: timestamp_text(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         schema_version,
         database: DATABASE_ENTRY.to_string(),
@@ -480,7 +470,7 @@ fn write_share_manifest(
     let manifest = ShareManifest {
         format: SHARE_FORMAT.to_string(),
         version: SHARE_VERSION,
-        created_at: timestamp_text()?,
+        created_at: timestamp_text(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         schema_version,
         database: database_name.to_string(),
@@ -507,7 +497,7 @@ fn write_share_readme(
     };
     let readme = format!(
         "Stemma Flow family tree share\n=============================\n\nOpen \"{database_name}\" in Stemma Flow.\nKeep the \"media\" folder next to the database; its paths are relative.\nMissing media stay in the database as relative \"missing/...\" placeholders.\n{audit}\nGenerated: {}\nMedia included: {included}\nMedia missing: {missing}\n",
-        timestamp_text()?,
+        timestamp_text(),
     );
     fs::write(directory.join("README.txt"), readme)?;
     Ok(())
@@ -823,7 +813,26 @@ mod tests {
             restore_file_name(archive, "20261030-010000"),
             "Family_Tree-backup-20261029-143500-restored-20261030-010000.db"
         );
-        assert!(timestamp_suffix().expect("timestamp").len() == 15);
+        assert!(timestamp_suffix().len() == 15);
+    }
+
+    #[test]
+    fn timestamps_use_expected_format() {
+        let suffix = timestamp_suffix();
+        assert_eq!(suffix.len(), 15);
+        assert_eq!(suffix.as_bytes()[8], b'-');
+        assert!(
+            suffix
+                .bytes()
+                .enumerate()
+                .all(|(index, byte)| index == 8 || byte.is_ascii_digit())
+        );
+
+        let text = timestamp_text();
+        assert_eq!(text.len(), 19);
+        assert_eq!(text.as_bytes()[10], b' ');
+        assert_eq!(text.as_bytes()[13], b':');
+        assert_eq!(text.as_bytes()[16], b':');
     }
 
     #[test]

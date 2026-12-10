@@ -1044,7 +1044,7 @@ impl TreeWindow {
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("family_tree")
                 .to_string(),
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             group_name: self.research.groups.draft.name.clone(),
             description: self.research.groups.draft.description.clone(),
             rule,
@@ -1139,7 +1139,7 @@ impl TreeWindow {
         };
         let report = ResearchLogReport {
             tree_name,
-            generated_at: crate::backup::timestamp_text().unwrap_or_else(|_| "unknown".to_string()),
+            generated_at: crate::backup::timestamp_text(),
             text_filter: self.research.tasks.filter.clone(),
             status_filter,
             folder_filter: self.research.tasks.folder_filter.clone(),
