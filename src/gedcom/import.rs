@@ -222,7 +222,10 @@ impl SourRecord {
 pub(crate) struct RepositoryRecord {
     pub xref: String,
     pub name: String,
+    pub repository_type: Option<String>,
     pub address: Option<String>,
+    pub email: Option<String>,
+    pub web: Option<String>,
     pub note: Option<String>,
 }
 
@@ -231,7 +234,10 @@ impl RepositoryRecord {
         Self {
             xref: xref.to_string(),
             name: String::new(),
+            repository_type: None,
             address: None,
+            email: None,
+            web: None,
             note: None,
         }
     }
@@ -419,6 +425,26 @@ fn optional_payload(payload: &str) -> Option<String> {
         None
     } else {
         Some(payload.to_string())
+    }
+}
+
+/// Keeps the first repository contact value and warns about duplicates.
+fn set_repository_contact(
+    slot: &mut Option<String>,
+    payload: &str,
+    tag: &str,
+    line_no: usize,
+    warning: &mut Option<String>,
+) {
+    let Some(value) = optional_payload(payload.trim()) else {
+        return;
+    };
+    if slot.is_some() {
+        if warning.is_none() {
+            *warning = Some(format!("line {line_no}: additional {tag} ignored"));
+        }
+    } else {
+        *slot = Some(value);
     }
 }
 
@@ -1327,6 +1353,25 @@ impl<R: BufRead> RecordReader<R> {
                     match line.tag {
                         "NAME" => repo.name = line.payload.to_string(),
                         "ADDR" => repo.address = optional_payload(line.payload),
+                        "EMAIL" => set_repository_contact(
+                            &mut repo.email,
+                            line.payload,
+                            "EMAIL",
+                            line_no,
+                            &mut warning,
+                        ),
+                        "WWW" => set_repository_contact(
+                            &mut repo.web,
+                            line.payload,
+                            "WWW",
+                            line_no,
+                            &mut warning,
+                        ),
+                        "_TYPE" | "TYPE" => {
+                            if repo.repository_type.is_none() {
+                                repo.repository_type = optional_payload(line.payload);
+                            }
+                        }
                         "NOTE" => repo.note = Some(line.payload.to_string()),
                         "CONT" => {
                             let continuation = line.payload.to_string();
@@ -1335,11 +1380,25 @@ impl<R: BufRead> RecordReader<R> {
                                 None => Some(continuation),
                             };
                         }
-                        "PHON" | "EMAIL" | "FAX" | "WWW" => {}
+                        "PHON" | "FAX" => {}
                         _ => warning = Some(unknown_tag_warning(line_no, &line)),
                     }
                 } else if line.level == 2 {
                     match line.tag {
+                        "EMAIL" => set_repository_contact(
+                            &mut repo.email,
+                            line.payload,
+                            "EMAIL",
+                            line_no,
+                            &mut warning,
+                        ),
+                        "WWW" => set_repository_contact(
+                            &mut repo.web,
+                            line.payload,
+                            "WWW",
+                            line_no,
+                            &mut warning,
+                        ),
                         "ADR1" | "ADR2" | "CITY" | "STAE" | "POST" | "CTRY" => {
                             let text = line.payload.trim();
                             if !text.is_empty() {
@@ -2928,9 +2987,18 @@ impl<'conn> ImportSession<'conn> {
                 }
                 let id = Uuid::new_v4().to_string();
                 self.tx.execute(
-                    "INSERT INTO repositories (id, name, address, notes)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![id, repo.name, repo.address, repo.note],
+                    "INSERT INTO repositories
+                     (id, name, repository_type, address, email, web, notes)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        id,
+                        repo.name,
+                        repo.repository_type,
+                        repo.address,
+                        repo.email,
+                        repo.web,
+                        repo.note
+                    ],
                 )?;
                 self.repo_ids.insert(repo.xref, id);
             }

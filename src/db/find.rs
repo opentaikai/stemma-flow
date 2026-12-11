@@ -480,8 +480,9 @@ fn search_repositories(
                          WHERE sr.repository_id = r.id), '')
         FROM repositories r
         WHERE instr(stemma_fold(
-            coalesce(r.name, '') || ' ' || coalesce(r.address, '') || ' ' ||
-            coalesce(r.notes, '') || ' ' ||
+            coalesce(r.name, '') || ' ' || coalesce(r.repository_type, '') || ' ' ||
+            coalesce(r.address, '') || ' ' || coalesce(r.email, '') || ' ' ||
+            coalesce(r.web, '') || ' ' || coalesce(r.notes, '') || ' ' ||
             coalesce((SELECT group_concat(
                         s.title || ' ' || coalesce(sr.call_number, '') || ' ' ||
                         coalesce(sr.media_type, ''), ' ')
@@ -680,8 +681,9 @@ mod tests {
             VALUES ('s1', 'Parish Records', 'St Mary', 'London', 'microfilm-token');
             INSERT INTO source_fields (source_id, field_key, field_value)
             VALUES ('s1', 'film', 'film-number-token');
-            INSERT INTO repositories (id, name, address, notes)
-            VALUES ('r1', 'National Archives', 'Kew', 'reading-room-token');
+            INSERT INTO repositories (id, name, repository_type, address, email, web, notes)
+            VALUES ('r1', 'National Archives', 'Manuscript Collection', 'Kew',
+                    'archive@example.org', 'https://archives.example', 'reading-room-token');
             INSERT INTO source_repositories (source_id, repository_id, call_number, media_type)
             VALUES ('s1', 'r1', 'CALL-77', 'microfilm');
             INSERT INTO citations (id, source_id, page_or_reference)
@@ -778,6 +780,16 @@ mod tests {
             )
             .is_some()
         );
+        for needle in ["manuscript", "archive@example.org", "archives.example"] {
+            assert!(
+                group(
+                    &find_everywhere(&conn, needle, false, 25).unwrap(),
+                    FindKind::Repository
+                )
+                .is_some(),
+                "repository contact {needle} is searchable"
+            );
+        }
         assert!(
             group(
                 &find_everywhere(&conn, "task-description-token", false, 25).unwrap(),
