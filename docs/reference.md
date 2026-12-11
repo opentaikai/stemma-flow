@@ -46,7 +46,7 @@ exempt so a failing test still fails loudly.
   own connections for the paths they work on. Profile saves are disabled
   while a job owns the tree.
 - `db::init_db(&conn)` creates or upgrades the schema (36 tables, 50
-  indexes) and records its version in `PRAGMA user_version` (currently 24):
+  indexes) and records its version in `PRAGMA user_version` (currently 26):
   `people`, `alternate_names`, `tree_settings`, `notes`, `associations`, `families`, `family_children`, `repositories`, `sources`,
   `source_fields`, `source_repositories`, `source_templates`,
   `source_template_fields`, `places`, `geocode_cache`, `fact_types`, `fact_type_roles`,
@@ -65,8 +65,9 @@ exempt so a failing test still fails loudly.
   citation columns, v14 directed person associations, v15 event
   associations, v16 parentage types, v17 problem dismissals, v18 group
   rules, v19 group colours and person labels, v20 persistent bookmarks,
-  v21 the tree-local geocoding cache, v22 media albums, and v23 primary
-  person portraits.
+  v21 the tree-local geocoding cache, v22 media albums, v23 primary
+  person portraits, v24 audit logs and draft snapshots, v25 hierarchical
+  place metadata, and v26 repository type, email and website fields.
   Databases from a newer build are rejected. The upgrade runs on every open (the `gui::window` loader
   validates and migrates before loading), so existing trees keep opening.
 - `db::{Person, Family, Event, Citation}` are the serde-enabled entity
@@ -198,7 +199,8 @@ stored calendars before entering them in a tree field.
 - Source records are first class: every `0 @S@ SOUR` keeps its own
   identity (same-titled records are not merged), `AUTH`/`PUBL`/`ABBR`/
   `NOTE`/`DATA` and `REPO`/`CALN` links are stored, and level-0
-  `0 @R@ REPO` records become repositories. Citations keep `PAGE`,
+  `0 @R@ REPO` records become repositories with their name, type, address,
+  email, website and notes. Citations keep `PAGE`,
   `QUAY`, `NOTE`, `MEDI` and `DATA` (`DATE`/`TEXT`), plus a link to its
   event; the citation date is editable as `DATA/DATE` and never overwrites
   the event date. Inline
@@ -222,7 +224,8 @@ stored calendars before entering them in a tree field.
   into a deterministic GEDCOM 5.5.1 document. Every citation is written for each
   event it supports, including family marriages; the document starts with a
   `LINEAGE-LINKED` `HEAD`, one
-  `REPO` record per repository, one `SOUR` record per source with `AUTH`,
+  `REPO` record per repository with `NAME`, `_TYPE`, `ADDR`, `EMAIL`, `WWW`
+  and `NOTE`, one `SOUR` record per source with `AUTH`,
   `PUBL`, `ABBR`, `REPO`/`CALN`, `NOTE` and `DATA` (templated sources render
   those columns from their fields when saved), then `INDI` and `FAM`
   records and finally `TRLR`. Events read their `2 PLAC` from the linked
@@ -888,12 +891,14 @@ views (the app always launches on Graph View):
   text with the template rendering; the live preview shows the result before
   saving. Citations are attached, reused and rated from the inspector's
   Citations card, with page, citation date and evidence quality.
-- **Repositories** — a filterable, sortable grid of repositories with linked
-  source counts, plus an editor for name, multiline address and notes and the
-  linked sources (call number and media type). Links are added through a
-  source picker and removed from the editor; deleting a repository asks for
-  confirmation and removes its source links. Repository metadata and links
-  round-trip through GEDCOM.
+- **Repositories** — a filterable, sortable grid of repositories with a type
+  column and linked source counts, plus an editor for name, type, multiline
+  address, email, website and notes and the linked sources (call number and
+  media type). Links are added through a source picker and removed from the
+  editor; deleting a repository asks for confirmation and removes its source
+  links. Repository metadata, contacts and links round-trip through GEDCOM
+  `NAME`/`_TYPE`/`ADDR`/`EMAIL`/`WWW`/`NOTE`; plain `TYPE` is accepted on
+  import.
 - **Modeless Person Editor** — **Open full editor…** in the quick
   inspector opens a resizable floating window pinned to that person. It
   keeps the complete profile, names, vitals, families, associations, facts,

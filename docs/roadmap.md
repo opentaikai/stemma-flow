@@ -79,7 +79,7 @@ places, facts, alternate names and notes as first-class records.
 
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
-| Schema v2-v23: sources, repositories, places, media, albums, portraits, fact catalogue, tasks, groups, labels, bookmarks, geocode cache | done | P0 | v3 metadata, v4 templates, v5 outputs, v6 links, v8 roles, v9 participants, v10 privacy, v11 names, v12 display settings, v13 notes, v14 associations, v15 event associations, v16 parentage, v17 dismissals, v18 group rules, v19 group colours and labels, v20 bookmarks, v21 geocode cache, v22 media albums, v23 portraits |
+| Schema v2-v26: sources, repositories, places, media, albums, portraits, fact catalogue, tasks, groups, labels, bookmarks, geocode cache | done | P0 | v3 metadata, v4 templates, v5 outputs, v6 links, v8 roles, v9 participants, v10 privacy, v11 names, v12 display settings, v13 notes, v14 associations, v15 event associations, v16 parentage, v17 dismissals, v18 group rules, v19 group colours and labels, v20 bookmarks, v21 geocode cache, v22 media albums, v23 portraits, v24 audit logs and drafts, v25 place hierarchy, v26 repository contacts |
 | Adoptive, foster and step parentage | done | P1 | Child rows carry a pedigree, editable in the inspector and round-tripped through GEDCOM PEDI |
 | Citations linked to sources instead of embedded source titles | done | P0 | Full import/export fidelity; inspector editor |
 | Source templates (Evidence Explained style, start with a small set) | done | P0 | Five built-in templates, DB-backed catalogue, live preview |
@@ -88,7 +88,7 @@ places, facts, alternate names and notes as first-class records.
 | Citation date field (GEDCOM `DATA/DATE`) | done | P1 | Editable in the inspector and add form; shared by every use and independent of the event date |
 | Reusable citations across people, facts and families | done | P1 | Reference model; person and family-event reuse in the inspector |
 | Source list with edit, merge and template conversion | done | P1 | Inline target-wins merge; template conversion carries values |
-| Repositories and repository list | done | P1 | Grid, editor, source links and deletion |
+| Repositories and repository list | done | P1 | Grid with type column, editor with type/email/website, source links and deletion |
 | Place authority: list, reverse ordering, notes, latitude and longitude | done | P0 | Grid, editor, event counts and coordinate round-trip |
 | Place usage lists and editing people from a place | done | P1 | Per-event usage and inspector selection |
 | Fact catalogue: 60+ predefined fact types | done | P0 | 61 built-ins, GEDCOM round-trip and read-only facts |
