@@ -182,6 +182,7 @@ pub struct MediaEdit {
     pub format: String,
     pub caption: String,
     pub notes: String,
+    pub copy_into_tree: bool,
 }
 
 impl MediaEdit {
@@ -192,6 +193,7 @@ impl MediaEdit {
             format: record.format.clone().unwrap_or_default(),
             caption: record.caption.clone().unwrap_or_default(),
             notes: record.notes.clone().unwrap_or_default(),
+            copy_into_tree: false,
         }
     }
 
@@ -247,7 +249,10 @@ enum MediaDrag {
 pub enum MediaEvent {
     New,
     Select(String),
-    Save(Box<MediaDraft>),
+    Save {
+        draft: Box<MediaDraft>,
+        copy_into_tree: bool,
+    },
     Delete(String),
     Browse,
     RepairMissing,
@@ -512,6 +517,19 @@ pub fn show(
                 ui.text_edit_singleline(&mut state.draft.file_path);
                 ui.end_row();
 
+                ui.label(tr("media.storage"));
+                if !state.draft.file_path.trim().is_empty()
+                    && Path::new(state.draft.file_path.trim()).is_relative()
+                {
+                    ui.label(RichText::new(tr("media.stored_in_tree")).weak().small());
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut state.draft.copy_into_tree, tr("media.copy_into_tree"));
+                        ui.label(RichText::new(tr("media.copy_hint")).weak().small());
+                    });
+                }
+                ui.end_row();
+
                 ui.label(tr("media.format"));
                 ui.text_edit_singleline(&mut state.draft.format);
                 ui.end_row();
@@ -568,7 +586,10 @@ pub fn show(
                 )
                 .clicked()
             {
-                event = Some(MediaEvent::Save(Box::new(state.draft.to_draft())));
+                event = Some(MediaEvent::Save {
+                    draft: Box::new(state.draft.to_draft()),
+                    copy_into_tree: state.draft.copy_into_tree,
+                });
             }
             if let Some(id) = state.draft.id.clone()
                 && ui.button(tr("media.tasks")).clicked()
@@ -911,6 +932,7 @@ pub struct MediaAttachState {
     pub choices: Vec<MediaSummary>,
     pub search: String,
     pub error: Option<String>,
+    pub copy_into_tree: bool,
     pub thumbnails: ThumbnailCache,
 }
 
@@ -919,7 +941,7 @@ pub struct MediaAttachState {
 pub enum MediaAttachOutcome {
     Attach(String),
     Detach(String),
-    AddFromFile,
+    AddFromFile { copy_into_tree: bool },
     Close,
 }
 
@@ -932,6 +954,7 @@ impl MediaAttachState {
             choices: Vec::new(),
             search: String::new(),
             error: None,
+            copy_into_tree: false,
             thumbnails: ThumbnailCache::default(),
         }
     }
@@ -948,9 +971,14 @@ pub fn show_attach(ctx: &Context, state: &mut MediaAttachState) -> Option<MediaA
         .default_width(460.0)
         .open(&mut open)
         .show(ctx, |ui| {
-            if ui.button(tr("media.add_from_file")).clicked() {
-                outcome = Some(MediaAttachOutcome::AddFromFile);
-            }
+            ui.horizontal(|ui| {
+                if ui.button(tr("media.add_from_file")).clicked() {
+                    outcome = Some(MediaAttachOutcome::AddFromFile {
+                        copy_into_tree: state.copy_into_tree,
+                    });
+                }
+                ui.checkbox(&mut state.copy_into_tree, tr("media.copy_into_tree"));
+            });
             if state.attached.is_empty() {
                 ui.label(RichText::new(tr("media.no_media_attached")).weak().small());
             }
@@ -1103,6 +1131,7 @@ mod tests {
                 format: "jpg".to_string(),
                 caption: "Photo".to_string(),
                 notes: String::new(),
+                copy_into_tree: false,
             },
             editing: true,
             ..MediaState::default()
