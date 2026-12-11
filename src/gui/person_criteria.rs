@@ -169,9 +169,9 @@ fn year_range_row(ui: &mut Ui, from: &mut String, to: &mut String) {
 fn gender_label(gender: GenderFilter) -> &'static str {
     match gender {
         GenderFilter::Any => tr("people.search_gender_any"),
-        GenderFilter::Male => tr("inspector.gender_male"),
-        GenderFilter::Female => tr("inspector.gender_female"),
-        GenderFilter::Unknown => tr("inspector.gender_unknown"),
+        GenderFilter::Male => tr("people.search_gender_male"),
+        GenderFilter::Female => tr("people.search_gender_female"),
+        GenderFilter::Unknown => tr("people.search_gender_unknown"),
     }
 }
 
@@ -194,6 +194,22 @@ fn range_inverted(from: Option<i32>, to: Option<i32>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gender_labels_are_translated() {
+        for gender in [
+            GenderFilter::Any,
+            GenderFilter::Male,
+            GenderFilter::Female,
+            GenderFilter::Unknown,
+        ] {
+            let label = gender_label(gender);
+            assert!(
+                !label.starts_with("people."),
+                "missing translation for {gender:?}"
+            );
+        }
+    }
 
     #[test]
     fn criteria_parse_years_and_reject_invalid_input() {

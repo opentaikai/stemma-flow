@@ -389,6 +389,17 @@ mod tests {
     }
 
     #[test]
+    fn shift_unit_labels_are_translated() {
+        for unit in [ShiftUnit::Days, ShiftUnit::Months, ShiftUnit::Years] {
+            let label = unit_label(unit);
+            assert!(
+                !label.starts_with("datecalc."),
+                "missing translation for {unit:?}"
+            );
+        }
+    }
+
+    #[test]
     fn invalid_amount_reports_an_error() {
         let mut state = DateCalculatorState {
             mode: CalculatorMode::Shift,
@@ -402,17 +413,24 @@ mod tests {
     }
 
     #[test]
-    fn window_renders_headless() {
-        let ctx = Context::default();
-        let mut state = DateCalculatorState {
-            open: true,
-            ..DateCalculatorState::default()
-        };
-        let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            show(ui.ctx(), &mut state);
-        });
-        output.textures_delta.clear();
-        assert!(!output.shapes.is_empty());
-        assert!(state.open);
+    fn all_calculator_modes_render_headless() {
+        for mode in [
+            CalculatorMode::Difference,
+            CalculatorMode::Shift,
+            CalculatorMode::Convert,
+        ] {
+            let ctx = Context::default();
+            let mut state = DateCalculatorState {
+                open: true,
+                mode,
+                ..DateCalculatorState::default()
+            };
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                show(ui.ctx(), &mut state);
+            });
+            output.textures_delta.clear();
+            assert!(!output.shapes.is_empty(), "mode {mode:?} renders");
+            assert!(state.open);
+        }
     }
 }
