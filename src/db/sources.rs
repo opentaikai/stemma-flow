@@ -1027,13 +1027,14 @@ mod tests {
         )
         .expect("person insert");
         let citation_id =
-            citation_store::add_citation(&mut conn, &source_id, "p1", "BIRTH", Some("12"))
+            citation_store::add_citation(&mut conn, &source_id, "p1", "BIRTH", Some("12"), None)
                 .expect("citation adds");
         citation_store::save_citation(
             &conn,
             &CitationEdit {
                 id: citation_id,
                 page: Some("12".to_string()),
+                data_date: None,
                 quality_source: Some(SourceQuality::Original),
                 quality_information: None,
                 quality_evidence: None,

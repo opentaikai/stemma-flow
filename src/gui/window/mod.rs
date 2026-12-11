@@ -1125,7 +1125,7 @@ mod tests {
             .expect("source saves");
         window
             .app
-            .add_citation(&source_id, &person_id, "BIRTH", Some("12"))
+            .add_citation(&source_id, &person_id, "BIRTH", Some("12"), None)
             .expect("citation adds");
 
         window.sync_citations();
@@ -4608,7 +4608,7 @@ mod tests {
         let person_id = window.session.rows.first().expect("one person").id.clone();
         window
             .app
-            .add_citation(&source_id, &person_id, "BIRTH", Some("12"))
+            .add_citation(&source_id, &person_id, "BIRTH", Some("12"), None)
             .expect("citation adds");
         window.sources.selected = Some(source_id.clone());
         window.reload_sources();

@@ -69,9 +69,11 @@ impl StemmaApp {
         person_id: &str,
         target: &str,
         page: Option<&str>,
+        data_date: Option<&str>,
     ) -> Result<String, AppError> {
         let mut conn = self.tree.conn_mut()?;
-        let id = citation_store::add_citation(&mut conn, source_id, person_id, target, page)?;
+        let id =
+            citation_store::add_citation(&mut conn, source_id, person_id, target, page, data_date)?;
         drop(conn);
         self.set_status(UiStatus::success("status.citation_added"));
         Ok(id)

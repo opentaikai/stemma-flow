@@ -2,6 +2,7 @@
 
 use crate::db::citations::{CitationEdit, CitationRecord, CitationTarget, SourceCitation};
 use crate::db::sources::SourceSummary;
+use crate::gui::date_picker::date_edit;
 use crate::i18n::{tr, tr_args, trn};
 use crate::model::quality::{Certainty, EvidenceQuality, InformationQuality, SourceQuality};
 
@@ -21,6 +22,7 @@ pub struct CitationDraft {
     pub uses: Vec<CitationUse>,
     pub usage: i64,
     pub page: String,
+    pub date: String,
     pub quality_source: Option<SourceQuality>,
     pub quality_information: Option<InformationQuality>,
     pub quality_evidence: Option<EvidenceQuality>,
@@ -63,6 +65,7 @@ impl CitationDraft {
             }],
             usage: record.usage,
             page: record.page.clone().unwrap_or_default(),
+            date: record.data_date.clone().unwrap_or_default(),
             quality_source: record.quality_source,
             quality_information: record.quality_information,
             quality_evidence: record.quality_evidence,
@@ -74,6 +77,7 @@ impl CitationDraft {
         CitationEdit {
             id: self.id.clone(),
             page: clean(&self.page),
+            data_date: clean(&self.date),
             quality_source: self.quality_source,
             quality_information: self.quality_information,
             quality_evidence: self.quality_evidence,
@@ -101,6 +105,7 @@ pub struct CitationsState {
     pub add_target: String,
     pub add_source: Option<String>,
     pub add_page: String,
+    pub add_date: String,
     pub choices: Vec<SourceCitation>,
     pub choices_source: Option<String>,
     pub pending_delete: Option<String>,
@@ -119,6 +124,7 @@ impl Default for CitationsState {
             add_target: "BIRTH".to_string(),
             add_source: None,
             add_page: String::new(),
+            add_date: String::new(),
             choices: Vec::new(),
             choices_source: None,
             pending_delete: None,
@@ -137,6 +143,7 @@ pub enum CitationsEvent {
         source_id: String,
         target: String,
         page: Option<String>,
+        date: Option<String>,
     },
     Attach {
         citation_id: String,
@@ -173,6 +180,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
         add_target,
         add_source,
         add_page,
+        add_date,
         choices,
         choices_source,
         pending_delete,
@@ -248,6 +256,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
                 .show(ui, |ui| {
                     ui.label(tr("citations.page"));
                     if ui.text_edit_singleline(&mut citation.page).changed() {
+                        *dirty = true;
+                    }
+                    ui.end_row();
+
+                    ui.label(tr("citations.date"));
+                    if date_edit(ui, &mut citation.date, "citation_date") {
                         *dirty = true;
                     }
                     ui.end_row();
@@ -347,6 +361,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
         ui.horizontal(|ui| {
             ui.label(tr("citations.page"));
             ui.text_edit_singleline(add_page);
+        });
+        ui.horizontal(|ui| {
+            ui.label(tr("citations.date"));
+            date_edit(ui, add_date, "citation_add_date");
             if ui
                 .add_enabled(
                     add_source.is_some(),
@@ -359,6 +377,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
                     source_id,
                     target: add_target.clone(),
                     page: clean(add_page),
+                    date: clean(add_date),
                 });
             }
         });
@@ -387,6 +406,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
                                 .filter(|page| !page.is_empty())
                                 .unwrap_or("(no page)");
                             ui.label(page);
+                            if let Some(date) = choice
+                                .data_date
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|date| !date.is_empty())
+                            {
+                                ui.label(egui::RichText::new(date).weak().small());
+                            }
                             ui.label(egui::RichText::new(quality_summary(choice)).weak().small());
                             ui.label(
                                 egui::RichText::new(trn("citations.used_by", choice.usage))
@@ -654,6 +681,7 @@ mod tests {
             event_type: "BIRTH".to_string(),
             event_date: Some("1850".to_string()),
             page: Some("12".to_string()),
+            data_date: Some("1900".to_string()),
             quality_source: Some(SourceQuality::Original),
             quality_information: Some(InformationQuality::Primary),
             quality_evidence: Some(EvidenceQuality::Direct),
@@ -666,10 +694,12 @@ mod tests {
     fn draft_round_trips_through_the_edit() {
         let draft = CitationDraft::from_record(&record());
         assert_eq!(draft.page, "12");
+        assert_eq!(draft.date, "1900");
         assert_eq!(draft.quality_source, Some(SourceQuality::Original));
         let edit = draft.to_edit();
         assert_eq!(edit.id, "c1");
         assert_eq!(edit.page.as_deref(), Some("12"));
+        assert_eq!(edit.data_date.as_deref(), Some("1900"));
         assert_eq!(edit.quality_information, Some(InformationQuality::Primary));
         assert_eq!(edit.quality_certainty, Some(Certainty::Primary));
     }
@@ -690,10 +720,13 @@ mod tests {
     }
 
     #[test]
-    fn blank_pages_clear() {
+    fn blank_fields_clear() {
         let mut draft = CitationDraft::from_record(&record());
         draft.page = "   ".to_string();
-        assert_eq!(draft.to_edit().page, None);
+        draft.date = " ".to_string();
+        let edit = draft.to_edit();
+        assert_eq!(edit.page, None);
+        assert_eq!(edit.data_date, None);
     }
 
     #[test]
@@ -707,6 +740,7 @@ mod tests {
         let choice = SourceCitation {
             id: "c1".to_string(),
             page: Some("12".to_string()),
+            data_date: Some("1900".to_string()),
             quality_source: Some(SourceQuality::Original),
             quality_information: None,
             quality_evidence: None,
@@ -750,6 +784,7 @@ mod tests {
             choices: vec![SourceCitation {
                 id: "c1".to_string(),
                 page: Some("12".to_string()),
+                data_date: Some("1900".to_string()),
                 quality_source: Some(SourceQuality::Original),
                 quality_information: Some(InformationQuality::Primary),
                 quality_evidence: Some(EvidenceQuality::Direct),

@@ -97,9 +97,11 @@ exempt so a failing test still fails loudly.
   Auto/Living/Deceased override. `people.name_prefix`/`name_suffix` hold the
   primary GEDCOM name pieces; `alternate_names` stores additional typed
   names, including married names. Custom types use the same tables with
-  `is_builtin = 0`. Citations keep page, certainty, media type and data
-  date/text; `citation_links` attaches one
-  canonical citation to any number of person or family events.
+  `is_builtin = 0`. Citations keep page, an editable date, certainty, media
+  type and data text; the date is the GEDCOM `DATA/DATE`, meaning the date
+  the source recorded the event, and it is independent of the linked event
+  date. `citation_links` attaches one canonical citation to any number of
+  person or family events, so every reuse shares the same citation date.
   `load_vital_dates` and
   `load_marriage_details` join the place name for the existing inspector
   and watch-list views. `media` stores external file paths, format,
@@ -198,7 +200,8 @@ stored calendars before entering them in a tree field.
   `NOTE`/`DATA` and `REPO`/`CALN` links are stored, and level-0
   `0 @R@ REPO` records become repositories. Citations keep `PAGE`,
   `QUAY`, `NOTE`, `MEDI` and `DATA` (`DATE`/`TEXT`), plus a link to its
-  event; a citation data date never overwrites the event date. Inline
+  event; the citation date is editable as `DATA/DATE` and never overwrites
+  the event date. Inline
   `2 SOUR text` sources are deduplicated only within one import, while
   repeated event citations stay separate records. Shared `0 @M@ OBJE`
   records and inline `OBJE` blocks on people, families, facts, sources,
@@ -884,7 +887,7 @@ views (the app always launches on Graph View):
   matching values, seeds title and author, and replaces free-form citation
   text with the template rendering; the live preview shows the result before
   saving. Citations are attached, reused and rated from the inspector's
-  Citations card.
+  Citations card, with page, citation date and evidence quality.
 - **Repositories** — a filterable, sortable grid of repositories with linked
   source counts, plus an editor for name, multiline address and notes and the
   linked sources (call number and media type). Links are added through a

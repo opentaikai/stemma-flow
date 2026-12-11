@@ -17,6 +17,7 @@ pub struct CitationRecord {
     pub event_type: String,
     pub event_date: Option<String>,
     pub page: Option<String>,
+    pub data_date: Option<String>,
     pub quality_source: Option<SourceQuality>,
     pub quality_information: Option<InformationQuality>,
     pub quality_evidence: Option<EvidenceQuality>,
@@ -38,6 +39,7 @@ pub struct CitationTarget {
 pub struct SourceCitation {
     pub id: String,
     pub page: Option<String>,
+    pub data_date: Option<String>,
     pub quality_source: Option<SourceQuality>,
     pub quality_information: Option<InformationQuality>,
     pub quality_evidence: Option<EvidenceQuality>,
@@ -50,6 +52,7 @@ pub struct SourceCitation {
 pub struct CitationEdit {
     pub id: String,
     pub page: Option<String>,
+    pub data_date: Option<String>,
     pub quality_source: Option<SourceQuality>,
     pub quality_information: Option<InformationQuality>,
     pub quality_evidence: Option<EvidenceQuality>,
@@ -62,6 +65,13 @@ fn clean(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
+/// Canonicalises a date when possible and otherwise preserves the trimmed
+/// legacy text, so imported GEDCOM dates are never lost on save.
+fn canonical_date(value: Option<&str>) -> Option<String> {
+    let text = clean(value)?;
+    Some(crate::model::date::canonicalize(text).unwrap_or_else(|_| text.to_string()))
+}
+
 fn parse_certainty(value: Option<String>) -> Option<Certainty> {
     value.as_deref().and_then(Certainty::from_value)
 }
@@ -72,7 +82,7 @@ pub fn list_person_citations(conn: &Connection, person_id: &str) -> DbResult<Vec
     let sql = format!(
         "SELECT c.id, c.source_id, s.title, l.event_id, e.event_type, e.date,
                 c.page_or_reference, c.quality_source, c.quality_information,
-                c.quality_evidence, c.quality_certainty, {USAGE_SQL}
+                c.quality_evidence, c.quality_certainty, c.data_date, {USAGE_SQL}
          FROM citations c
          JOIN citation_links l ON l.citation_id = c.id
          JOIN events e ON e.id = l.event_id
@@ -96,13 +106,14 @@ pub fn list_person_citations(conn: &Connection, person_id: &str) -> DbResult<Vec
                 event_type: row.get(4)?,
                 event_date: row.get(5)?,
                 page: row.get(6)?,
+                data_date: row.get(11)?,
                 quality_source: source.as_deref().and_then(SourceQuality::from_key),
                 quality_information: information
                     .as_deref()
                     .and_then(InformationQuality::from_key),
                 quality_evidence: evidence.as_deref().and_then(EvidenceQuality::from_key),
                 quality_certainty: parse_certainty(certainty),
-                usage: row.get(11)?,
+                usage: row.get(12)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -185,7 +196,8 @@ pub fn list_citation_targets(conn: &Connection, person_id: &str) -> DbResult<Vec
 pub fn list_source_citations(conn: &Connection, source_id: &str) -> DbResult<Vec<SourceCitation>> {
     let sql = format!(
         "SELECT c.id, c.page_or_reference, c.quality_source,
-                c.quality_information, c.quality_evidence, c.quality_certainty, {USAGE_SQL}
+                c.quality_information, c.quality_evidence, c.quality_certainty,
+                c.data_date, {USAGE_SQL}
          FROM citations c WHERE c.source_id = ?1 ORDER BY c.rowid"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -198,31 +210,34 @@ pub fn list_source_citations(conn: &Connection, source_id: &str) -> DbResult<Vec
             Ok(SourceCitation {
                 id: row.get(0)?,
                 page: row.get(1)?,
+                data_date: row.get(6)?,
                 quality_source: source.as_deref().and_then(SourceQuality::from_key),
                 quality_information: information
                     .as_deref()
                     .and_then(InformationQuality::from_key),
                 quality_evidence: evidence.as_deref().and_then(EvidenceQuality::from_key),
                 quality_certainty: parse_certainty(certainty),
-                usage: row.get(6)?,
+                usage: row.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-/// Updates the page and quality values of a citation; every use sees them.
+/// Updates the page, date and quality values of a citation; every use sees them.
 pub fn save_citation(conn: &Connection, edit: &CitationEdit) -> DbResult<()> {
     let changed = conn.execute(
         "UPDATE citations SET page_or_reference = ?1, quality_source = ?2,
-                quality_information = ?3, quality_evidence = ?4, quality_certainty = ?5
-             WHERE id = ?6",
+                quality_information = ?3, quality_evidence = ?4, quality_certainty = ?5,
+                data_date = ?6
+             WHERE id = ?7",
         params![
             clean(edit.page.as_deref()),
             edit.quality_source.map(SourceQuality::key),
             edit.quality_information.map(InformationQuality::key),
             edit.quality_evidence.map(EvidenceQuality::key),
             edit.quality_certainty.map(Certainty::value),
+            canonical_date(edit.data_date.as_deref()),
             edit.id
         ],
     )?;
@@ -239,6 +254,7 @@ pub fn add_citation(
     person_id: &str,
     target: &str,
     page: Option<&str>,
+    data_date: Option<&str>,
 ) -> DbResult<String> {
     let tx = super::write_transaction(conn)?;
     ensure_person(&tx, person_id)?;
@@ -256,8 +272,14 @@ pub fn add_citation(
 
     let citation_id = Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO citations (id, source_id, page_or_reference) VALUES (?1, ?2, ?3)",
-        params![citation_id, source_id, clean(page)],
+        "INSERT INTO citations (id, source_id, page_or_reference, data_date)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            citation_id,
+            source_id,
+            clean(page),
+            canonical_date(data_date)
+        ],
     )?;
     tx.execute(
         "INSERT INTO citation_links (citation_id, event_id) VALUES (?1, ?2)",
@@ -446,8 +468,8 @@ mod tests {
         let person = person(&conn, "p1", "Ada");
         let source = source(&conn, "s1", "Parish Book");
 
-        let id =
-            add_citation(&mut conn, &source, &person, "BIRTH", Some("12")).expect("citation added");
+        let id = add_citation(&mut conn, &source, &person, "BIRTH", Some("12"), None)
+            .expect("citation added");
         let citations = list_person_citations(&conn, &person).expect("citations list");
         assert_eq!(citations.len(), 1);
         assert_eq!(citations[0].id, id);
@@ -463,11 +485,13 @@ mod tests {
         let mut conn = connection();
         let person = person(&conn, "p1", "Ada");
         let source = source(&conn, "s1", "Parish Book");
-        let id = add_citation(&mut conn, &source, &person, "DEATH", None).expect("citation added");
+        let id =
+            add_citation(&mut conn, &source, &person, "DEATH", None, None).expect("citation added");
 
         let edit = CitationEdit {
             id: id.clone(),
             page: Some(" 14 ".to_string()),
+            data_date: None,
             quality_source: Some(SourceQuality::Original),
             quality_information: Some(InformationQuality::Primary),
             quality_evidence: Some(EvidenceQuality::Direct),
@@ -487,13 +511,99 @@ mod tests {
     }
 
     #[test]
+    fn stores_and_lists_the_citation_date() {
+        let mut conn = connection();
+        let person = person(&conn, "p1", "Ada");
+        let source = source(&conn, "s1", "Parish Book");
+
+        let id = add_citation(
+            &mut conn,
+            &source,
+            &person,
+            "BIRTH",
+            Some("12"),
+            Some("12 jan 1850"),
+        )
+        .expect("citation added");
+        let citations = list_person_citations(&conn, &person).expect("citations list");
+        assert_eq!(citations[0].id, id);
+        assert_eq!(citations[0].data_date.as_deref(), Some("12 JAN 1850"));
+
+        let choices = list_source_citations(&conn, &source).expect("choices");
+        assert_eq!(choices[0].data_date.as_deref(), Some("12 JAN 1850"));
+    }
+
+    #[test]
+    fn saves_and_clears_the_citation_date() {
+        let mut conn = connection();
+        let person = person(&conn, "p1", "Ada");
+        let source = source(&conn, "s1", "Parish Book");
+        let id =
+            add_citation(&mut conn, &source, &person, "BIRTH", None, None).expect("citation added");
+
+        let mut edit = CitationEdit {
+            id: id.clone(),
+            page: None,
+            data_date: Some(" abt 1900 ".to_string()),
+            quality_source: None,
+            quality_information: None,
+            quality_evidence: None,
+            quality_certainty: None,
+        };
+        save_citation(&conn, &edit).expect("citation saved");
+        let citations = list_person_citations(&conn, &person).expect("citations list");
+        assert_eq!(citations[0].data_date.as_deref(), Some("ABT 1900"));
+
+        edit.data_date = None;
+        save_citation(&conn, &edit).expect("citation saved");
+        let citations = list_person_citations(&conn, &person).expect("citations list");
+        assert_eq!(citations[0].data_date, None);
+    }
+
+    #[test]
+    fn keeps_legacy_citation_dates_and_data_text() {
+        let conn = connection();
+        let source = source(&conn, "s1", "Parish Book");
+        conn.execute(
+            "INSERT INTO citations
+             (id, source_id, page_or_reference, data_date, data_text)
+             VALUES ('c1', ?1, '1', 'circa 1900', 'Transcript')",
+            params![source],
+        )
+        .expect("citation insert");
+
+        save_citation(
+            &conn,
+            &CitationEdit {
+                id: "c1".to_string(),
+                page: Some("2".to_string()),
+                data_date: Some("circa 1900".to_string()),
+                quality_source: None,
+                quality_information: None,
+                quality_evidence: None,
+                quality_certainty: None,
+            },
+        )
+        .expect("citation saved");
+        let (date, text): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT data_date, data_text FROM citations WHERE id = 'c1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("citation row");
+        assert_eq!(date.as_deref(), Some("circa 1900"));
+        assert_eq!(text.as_deref(), Some("Transcript"));
+    }
+
+    #[test]
     fn citations_are_scoped_to_the_person() {
         let mut conn = connection();
         let ada = person(&conn, "p1", "Ada");
         let bo = person(&conn, "p2", "Bo");
         let source = source(&conn, "s1", "Parish Book");
-        add_citation(&mut conn, &source, &ada, "BIRTH", None).expect("ada citation");
-        add_citation(&mut conn, &source, &bo, "BIRTH", None).expect("bo citation");
+        add_citation(&mut conn, &source, &ada, "BIRTH", None, None).expect("ada citation");
+        add_citation(&mut conn, &source, &bo, "BIRTH", None, None).expect("bo citation");
 
         assert_eq!(
             list_person_citations(&conn, &ada).expect("ada list").len(),
@@ -511,7 +621,7 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
             .expect("event count");
 
-        add_citation(&mut conn, &source, &person, "BIRTH", None).expect("citation added");
+        add_citation(&mut conn, &source, &person, "BIRTH", None, None).expect("citation added");
 
         let after: i64 = conn
             .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
@@ -538,14 +648,14 @@ mod tests {
 
         assert!(
             matches!(
-                add_citation(&mut conn, "missing", &person, "BIRTH", None),
+                add_citation(&mut conn, "missing", &person, "BIRTH", None, None),
                 Err(DbError::NotFound { .. })
             ),
             "unknown source rejected"
         );
         assert!(
             matches!(
-                add_citation(&mut conn, &source, &person, "MARRIAGE", None),
+                add_citation(&mut conn, &source, &person, "MARRIAGE", None, None),
                 Err(DbError::Validation(_))
             ),
             "unsupported target rejected"
@@ -557,8 +667,8 @@ mod tests {
         let mut conn = connection();
         let person = person(&conn, "p1", "Ada");
         let source = source(&conn, "s1", "Parish Book");
-        let id =
-            add_citation(&mut conn, &source, &person, "BIRTH", Some("12")).expect("citation added");
+        let id = add_citation(&mut conn, &source, &person, "BIRTH", Some("12"), None)
+            .expect("citation added");
 
         let added = attach_citation(&mut conn, &id, &person, "DEATH").expect("citation attached");
         assert!(added, "a new link is created");
@@ -580,6 +690,7 @@ mod tests {
         let edit = CitationEdit {
             id: id.clone(),
             page: Some("14".to_string()),
+            data_date: None,
             quality_source: Some(SourceQuality::Original),
             quality_information: None,
             quality_evidence: None,
@@ -627,7 +738,7 @@ mod tests {
         assert_eq!(targets[2].label, "Marriage to Otto King");
         assert_eq!(targets[2].event_id, None);
 
-        let id = add_citation(&mut conn, &source, &ada, "MARRIAGE:f1", Some("3"))
+        let id = add_citation(&mut conn, &source, &ada, "MARRIAGE:f1", Some("3"), None)
             .expect("marriage citation");
         let citations = list_person_citations(&conn, &ada).expect("ada citations");
         assert_eq!(citations.len(), 1);
@@ -669,7 +780,8 @@ mod tests {
         let ada = person(&conn, "p1", "Ada");
         let bo = person(&conn, "p2", "Bo");
         let source = source(&conn, "s1", "Parish Book");
-        let id = add_citation(&mut conn, &source, &ada, "BIRTH", None).expect("citation added");
+        let id =
+            add_citation(&mut conn, &source, &ada, "BIRTH", None, None).expect("citation added");
 
         assert!(
             matches!(
@@ -699,8 +811,9 @@ mod tests {
         let mut conn = connection();
         let person = person(&conn, "p1", "Ada");
         let source = source(&conn, "s1", "Parish Book");
-        let first = add_citation(&mut conn, &source, &person, "BIRTH", Some("12")).expect("first");
-        add_citation(&mut conn, &source, &person, "DEATH", Some("13")).expect("second");
+        let first =
+            add_citation(&mut conn, &source, &person, "BIRTH", Some("12"), None).expect("first");
+        add_citation(&mut conn, &source, &person, "DEATH", Some("13"), None).expect("second");
         attach_citation(&mut conn, &first, &person, "DEATH").expect("shared");
 
         let choices = list_source_citations(&conn, &source).expect("choices");
@@ -716,7 +829,8 @@ mod tests {
         let mut conn = connection();
         let person = person(&conn, "p1", "Ada");
         let source = source(&conn, "s1", "Parish Book");
-        let id = add_citation(&mut conn, &source, &person, "BIRTH", None).expect("citation added");
+        let id =
+            add_citation(&mut conn, &source, &person, "BIRTH", None, None).expect("citation added");
 
         delete_citation(&conn, &id).expect("citation deleted");
         assert!(matches!(

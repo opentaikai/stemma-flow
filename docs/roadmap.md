@@ -85,6 +85,7 @@ places, facts, alternate names and notes as first-class records.
 | Source templates (Evidence Explained style, start with a small set) | done | P0 | Five built-in templates, DB-backed catalogue, live preview |
 | Free-form sources with footnote, short footnote and bibliography | done | P0 | Editor, page appending and live preview |
 | Citation quality fields (source, information, evidence) | done | P1 | Inspector editor with source/information/evidence and editable QUAY |
+| Citation date field (GEDCOM `DATA/DATE`) | done | P1 | Editable in the inspector and add form; shared by every use and independent of the event date |
 | Reusable citations across people, facts and families | done | P1 | Reference model; person and family-event reuse in the inspector |
 | Source list with edit, merge and template conversion | done | P1 | Inline target-wins merge; template conversion carries values |
 | Repositories and repository list | done | P1 | Grid, editor, source links and deletion |
