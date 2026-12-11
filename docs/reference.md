@@ -139,6 +139,15 @@ derived from birth and event dates: full dates are exact, partial or
 qualified dates show “about”, bounds show “at most”/“at least” and ranges
 show a span; phrases, BC/dual years and unusable dates produce no age.
 
+Non-Gregorian dates use the GEDCOM calendar escapes `@#DJULIAN@`,
+`@#DHEBREW@` and `@#DFRENCH R@`; the Hebrew and French month tokens are the
+ones used by the major genealogy applications (e.g. `TSH`, `ADR`, `VEND`,
+`COMP`). They round-trip through import and export and are converted to
+their Gregorian equivalent for ages, privacy checks and year-based search.
+Persian and Islamic dates are available in the Date Calculator conversion
+mode but are not stored as GEDCOM values; convert them to one of the four
+stored calendars before entering them in a tree field.
+
 ## Graph layer
 
 `src/model` holds the in-memory graph state the `egui` canvas renders:
@@ -181,6 +190,9 @@ show a span; phrases, BC/dual years and unusable dates produce no age.
   `REFN`, unknown level-0 records — is logged as a
   non-fatal `Line N: Tag recognized/unsupported or ignored [TAG value]`
   warning (payload truncated to 100 characters) and the import continues.
+- Event, place and citation dates keep GEDCOM calendar escapes and their
+  calendar-specific month tokens through import and export; unparseable
+  legacy text still exports as a single-line date phrase.
 - Source records are first class: every `0 @S@ SOUR` keeps its own
   identity (same-titled records are not merged), `AUTH`/`PUBL`/`ABBR`/
   `NOTE`/`DATA` and `REPO`/`CALN` links are stored, and level-0
@@ -473,11 +485,18 @@ same star is available in the person inspector and pinned editor.
   is earlier.
 - **Add / subtract** applies a whole number of days, months or years to a
   base date and shows the resulting GEDCOM date and weekday.
+- **Convert** translates a full date between the Gregorian, Julian, Hebrew,
+  French Republican, Persian and Islamic calendars. The source date may
+  include a GEDCOM calendar escape; otherwise the selected source calendar
+  is used. Results use the target calendar’s month tokens.
 
 Date fields for birth, death and task due dates have a **Cal** button that
 opens an anchored calendar. It supports exact days, **This month**
-(`JAN 1850`) and **This year** (`1850`), plus Today and Clear. The calendar
-uses the local system date for Today.
+(`JAN 1850`) and **This year** (`1850`), plus Today and Clear. A calendar
+selector switches between Gregorian, Julian, Hebrew and French Republican;
+the grid follows that calendar’s month lengths, leap years and weekday
+offset, and selecting a day writes the corresponding GEDCOM escape. The
+calendar uses the local system date for Today.
 
 ## Soundex calculator
 
