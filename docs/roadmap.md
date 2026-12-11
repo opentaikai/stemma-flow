@@ -45,7 +45,7 @@ Priority:
 | Watch list with filter and sort | done | P0 | Virtualized table |
 | Person inspector: profile, dates, places, notes | done | P0 | Card layout, sticky save |
 | Add or link existing parent, spouse or child | done | P0 | Search picker, duplicate/self/cycle checks |
-| Date validation and canonical GEDCOM dates | done | P0 | GEDCOM plus ISO input |
+| Date validation and canonical GEDCOM dates | done | P0 | GEDCOM, ISO and calendar-escape input |
 | First-or-last-name requirement on manual saves | done | P0 | Drafts may exist until named |
 | Theme and font scaling settings | done | P2 | Persisted config |
 | Localized interface (English/German) | partial | P2 | Core editors, status messages and dialogs localized; report jobs use the UI language; blocking GUI localization audit in CI; generated report labels still pending |
@@ -143,7 +143,7 @@ Goal: keep research organised beside the people it concerns.
 | Named groups (static and rule-based) | done | P1 | Manual membership plus dynamic person-search rules and printable HTML rosters |
 | Colour-code sets and labels | done | P2 | Coloured groups, independent person labels and graph/table badges |
 | Bookmarks, history and back/forward navigation | done | P2 | Workspace toolbar navigation with 50-person session history and persistent per-tree bookmarks |
-| Date calculator and pop-up calendar | done | P2 | Difference/arithmetic calculator and reusable calendar for vital and task dates |
+| Date calculator and pop-up calendar | done | P2 | Difference/arithmetic/conversion calculator and reusable multi-calendar picker for vital and task dates |
 | Soundex calculator | done | P2 | American Soundex, Daitch–Mokotoff and Cologne with optional name comparison |
 
 ## M4 - Places and media (P1)

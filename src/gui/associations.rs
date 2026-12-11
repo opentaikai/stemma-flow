@@ -231,6 +231,12 @@ mod tests {
     }
 
     #[test]
+    fn refine_hint_is_translated() {
+        let text = crate::i18n::tr_args("people.matches_refine", &[("count", "13".to_string())]);
+        assert!(text.contains("13"), "the refine hint renders: {text}");
+    }
+
+    #[test]
     fn dialog_renders_headless() {
         let ctx = Context::default();
         let mut form = AssociationForm::new("p1");

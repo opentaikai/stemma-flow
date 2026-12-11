@@ -2,6 +2,7 @@
 
 use chrono::{Datelike, Days, Local, Months, NaiveDate, Weekday};
 
+use crate::model::calendar_system::{Calendar, CalendarDate};
 use crate::model::date::{self, DateParts};
 
 /// Unit for adding or subtracting from a date.
@@ -27,12 +28,41 @@ pub struct DateDifference {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DateCalculation {
     Difference(DateDifference),
-    Shifted { date: DateParts, weekday: Weekday },
+    Shifted {
+        date: DateParts,
+        weekday: Weekday,
+    },
+    Converted {
+        from: CalendarDate,
+        to: CalendarDate,
+    },
 }
 
 /// Today's local calendar date.
 pub fn today() -> DateParts {
     from_naive(Local::now().date_naive())
+}
+
+/// Today's local date expressed in `calendar`.
+pub fn today_in(calendar: Calendar) -> Result<CalendarDate, String> {
+    CalendarDate::today(calendar).map_err(|error| error.to_string())
+}
+
+/// Converts a full date from one calendar to another.
+///
+/// A calendar escape in `input` takes precedence over `from`.
+pub fn convert(
+    input: &str,
+    from: Calendar,
+    to: Calendar,
+) -> Result<(CalendarDate, CalendarDate), String> {
+    let parts = date::exact_calendar_parts_in(input, from)
+        .ok_or_else(|| "enter a full day, month and year".to_string())?;
+    let source = parts
+        .full()
+        .ok_or_else(|| "enter a full day, month and year".to_string())?;
+    let target = source.convert_to(to).map_err(|error| error.to_string())?;
+    Ok((source, target))
 }
 
 /// Parses a full day/month/year date.
@@ -184,6 +214,28 @@ mod tests {
             date::format_parts(shift("1 JAN 2024", 31, ShiftUnit::Days, true).unwrap()),
             "1 DEC 2023"
         );
+    }
+
+    #[test]
+    fn converts_between_calendars() {
+        let (from, to) =
+            convert("1 JAN 1700", Calendar::Julian, Calendar::Gregorian).expect("conversion");
+        assert_eq!(from.calendar, Calendar::Julian);
+        assert_eq!(to.format(), "11 JAN 1700");
+
+        let (from, to) = convert(
+            "@#DHEBREW@ 1 TSH 5784",
+            Calendar::Gregorian,
+            Calendar::Gregorian,
+        )
+        .expect("escaped conversion");
+        assert_eq!(from.calendar, Calendar::Hebrew);
+        assert_eq!(to.format(), "16 SEP 2023");
+
+        let (from, to) =
+            convert("1 FAR 1403", Calendar::Persian, Calendar::Gregorian).expect("persian");
+        assert_eq!(from.format(), "1 FAR 1403");
+        assert_eq!(to.format(), "20 MAR 2024");
     }
 
     #[test]

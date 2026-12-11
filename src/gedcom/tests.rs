@@ -634,6 +634,27 @@ fn export_canonicalises_stored_dates() -> Result<(), GedcomError> {
 }
 
 #[test]
+fn calendar_escaped_dates_round_trip_through_gedcom() -> Result<(), GedcomError> {
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let gedcom = "\
+0 HEAD
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Ada /King/
+1 BIRT
+2 DATE @#djulian@ 1 jan 1700
+0 TRLR
+";
+    import_gedcom(&mut conn, Cursor::new(gedcom))?;
+    let exported = export_to_gedcom(&conn)?;
+    assert!(
+        exported.contains("2 DATE @#DJULIAN@ 1 JAN 1700"),
+        "calendar escapes survive import and export: {exported}"
+    );
+    Ok(())
+}
+
+#[test]
 fn export_wraps_unparseable_dates_as_phrases() -> Result<(), GedcomError> {
     let conn = setup_test_db().map_err(GedcomError::Db)?;
     seed_event(&conn, "circa whenever\nnext line")?;

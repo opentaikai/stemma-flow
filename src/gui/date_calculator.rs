@@ -1,10 +1,11 @@
 //! Modeless date difference and date arithmetic calculator.
 
 use chrono::Weekday;
-use egui::{Context, RichText, Window};
+use egui::{Context, RichText, Ui, Window};
 
 use crate::gui::date_picker::date_edit;
 use crate::i18n::{tr, tr_args};
+use crate::model::calendar_system::Calendar;
 use crate::model::date;
 use crate::model::date_calc::{self, DateCalculation, ShiftUnit};
 
@@ -14,6 +15,7 @@ pub enum CalculatorMode {
     #[default]
     Difference,
     Shift,
+    Convert,
 }
 
 impl CalculatorMode {
@@ -21,6 +23,7 @@ impl CalculatorMode {
         match self {
             Self::Difference => "datecalc.mode_difference",
             Self::Shift => "datecalc.mode_shift",
+            Self::Convert => "datecalc.mode_convert",
         }
     }
 }
@@ -36,6 +39,8 @@ pub struct DateCalculatorState {
     pub amount: String,
     pub unit: ShiftUnit,
     pub subtract: bool,
+    pub from_calendar: Calendar,
+    pub to_calendar: Calendar,
     pub result: Option<DateCalculation>,
     pub error: Option<String>,
 }
@@ -51,6 +56,8 @@ impl Default for DateCalculatorState {
             amount: "1".to_string(),
             unit: ShiftUnit::Days,
             subtract: false,
+            from_calendar: Calendar::Gregorian,
+            to_calendar: Calendar::Gregorian,
             result: None,
             error: None,
         }
@@ -91,6 +98,14 @@ impl DateCalculatorState {
                 }
                 Err(_) => self.error = Some(tr("datecalc.invalid_amount").to_string()),
             },
+            CalculatorMode::Convert => {
+                match date_calc::convert(&self.from, self.from_calendar, self.to_calendar) {
+                    Ok((from, to)) => {
+                        self.result = Some(DateCalculation::Converted { from, to });
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
         }
     }
 }
@@ -122,6 +137,13 @@ pub fn show(ctx: &Context, state: &mut DateCalculatorState) {
                         &mut state.mode,
                         CalculatorMode::Shift,
                         tr(CalculatorMode::Shift.label_key()),
+                    )
+                    .changed();
+                changed |= ui
+                    .selectable_value(
+                        &mut state.mode,
+                        CalculatorMode::Convert,
+                        tr(CalculatorMode::Convert.label_key()),
                     )
                     .changed();
             });
@@ -181,6 +203,32 @@ pub fn show(ctx: &Context, state: &mut DateCalculatorState) {
                             ui.end_row();
                         });
                 }
+                CalculatorMode::Convert => {
+                    egui::Grid::new("datecalc_convert")
+                        .num_columns(2)
+                        .spacing([8.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label(tr("datecalc.from"));
+                            changed |= date_edit(ui, &mut state.from, "datecalc_convert_from");
+                            ui.end_row();
+                            ui.label(tr("datecalc.from_calendar"));
+                            calendar_combo(
+                                ui,
+                                "datecalc_from_calendar",
+                                &mut state.from_calendar,
+                                &mut changed,
+                            );
+                            ui.end_row();
+                            ui.label(tr("datecalc.to_calendar"));
+                            calendar_combo(
+                                ui,
+                                "datecalc_to_calendar",
+                                &mut state.to_calendar,
+                                &mut changed,
+                            );
+                            ui.end_row();
+                        });
+                }
             }
             if changed {
                 state.clear_result();
@@ -233,6 +281,14 @@ pub fn show(ctx: &Context, state: &mut DateCalculatorState) {
                             &[("weekday", weekday_label(*weekday).to_string())],
                         )));
                     }
+                    DateCalculation::Converted { from, to } => {
+                        let from = format!("{}: {}", calendar_label(from.calendar), from.format());
+                        let to = format!("{}: {}", calendar_label(to.calendar), to.format());
+                        ui.label(RichText::new(tr_args(
+                            "datecalc.converted",
+                            &[("from", from), ("to", to)],
+                        )));
+                    }
                 }
             } else {
                 ui.label(RichText::new(tr("datecalc.prompt")).weak());
@@ -241,6 +297,29 @@ pub fn show(ctx: &Context, state: &mut DateCalculatorState) {
     if !open {
         state.open = false;
     }
+}
+
+fn calendar_combo(ui: &mut Ui, id: &str, value: &mut Calendar, changed: &mut bool) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(calendar_label(*value))
+        .show_ui(ui, |ui| {
+            for calendar in Calendar::ALL {
+                *changed |= ui
+                    .selectable_value(value, calendar, calendar_label(calendar))
+                    .changed();
+            }
+        });
+}
+
+fn calendar_label(calendar: Calendar) -> &'static str {
+    tr(match calendar {
+        Calendar::Gregorian => "calendar.gregorian",
+        Calendar::Julian => "calendar.julian",
+        Calendar::Hebrew => "calendar.hebrew",
+        Calendar::FrenchRepublican => "calendar.french_republican",
+        Calendar::Persian => "calendar.persian",
+        Calendar::Islamic => "calendar.islamic",
+    })
 }
 
 fn unit_label(unit: ShiftUnit) -> &'static str {
@@ -294,6 +373,33 @@ mod tests {
     }
 
     #[test]
+    fn convert_mode_translates_calendar_dates() {
+        let mut state = DateCalculatorState {
+            mode: CalculatorMode::Convert,
+            from: "1 JAN 1700".to_string(),
+            from_calendar: Calendar::Julian,
+            to_calendar: Calendar::Gregorian,
+            ..DateCalculatorState::default()
+        };
+        state.calculate();
+        assert!(matches!(
+            state.result,
+            Some(DateCalculation::Converted { ref to, .. }) if to.format() == "11 JAN 1700"
+        ));
+    }
+
+    #[test]
+    fn shift_unit_labels_are_translated() {
+        for unit in [ShiftUnit::Days, ShiftUnit::Months, ShiftUnit::Years] {
+            let label = unit_label(unit);
+            assert!(
+                !label.starts_with("datecalc."),
+                "missing translation for {unit:?}"
+            );
+        }
+    }
+
+    #[test]
     fn invalid_amount_reports_an_error() {
         let mut state = DateCalculatorState {
             mode: CalculatorMode::Shift,
@@ -307,17 +413,24 @@ mod tests {
     }
 
     #[test]
-    fn window_renders_headless() {
-        let ctx = Context::default();
-        let mut state = DateCalculatorState {
-            open: true,
-            ..DateCalculatorState::default()
-        };
-        let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            show(ui.ctx(), &mut state);
-        });
-        output.textures_delta.clear();
-        assert!(!output.shapes.is_empty());
-        assert!(state.open);
+    fn all_calculator_modes_render_headless() {
+        for mode in [
+            CalculatorMode::Difference,
+            CalculatorMode::Shift,
+            CalculatorMode::Convert,
+        ] {
+            let ctx = Context::default();
+            let mut state = DateCalculatorState {
+                open: true,
+                mode,
+                ..DateCalculatorState::default()
+            };
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                show(ui.ctx(), &mut state);
+            });
+            output.textures_delta.clear();
+            assert!(!output.shapes.is_empty(), "mode {mode:?} renders");
+            assert!(state.open);
+        }
     }
 }

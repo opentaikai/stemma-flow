@@ -1,10 +1,10 @@
 //! Reusable text field with an anchored calendar popup.
 
-use chrono::{Datelike, Months, NaiveDate};
 use egui::{Popup, RichText, Ui};
 
 use crate::i18n::tr;
-use crate::model::date::{self, DateParts};
+use crate::model::calendar_system::{Calendar, CalendarDate, CalendarParts};
+use crate::model::date;
 use crate::model::date_calc;
 
 /// Draws a date text field with a calendar button. Returns whether the text changed.
@@ -33,33 +33,59 @@ pub fn date_edit(ui: &mut Ui, text: &mut String, id_salt: impl egui::AsIdSalt) -
     changed
 }
 
-fn initial_month(text: &str) -> (i32, u32) {
+fn initial_month(text: &str) -> (Calendar, i32, u32) {
     if let Some(parts) = current_parts(text) {
-        return (parts.year, parts.month.unwrap_or(1));
+        return (parts.calendar, parts.year, parts.month.unwrap_or(1));
     }
     let today = date_calc::today();
-    (today.year, today.month.unwrap_or(1))
+    (Calendar::Gregorian, today.year, today.month.unwrap_or(1))
 }
 
-fn current_parts(text: &str) -> Option<DateParts> {
+fn current_parts(text: &str) -> Option<CalendarParts> {
     let canonical = date::canonicalize(text).ok()?;
-    date::exact_parts(&canonical)
+    date::exact_calendar_parts(&canonical)
 }
 
-fn calendar_popup(ui: &mut Ui, text: &mut String, calendar: &mut (i32, u32), changed: &mut bool) {
-    let (mut year, mut month) = *calendar;
+fn calendar_popup(
+    ui: &mut Ui,
+    text: &mut String,
+    calendar: &mut (Calendar, i32, u32),
+    changed: &mut bool,
+) {
+    let (mut system, mut year, mut month) = *calendar;
+    ui.horizontal(|ui| {
+        ui.label(tr("date_picker.calendar"));
+        let mut selected = system;
+        egui::ComboBox::from_id_salt("date_picker_calendar")
+            .selected_text(calendar_label(system))
+            .show_ui(ui, |ui| {
+                for option in [
+                    Calendar::Gregorian,
+                    Calendar::Julian,
+                    Calendar::Hebrew,
+                    Calendar::FrenchRepublican,
+                ] {
+                    ui.selectable_value(&mut selected, option, calendar_label(option));
+                }
+            });
+        if selected != system {
+            system = selected;
+            month = month.clamp(1, system.months_in_year(year));
+        }
+    });
     ui.horizontal(|ui| {
         if ui.small_button("<").clicked() {
-            (year, month) = previous_month(year, month);
+            (year, month) = previous_month(system, year, month);
         }
-        let title = DateParts {
+        let title = CalendarParts {
+            calendar: system,
             year,
             month: Some(month),
             day: None,
         };
-        ui.label(RichText::new(date::format_parts(title)).strong());
+        ui.label(RichText::new(date::format_calendar_parts(title)).strong());
         if ui.small_button(">").clicked() {
-            (year, month) = next_month(year, month);
+            (year, month) = next_month(system, year, month);
         }
     });
     ui.horizontal(|ui| {
@@ -72,18 +98,26 @@ fn calendar_popup(ui: &mut Ui, text: &mut String, calendar: &mut (i32, u32), cha
             year = input;
         }
     });
-    let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
+    let Some(days) = system.days_in_month(year, month) else {
         ui.label(RichText::new(tr("date_picker.invalid_month")).color(ui.visuals().error_fg_color));
-        *calendar = (year, month);
+        *calendar = (system, year, month);
         return;
     };
-    let offset = first.weekday().num_days_from_monday() as usize;
-    let days = first
-        .checked_add_months(Months::new(1))
-        .map(|next| (next - first).num_days() as u32)
-        .unwrap_or(0);
-    let selected = current_parts(text)
-        .filter(|parts| parts.year == year && parts.month == Some(month) && parts.day.is_some());
+    let offset = CalendarDate {
+        calendar: system,
+        year,
+        month,
+        day: 1,
+    }
+    .weekday()
+    .map(|weekday| weekday.num_days_from_monday() as usize)
+    .unwrap_or(0);
+    let selected = current_parts(text).filter(|parts| {
+        parts.calendar == system
+            && parts.year == year
+            && parts.month == Some(month)
+            && parts.day.is_some()
+    });
 
     const CELL_WIDTH: f32 = 30.0;
     const CELL_HEIGHT: f32 = 22.0;
@@ -126,7 +160,8 @@ fn calendar_popup(ui: &mut Ui, text: &mut String, calendar: &mut (i32, u32), cha
                         )
                         .clicked()
                     {
-                        *text = date::format_parts(DateParts {
+                        *text = date::format_calendar_parts(CalendarParts {
+                            calendar: system,
                             year,
                             month: Some(month),
                             day: Some(day),
@@ -142,13 +177,16 @@ fn calendar_popup(ui: &mut Ui, text: &mut String, calendar: &mut (i32, u32), cha
 
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.small_button(tr("date_picker.today")).clicked() {
-            *text = date::format_parts(date_calc::today());
+        if ui.small_button(tr("date_picker.today")).clicked()
+            && let Ok(today) = date_calc::today_in(system)
+        {
+            *text = today.format();
             *changed = true;
             Popup::close_all(ui.ctx());
         }
         if ui.small_button(tr("date_picker.this_month")).clicked() {
-            *text = date::format_parts(DateParts {
+            *text = date::format_calendar_parts(CalendarParts {
+                calendar: system,
                 year,
                 month: Some(month),
                 day: None,
@@ -157,7 +195,12 @@ fn calendar_popup(ui: &mut Ui, text: &mut String, calendar: &mut (i32, u32), cha
             Popup::close_all(ui.ctx());
         }
         if ui.small_button(tr("date_picker.this_year")).clicked() {
-            *text = year.to_string();
+            *text = date::format_calendar_parts(CalendarParts {
+                calendar: system,
+                year,
+                month: None,
+                day: None,
+            });
             *changed = true;
             Popup::close_all(ui.ctx());
         }
@@ -167,19 +210,31 @@ fn calendar_popup(ui: &mut Ui, text: &mut String, calendar: &mut (i32, u32), cha
             Popup::close_all(ui.ctx());
         }
     });
-    *calendar = (year, month);
+    *calendar = (system, year, month);
 }
 
-fn previous_month(year: i32, month: u32) -> (i32, u32) {
+fn calendar_label(calendar: Calendar) -> &'static str {
+    tr(match calendar {
+        Calendar::Gregorian => "calendar.gregorian",
+        Calendar::Julian => "calendar.julian",
+        Calendar::Hebrew => "calendar.hebrew",
+        Calendar::FrenchRepublican => "calendar.french_republican",
+        Calendar::Persian => "calendar.persian",
+        Calendar::Islamic => "calendar.islamic",
+    })
+}
+
+fn previous_month(calendar: Calendar, year: i32, month: u32) -> (i32, u32) {
     if month <= 1 {
-        (year.saturating_sub(1).max(1), 12)
+        let previous = year.saturating_sub(1).max(1);
+        (previous, calendar.months_in_year(previous))
     } else {
         (year, month - 1)
     }
 }
 
-fn next_month(year: i32, month: u32) -> (i32, u32) {
-    if month >= 12 {
+fn next_month(calendar: Calendar, year: i32, month: u32) -> (i32, u32) {
+    if month >= calendar.months_in_year(year) {
         (year.saturating_add(1).min(9999), 1)
     } else {
         (year, month + 1)
@@ -204,16 +259,20 @@ mod tests {
 
     #[test]
     fn parses_partial_dates_for_initial_month() {
-        assert_eq!(initial_month("JAN 1850"), (1850, 1));
-        assert_eq!(initial_month("1850"), (1850, 1));
-        assert_eq!(initial_month("1850-07-03"), (1850, 7));
+        assert_eq!(initial_month("JAN 1850"), (Calendar::Gregorian, 1850, 1));
+        assert_eq!(initial_month("1850"), (Calendar::Gregorian, 1850, 1));
+        assert_eq!(initial_month("1850-07-03"), (Calendar::Gregorian, 1850, 7));
+        assert_eq!(
+            initial_month("@#DHEBREW@ TSH 5784"),
+            (Calendar::Hebrew, 5784, 1)
+        );
     }
 
     #[test]
     fn calendar_grid_renders_a_non_monday_month() {
         let ctx = Context::default();
         let mut text = "1 FEB 2023".to_string();
-        let mut calendar = (2023, 2);
+        let mut calendar = (Calendar::Gregorian, 2023, 2);
         let mut changed = false;
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
             calendar_popup(ui, &mut text, &mut calendar, &mut changed);
@@ -225,7 +284,8 @@ mod tests {
 
     #[test]
     fn month_navigation_wraps() {
-        assert_eq!(previous_month(1850, 1), (1849, 12));
-        assert_eq!(next_month(1850, 12), (1851, 1));
+        assert_eq!(previous_month(Calendar::Gregorian, 1850, 1), (1849, 12));
+        assert_eq!(next_month(Calendar::Gregorian, 1850, 12), (1851, 1));
+        assert_eq!(next_month(Calendar::Hebrew, 5784, 13), (5785, 1));
     }
 }
