@@ -12,6 +12,19 @@ use crate::db::repositories::{
 use crate::db::sources::SourceSummary;
 use crate::i18n::{tr, tr_args, trn};
 
+const REPOSITORY_TYPES: &[&str] = &[
+    "Archive",
+    "Library",
+    "Museum",
+    "Courthouse",
+    "Church",
+    "Cemetery",
+    "Historical Society",
+    "Genealogical Society",
+    "Website",
+    "Other",
+];
+
 /// What the user asked the shell to do from the repositories tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoriesEvent {
@@ -25,6 +38,7 @@ pub enum RepositoriesEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortColumn {
     Name,
+    Type,
     Address,
     Sources,
 }
@@ -33,6 +47,7 @@ impl SortColumn {
     fn label(self) -> &'static str {
         match self {
             Self::Name => "repositories.column_name",
+            Self::Type => "repositories.column_type",
             Self::Address => "repositories.column_address",
             Self::Sources => "repositories.column_sources",
         }
@@ -61,7 +76,10 @@ pub fn draft_from_record(record: &RepositoryRecord) -> RepositoryDraft {
     RepositoryDraft {
         id: Some(record.id.clone()),
         name: record.name.clone(),
+        repository_type: record.repository_type.clone().unwrap_or_default(),
         address: record.address.clone().unwrap_or_default(),
+        email: record.email.clone().unwrap_or_default(),
+        web: record.web.clone().unwrap_or_default(),
         notes: record.notes.clone().unwrap_or_default(),
         links: record
             .links
@@ -129,11 +147,17 @@ pub fn show(ui: &mut Ui, state: &mut RepositoriesState) -> Option<RepositoriesEv
             .striped(true)
             .resizable(true)
             .column(Column::auto().at_least(160.0))
+            .column(Column::auto().at_least(100.0))
             .column(Column::remainder().at_least(160.0))
             .column(Column::auto().at_least(70.0))
             .column(Column::auto().at_least(120.0))
             .header(22.0, |mut header| {
-                for column in [SortColumn::Name, SortColumn::Address, SortColumn::Sources] {
+                for column in [
+                    SortColumn::Name,
+                    SortColumn::Type,
+                    SortColumn::Address,
+                    SortColumn::Sources,
+                ] {
                     header.col(|ui| {
                         let arrow = match state.sort {
                             Some((active, true)) if active == column => {
@@ -173,6 +197,14 @@ pub fn show(ui: &mut Ui, state: &mut RepositoriesState) -> Option<RepositoriesEv
                     row.set_selected(selected);
                     row.col(|ui| {
                         selectable_cell(ui, &repository.name, &repository.id, &mut event);
+                    });
+                    row.col(|ui| {
+                        selectable_cell(
+                            ui,
+                            repository.repository_type.as_deref().unwrap_or_default(),
+                            &repository.id,
+                            &mut event,
+                        );
                     });
                     row.col(|ui| {
                         let address = repository.address.as_deref().unwrap_or_default();
@@ -275,12 +307,41 @@ fn editor(ui: &mut Ui, state: &mut RepositoriesState, event: &mut Option<Reposit
                     ui.text_edit_singleline(&mut state.draft.name);
                     ui.end_row();
 
+                    ui.label(tr("repositories.repository_type"));
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(&mut state.draft.repository_type);
+                        egui::ComboBox::from_id_salt("repository_type_choice")
+                            .selected_text("…")
+                            .show_ui(ui, |ui| {
+                                for value in REPOSITORY_TYPES {
+                                    if ui
+                                        .selectable_label(
+                                            state.draft.repository_type == *value,
+                                            *value,
+                                        )
+                                        .clicked()
+                                    {
+                                        state.draft.repository_type = (*value).to_string();
+                                    }
+                                }
+                            });
+                    });
+                    ui.end_row();
+
                     ui.label(tr("repositories.address"));
                     ui.add(
                         egui::TextEdit::multiline(&mut state.draft.address)
                             .desired_rows(2)
                             .desired_width(f32::INFINITY),
                     );
+                    ui.end_row();
+
+                    ui.label(tr("repositories.email"));
+                    ui.text_edit_singleline(&mut state.draft.email);
+                    ui.end_row();
+
+                    ui.label(tr("repositories.website"));
+                    ui.text_edit_singleline(&mut state.draft.web);
                     ui.end_row();
 
                     ui.label(tr("common.notes"));
@@ -439,6 +500,12 @@ fn visible_indices(state: &RepositoriesState) -> Vec<usize> {
             }
             repository.name.to_lowercase().contains(&needle)
                 || repository
+                    .repository_type
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&needle)
+                || repository
                     .address
                     .as_deref()
                     .unwrap_or_default()
@@ -456,6 +523,18 @@ fn visible_indices(state: &RepositoriesState) -> Vec<usize> {
             };
             let order = match column {
                 SortColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+                SortColumn::Type => left
+                    .repository_type
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .cmp(
+                        &right
+                            .repository_type
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase(),
+                    ),
                 SortColumn::Address => left
                     .address
                     .as_deref()
@@ -495,7 +574,10 @@ mod tests {
         RepositoryRecord {
             id: "r1".to_string(),
             name: "Uppsala Archive".to_string(),
+            repository_type: Some("Archive".to_string()),
             address: Some("Main Street\nUppsala".to_string()),
+            email: Some("archive@example.org".to_string()),
+            web: Some("https://example.org".to_string()),
             notes: Some("Reading room".to_string()),
             links: vec![crate::db::repositories::RepositorySourceLink {
                 source_id: "s1".to_string(),
@@ -509,22 +591,27 @@ mod tests {
     fn summary(
         id: &str,
         name: &str,
+        repository_type: Option<&str>,
         address: Option<&str>,
         source_count: i64,
     ) -> RepositorySummary {
         RepositorySummary {
             id: id.to_string(),
             name: name.to_string(),
+            repository_type: repository_type.map(str::to_string),
             address: address.map(str::to_string),
             source_count,
         }
     }
 
     #[test]
-    fn drafts_keep_existing_links() {
+    fn drafts_keep_existing_links_and_contacts() {
         let draft = draft_from_record(&record());
         assert_eq!(draft.id.as_deref(), Some("r1"));
+        assert_eq!(draft.repository_type, "Archive");
         assert_eq!(draft.address, "Main Street\nUppsala");
+        assert_eq!(draft.email, "archive@example.org");
+        assert_eq!(draft.web, "https://example.org");
         assert_eq!(draft.links.len(), 1);
         assert_eq!(draft.links[0].source_id, "s1");
         assert_eq!(draft.links[0].call_number, "12/34");
@@ -535,8 +622,20 @@ mod tests {
     fn filters_and_sorts_the_grid() {
         let mut state = RepositoriesState {
             repositories: vec![
-                summary("r1", "Uppsala Archive", Some("Main Street"), 2),
-                summary("r2", "Lund Library", Some("Second Street"), 5),
+                summary(
+                    "r1",
+                    "Uppsala Archive",
+                    Some("Archive"),
+                    Some("Main Street"),
+                    2,
+                ),
+                summary(
+                    "r2",
+                    "Lund Library",
+                    Some("Library"),
+                    Some("Second Street"),
+                    5,
+                ),
             ],
             ..RepositoriesState::default()
         };
@@ -544,11 +643,18 @@ mod tests {
 
         state.filter = "lund".to_string();
         assert_eq!(visible_indices(&state), vec![1]);
+        state.filter = "library".to_string();
+        assert_eq!(visible_indices(&state), vec![1]);
         state.filter.clear();
 
         toggle_sort(&mut state, SortColumn::Sources);
         assert_eq!(visible_indices(&state), vec![0, 1]);
         toggle_sort(&mut state, SortColumn::Sources);
+        assert_eq!(visible_indices(&state), vec![1, 0]);
+
+        toggle_sort(&mut state, SortColumn::Type);
+        assert_eq!(visible_indices(&state), vec![0, 1]);
+        toggle_sort(&mut state, SortColumn::Type);
         assert_eq!(visible_indices(&state), vec![1, 0]);
     }
 
@@ -584,7 +690,13 @@ mod tests {
     fn repositories_tab_fills_the_available_height() {
         let ctx = Context::default();
         let mut state = RepositoriesState {
-            repositories: vec![summary("r1", "Uppsala Archive", Some("Main Street"), 0)],
+            repositories: vec![summary(
+                "r1",
+                "Uppsala Archive",
+                Some("Archive"),
+                Some("Main Street"),
+                0,
+            )],
             ..RepositoriesState::default()
         };
         let mut fills = false;
@@ -601,7 +713,13 @@ mod tests {
     fn repositories_tab_renders_headless() {
         let ctx = Context::default();
         let mut state = RepositoriesState {
-            repositories: vec![summary("r1", "Uppsala Archive", Some("Main Street"), 1)],
+            repositories: vec![summary(
+                "r1",
+                "Uppsala Archive",
+                Some("Archive"),
+                Some("Main Street"),
+                1,
+            )],
             sources: vec![SourceSummary {
                 id: "s1".to_string(),
                 title: "Parish Book".to_string(),

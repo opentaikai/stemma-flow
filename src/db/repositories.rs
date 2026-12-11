@@ -12,6 +12,7 @@ use crate::db::{DbError, DbResult};
 pub struct RepositorySummary {
     pub id: String,
     pub name: String,
+    pub repository_type: Option<String>,
     pub address: Option<String>,
     pub source_count: i64,
 }
@@ -30,7 +31,10 @@ pub struct RepositorySourceLink {
 pub struct RepositoryRecord {
     pub id: String,
     pub name: String,
+    pub repository_type: Option<String>,
     pub address: Option<String>,
+    pub email: Option<String>,
+    pub web: Option<String>,
     pub notes: Option<String>,
     pub links: Vec<RepositorySourceLink>,
 }
@@ -40,7 +44,10 @@ pub struct RepositoryRecord {
 pub struct RepositoryDraft {
     pub id: Option<String>,
     pub name: String,
+    pub repository_type: String,
     pub address: String,
+    pub email: String,
+    pub web: String,
     pub notes: String,
     pub links: Vec<RepositoryLinkDraft>,
 }
@@ -65,7 +72,7 @@ fn clean(value: &str) -> Option<String> {
 /// Lists repositories with their linked-source counts.
 pub fn list_repositories(conn: &Connection) -> DbResult<Vec<RepositorySummary>> {
     let mut stmt = conn.prepare(
-        "SELECT r.id, r.name, r.address,
+        "SELECT r.id, r.name, r.repository_type, r.address,
                     (SELECT COUNT(*) FROM source_repositories sr
                      WHERE sr.repository_id = r.id)
              FROM repositories r
@@ -76,8 +83,9 @@ pub fn list_repositories(conn: &Connection) -> DbResult<Vec<RepositorySummary>> 
             Ok(RepositorySummary {
                 id: row.get(0)?,
                 name: row.get(1)?,
-                address: row.get(2)?,
-                source_count: row.get(3)?,
+                repository_type: row.get(2)?,
+                address: row.get(3)?,
+                source_count: row.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -88,14 +96,18 @@ pub fn list_repositories(conn: &Connection) -> DbResult<Vec<RepositorySummary>> 
 pub fn load_repository(conn: &Connection, id: &str) -> DbResult<Option<RepositoryRecord>> {
     let record = conn
         .query_row(
-            "SELECT id, name, address, notes FROM repositories WHERE id = ?1",
+            "SELECT id, name, repository_type, address, email, web, notes
+             FROM repositories WHERE id = ?1",
             params![id],
             |row| {
                 Ok(RepositoryRecord {
                     id: row.get(0)?,
                     name: row.get(1)?,
-                    address: row.get(2)?,
-                    notes: row.get(3)?,
+                    repository_type: row.get(2)?,
+                    address: row.get(3)?,
+                    email: row.get(4)?,
+                    web: row.get(5)?,
+                    notes: row.get(6)?,
                     links: Vec::new(),
                 })
             },
@@ -130,7 +142,10 @@ pub fn load_repository(conn: &Connection, id: &str) -> DbResult<Option<Repositor
 pub fn save_repository(conn: &mut Connection, draft: &RepositoryDraft) -> DbResult<String> {
     let name =
         clean(&draft.name).ok_or_else(|| DbError::validation("Repository name is required"))?;
+    let repository_type = clean(&draft.repository_type);
     let address = clean(&draft.address);
+    let email = clean(&draft.email);
+    let web = clean(&draft.web);
     let notes = clean(&draft.notes);
     let id = draft
         .id
@@ -163,14 +178,17 @@ pub fn save_repository(conn: &mut Connection, draft: &RepositoryDraft) -> DbResu
 
     let changed = tx.execute(
         "UPDATE repositories
-             SET name = ?1, address = ?2, notes = ?3, updated_at = datetime('now')
-             WHERE id = ?4",
-        params![name, address, notes, id],
+             SET name = ?1, repository_type = ?2, address = ?3, email = ?4, web = ?5,
+                 notes = ?6, updated_at = datetime('now')
+             WHERE id = ?7",
+        params![name, repository_type, address, email, web, notes, id],
     )?;
     if changed == 0 {
         tx.execute(
-            "INSERT INTO repositories (id, name, address, notes) VALUES (?1, ?2, ?3, ?4)",
-            params![id, name, address, notes],
+            "INSERT INTO repositories
+             (id, name, repository_type, address, email, web, notes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, name, repository_type, address, email, web, notes],
         )?;
     }
 
@@ -267,6 +285,41 @@ mod tests {
         let list = list_repositories(&conn).expect("list");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].source_count, 2);
+    }
+
+    #[test]
+    fn saves_and_clears_repository_contacts() {
+        let mut conn = connection();
+        let mut draft = RepositoryDraft {
+            name: "Uppsala Archive".to_string(),
+            repository_type: " Archive ".to_string(),
+            address: " Main Street ".to_string(),
+            email: " archive@example.org ".to_string(),
+            web: " https://example.org ".to_string(),
+            ..RepositoryDraft::default()
+        };
+        let id = save_repository(&mut conn, &draft).expect("repository saves");
+        let loaded = load_repository(&conn, &id)
+            .expect("load")
+            .expect("repository exists");
+        assert_eq!(loaded.repository_type.as_deref(), Some("Archive"));
+        assert_eq!(loaded.address.as_deref(), Some("Main Street"));
+        assert_eq!(loaded.email.as_deref(), Some("archive@example.org"));
+        assert_eq!(loaded.web.as_deref(), Some("https://example.org"));
+        let list = list_repositories(&conn).expect("list");
+        assert_eq!(list[0].repository_type.as_deref(), Some("Archive"));
+
+        draft.id = Some(id.clone());
+        draft.repository_type.clear();
+        draft.email.clear();
+        draft.web.clear();
+        save_repository(&mut conn, &draft).expect("repository updates");
+        let loaded = load_repository(&conn, &id)
+            .expect("load")
+            .expect("repository exists");
+        assert_eq!(loaded.repository_type, None);
+        assert_eq!(loaded.email, None);
+        assert_eq!(loaded.web, None);
     }
 
     #[test]

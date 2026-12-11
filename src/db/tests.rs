@@ -1489,7 +1489,7 @@ fn init_db_migrates_event_associations_to_v17() -> rusqlite::Result<()> {
 
 #[test]
 fn migration_versions_rerun_safely_to_current() -> rusqlite::Result<()> {
-    for version in 2..=22 {
+    for version in 2..=25 {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         init_db(&conn)?;
@@ -1531,6 +1531,12 @@ fn migration_versions_rerun_safely_to_current() -> rusqlite::Result<()> {
             has_column(&conn, "groups", "color")?,
             "group colours exist after upgrading from {version}"
         );
+        for column in ["repository_type", "email", "web"] {
+            assert!(
+                has_column(&conn, "repositories", column)?,
+                "repository {column} exists after upgrading from {version}"
+            );
+        }
         assert_eq!(
             scalar_count(
                 &conn,

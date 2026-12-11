@@ -331,6 +331,16 @@ pub(super) fn migrate_v24_to_v25(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Adds repository type, email and website contact fields.
+pub(super) fn migrate_v25_to_v26(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    ensure_column(&tx, "repositories", "repository_type", "TEXT")?;
+    ensure_column(&tx, "repositories", "email", "TEXT")?;
+    ensure_column(&tx, "repositories", "web", "TEXT")?;
+    tx.pragma_update(None, "user_version", 26)?;
+    tx.commit()
+}
+
 /// Copies distinct event places into `places` and links the events.
 fn migrate_places(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(
