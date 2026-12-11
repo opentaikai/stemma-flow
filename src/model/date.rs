@@ -8,6 +8,8 @@
 
 use std::fmt;
 
+use crate::model::calendar_system::{Calendar, CalendarParts};
+
 /// Why a date value could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DateError(String);
@@ -65,51 +67,90 @@ pub struct DateParts {
 /// Returns `None` for qualifiers, ranges, phrases, BC/dual years and ISO
 /// input; callers should canonicalize first when accepting user text.
 pub fn exact_parts(input: &str) -> Option<DateParts> {
+    let parts = exact_calendar_parts(input)?;
+    if parts.calendar == Calendar::Gregorian {
+        return Some(DateParts {
+            year: parts.year,
+            month: parts.month,
+            day: parts.day,
+        });
+    }
+    let full = parts.full()?;
+    let gregorian = full.convert_to(Calendar::Gregorian).ok()?;
+    Some(DateParts {
+        year: gregorian.year,
+        month: Some(gregorian.month),
+        day: Some(gregorian.day),
+    })
+}
+
+/// Parses an exact or partial date in any supported calendar.
+///
+/// Returns `None` for qualifiers, ranges, phrases, ISO input, dual years and
+/// BC years; callers should canonicalize first when accepting user text.
+pub fn exact_calendar_parts(input: &str) -> Option<CalendarParts> {
+    exact_calendar_parts_in(input, Calendar::Gregorian)
+}
+
+/// Like [`exact_calendar_parts`], but assumes `default_calendar` when the
+/// input has no GEDCOM escape.
+pub fn exact_calendar_parts_in(input: &str, default_calendar: Calendar) -> Option<CalendarParts> {
     let text = input.trim();
-    if text.is_empty() || text.starts_with('(') || text.contains(" BC") {
+    if text.is_empty() || text.starts_with('(') {
         return None;
     }
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    match tokens.as_slice() {
-        [year] => {
-            let year = parse_year(year).ok()?;
-            if year.bc || year.dual.is_some() {
-                return None;
-            }
-            Some(DateParts {
-                year: i32::try_from(year.value).ok()?,
-                month: None,
-                day: None,
-            })
+    let explicit = text
+        .get(..3)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("@#D"));
+    let (calendar, rest) = if explicit {
+        split_calendar(text).ok()?
+    } else {
+        (default_calendar, text)
+    };
+    if rest.is_empty() {
+        return None;
+    }
+    let tokens: Vec<&str> = rest.split_whitespace().collect();
+    if tokens.iter().any(|token| token.eq_ignore_ascii_case("BC")) {
+        return None;
+    }
+    if calendar == Calendar::Gregorian {
+        if tokens.len() == 1 && rest.contains('-') {
+            return None;
         }
+        if tokens.iter().any(|token| token.contains('/')) {
+            return None;
+        }
+    }
+    let (year, month, day) = match tokens.as_slice() {
+        [year] => (parse_year_value(year).ok()?, None, None),
         [month, year] => {
-            let (_, month) = parse_month(month).ok()?;
-            let year = parse_year(year).ok()?;
-            if year.bc || year.dual.is_some() {
-                return None;
-            }
-            Some(DateParts {
-                year: i32::try_from(year.value).ok()?,
-                month: Some(month),
-                day: None,
-            })
+            let year = parse_year_value(year).ok()?;
+            let month = calendar.month_from_token(year, month)?;
+            (year, Some(month), None)
         }
         [day, month, year] => {
             let day = parse_day(day).ok()?;
-            let (_, month) = parse_month(month).ok()?;
-            let year = parse_year(year).ok()?;
-            if year.bc || year.dual.is_some() {
+            let year = parse_year_value(year).ok()?;
+            let month = calendar.month_from_token(year, month)?;
+            if !calendar.is_valid(year, month, day) {
                 return None;
             }
-            check_day(day, month, year.value).ok()?;
-            Some(DateParts {
-                year: i32::try_from(year.value).ok()?,
-                month: Some(month),
-                day: Some(day),
-            })
+            (year, Some(month), Some(day))
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(CalendarParts {
+        calendar,
+        year,
+        month,
+        day,
+    })
+}
+
+/// Formats calendar parts as canonical GEDCOM text.
+pub fn format_calendar_parts(parts: CalendarParts) -> String {
+    parts.format()
 }
 
 /// Formats exact or partial date parts as canonical GEDCOM text.
@@ -127,29 +168,33 @@ pub fn validate(input: &str) -> Result<(), DateError> {
 }
 
 fn parse_value(text: &str) -> Result<String, DateError> {
-    if is_phrase(text) {
-        return parse_phrase(text);
+    let (calendar, rest) = split_calendar(text)?;
+    if is_phrase(rest) {
+        return phrase_with_calendar(calendar, rest);
     }
-    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let tokens: Vec<&str> = rest.split_whitespace().collect();
     let Some(first) = tokens.first() else {
         return Err(DateError::new("date is empty"));
     };
     let keyword = first.to_ascii_uppercase();
     match keyword.as_str() {
         "ABT" | "CAL" | "EST" | "BEF" | "AFT" => {
-            let rest = tokens.get(1..).unwrap_or_default().join(" ");
-            if rest.is_empty() {
+            let body = tokens.get(1..).unwrap_or_default().join(" ");
+            if body.is_empty() {
                 return Err(DateError::new(format!("{keyword} needs a date")));
             }
-            Ok(format!("{keyword} {}", parse_exact(&rest)?))
+            Ok(format!(
+                "{keyword} {}",
+                parse_exact_with_default(&body, calendar)?
+            ))
         }
         "BET" => {
             let body = tokens.get(1..).unwrap_or_default();
             let (left, right) = split_keyword(body, "AND")?;
             Ok(format!(
                 "BET {} AND {}",
-                parse_exact(&left)?,
-                parse_exact(&right)?
+                parse_exact_with_default(&left, calendar)?,
+                parse_exact_with_default(&right, calendar)?
             ))
         }
         "FROM" => {
@@ -157,15 +202,18 @@ fn parse_value(text: &str) -> Result<String, DateError> {
             if let Some((left, right)) = try_split_keyword(body, "TO") {
                 Ok(format!(
                     "FROM {} TO {}",
-                    parse_exact(&left)?,
-                    parse_exact(&right)?
+                    parse_exact_with_default(&left, calendar)?,
+                    parse_exact_with_default(&right, calendar)?
                 ))
             } else {
                 let rest = body.join(" ");
                 if rest.is_empty() {
                     return Err(DateError::new("FROM needs a date"));
                 }
-                Ok(format!("FROM {}", parse_exact(&rest)?))
+                Ok(format!(
+                    "FROM {}",
+                    parse_exact_with_default(&rest, calendar)?
+                ))
             }
         }
         "TO" => {
@@ -173,10 +221,117 @@ fn parse_value(text: &str) -> Result<String, DateError> {
             if rest.is_empty() {
                 return Err(DateError::new("TO needs a date"));
             }
-            Ok(format!("TO {}", parse_exact(&rest)?))
+            Ok(format!("TO {}", parse_exact_with_default(&rest, calendar)?))
         }
-        _ => parse_exact(text),
+        _ => parse_exact_with_default(rest, calendar),
     }
+}
+
+/// Splits an optional leading GEDCOM calendar escape from `text`.
+fn split_calendar(text: &str) -> Result<(Calendar, &str), DateError> {
+    let text = text.trim();
+    if text
+        .get(..3)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("@#D"))
+    {
+        let rest = &text[3..];
+        let Some(end) = rest.find('@') else {
+            return Err(DateError::new("unterminated calendar escape"));
+        };
+        let close = 3 + end;
+        let escape = &text[..=close];
+        let calendar = Calendar::from_escape(escape)
+            .ok_or_else(|| DateError::new(format!("unsupported calendar \"{escape}\"")))?;
+        Ok((calendar, text[close + 1..].trim_start()))
+    } else if text.starts_with("@#") {
+        Err(DateError::new("invalid calendar escape"))
+    } else {
+        Ok((Calendar::Gregorian, text))
+    }
+}
+
+fn phrase_with_calendar(calendar: Calendar, text: &str) -> Result<String, DateError> {
+    let phrase = parse_phrase(text)?;
+    Ok(match calendar.gedcom_escape() {
+        Some(escape) => format!("{escape} {phrase}"),
+        None => phrase,
+    })
+}
+
+/// Parses an exact or partial date, inheriting `default_calendar` when no
+/// escape is present.
+fn parse_exact_with_default(text: &str, default_calendar: Calendar) -> Result<String, DateError> {
+    let explicit = text.trim_start().starts_with("@#D");
+    let (calendar, rest) = if explicit {
+        split_calendar(text)?
+    } else {
+        (default_calendar, text.trim())
+    };
+    if calendar == Calendar::Gregorian {
+        return parse_exact(rest);
+    }
+    parse_exact_calendar(calendar, rest)
+}
+
+fn parse_exact_calendar(calendar: Calendar, text: &str) -> Result<String, DateError> {
+    if is_phrase(text) {
+        return phrase_with_calendar(calendar, text);
+    }
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    if tokens.iter().any(|token| token.eq_ignore_ascii_case("BC")) {
+        return Err(DateError::new(
+            "BC years are only supported in the Gregorian calendar",
+        ));
+    }
+    let parts = match tokens.as_slice() {
+        [] => return Err(DateError::new("date is empty")),
+        [year] => {
+            let year = parse_year_value(year)?;
+            CalendarParts {
+                calendar,
+                year,
+                month: None,
+                day: None,
+            }
+        }
+        [month, year] => {
+            let year = parse_year_value(year)?;
+            let month = calendar
+                .month_from_token(year, month)
+                .ok_or_else(|| DateError::new(format!("unknown {calendar:?} month \"{month}\"")))?;
+            CalendarParts {
+                calendar,
+                year,
+                month: Some(month),
+                day: None,
+            }
+        }
+        [day, month, year] => {
+            let day = parse_day(day)?;
+            let year = parse_year_value(year)?;
+            let month = calendar
+                .month_from_token(year, month)
+                .ok_or_else(|| DateError::new(format!("unknown {calendar:?} month \"{month}\"")))?;
+            if !calendar.is_valid(year, month, day) {
+                return Err(DateError::new(format!(
+                    "day {day} is out of range for {calendar:?} month {month} {year}"
+                )));
+            }
+            CalendarParts {
+                calendar,
+                year,
+                month: Some(month),
+                day: Some(day),
+            }
+        }
+        _ => return Err(DateError::new("date has too many parts")),
+    };
+    Ok(parts.format())
+}
+
+fn parse_year_value(token: &str) -> Result<i32, DateError> {
+    let value = parse_numeric(token, 1, 4, "year")?;
+    i32::try_from(value).map_err(|_| DateError::new("year is out of range"))
 }
 
 fn parse_exact(text: &str) -> Result<String, DateError> {
@@ -508,5 +663,56 @@ mod tests {
     fn validate_matches_canonicalize() {
         assert!(validate("12 JAN 1850").is_ok());
         assert!(validate("31 FEB 1850").is_err());
+    }
+
+    #[test]
+    fn calendar_escapes_are_canonicalised() {
+        assert_eq!(canonical("@#djulian@ 1 jan 1700"), "@#DJULIAN@ 1 JAN 1700");
+        assert_eq!(canonical("@#DHEBREW@ 1 tsh 5784"), "@#DHEBREW@ 1 TSH 5784");
+        assert_eq!(canonical("@#DFRENCH R@ 1 vend 2"), "@#DFRENCH R@ 1 VEND 2");
+        assert_eq!(canonical("@#DGREGORIAN@ 12 JAN 1850"), "12 JAN 1850");
+        assert_eq!(
+            canonical("@#DJULIAN@ BET 1 JAN 1700 AND 1 JAN 1710"),
+            "BET @#DJULIAN@ 1 JAN 1700 AND @#DJULIAN@ 1 JAN 1710"
+        );
+    }
+
+    #[test]
+    fn calendar_invalid_dates_are_rejected() {
+        assert!(canonicalize("@#DHEBREW@ 1 ADS 5785").is_err());
+        assert!(canonicalize("@#DFRENCH R@ 6 COMP 2").is_err());
+        assert!(canonicalize("@#DUNKNOWN@ 1 JAN 1700").is_err());
+        assert!(canonicalize("@#DJULIAN@ 1 JAN").is_err());
+    }
+
+    #[test]
+    fn exact_parts_convert_non_gregorian_dates() {
+        assert_eq!(
+            exact_parts("@#DJULIAN@ 1 JAN 1700"),
+            Some(DateParts {
+                year: 1700,
+                month: Some(1),
+                day: Some(11)
+            })
+        );
+        assert_eq!(
+            exact_calendar_parts("@#DHEBREW@ 1 TSH 5784"),
+            Some(CalendarParts {
+                calendar: Calendar::Hebrew,
+                year: 5784,
+                month: Some(1),
+                day: Some(1)
+            })
+        );
+        assert_eq!(exact_parts("@#DHEBREW@ TSH 5784"), None);
+        assert_eq!(
+            format_calendar_parts(CalendarParts {
+                calendar: Calendar::FrenchRepublican,
+                year: 2,
+                month: Some(1),
+                day: Some(1)
+            }),
+            "@#DFRENCH R@ 1 VEND 2"
+        );
     }
 }
