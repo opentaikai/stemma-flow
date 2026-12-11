@@ -9,6 +9,7 @@ use std::time::Duration;
 use egui::{
     Color32, ColorImage, Context, Rect, RichText, TextureHandle, TextureOptions, Ui, Vec2, Window,
 };
+use image::ImageDecoder as _;
 
 use crate::db::Person;
 use crate::db::albums::{AlbumDraft, AlbumSummary};
@@ -68,12 +69,17 @@ fn load_thumbnail(path: &Path) -> Option<ColorImage> {
     if u64::from(width) * u64::from(height) > THUMB_MAX_SOURCE_PIXELS {
         return None;
     }
-    let image = image::ImageReader::open(path)
+    let mut decoder = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
         .ok()?
-        .decode()
+        .into_decoder()
         .ok()?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
     let thumbnail = image.thumbnail(THUMB_PIXELS, THUMB_PIXELS);
     let rgba = thumbnail.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
@@ -1154,6 +1160,28 @@ mod tests {
         assert!(image.width() <= THUMB_PIXELS as usize);
         assert!(image.height() <= THUMB_PIXELS as usize);
         assert!(load_thumbnail(std::path::Path::new("/definitely/missing/photo.jpg")).is_none());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumbnails_apply_exif_orientation() {
+        let path = std::env::temp_dir().join(format!(
+            "stemma-flow-orientation-{}.jpg",
+            uuid::Uuid::new_v4()
+        ));
+        image::RgbImage::from_pixel(40, 20, image::Rgb([10, 20, 30]))
+            .save(&path)
+            .expect("jpeg writes");
+        let mut metadata = little_exif::metadata::Metadata::new();
+        metadata.set_tag(little_exif::exif_tag::ExifTag::Orientation(vec![6]));
+        metadata.write_to_file(&path).expect("orientation writes");
+
+        let thumbnail = load_thumbnail(&path).expect("oriented image decodes");
+        assert!(
+            thumbnail.size[1] > thumbnail.size[0],
+            "orientation 6 swaps the displayed dimensions"
+        );
 
         let _ = std::fs::remove_file(path);
     }

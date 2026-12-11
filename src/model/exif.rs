@@ -10,6 +10,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use little_exif::exif_tag::ExifTag;
+use little_exif::ifd::ExifTagGroup;
 use little_exif::metadata::Metadata;
 
 const MAX_WRITE_BYTES: u64 = 100 * 1024 * 1024;
@@ -159,6 +160,48 @@ pub fn read(path: &Path) -> Result<ExifSummary, ExifError> {
 
 /// Writes the curated metadata fields, keeping every other EXIF tag.
 pub fn write(path: &Path, update: &ExifUpdate) -> Result<ExifSummary, ExifError> {
+    rewrite(path, |exif| {
+        apply(exif, update);
+        Ok(())
+    })
+}
+
+/// Removes GPS location tags and their primary-IFD pointer, keeping the rest.
+pub fn remove_gps(path: &Path) -> Result<ExifSummary, ExifError> {
+    rewrite(path, |exif| {
+        remove_gps_tags(exif);
+        Ok(())
+    })
+}
+
+/// Removes the embedded EXIF block entirely.
+pub fn clear_metadata(path: &Path) -> Result<ExifSummary, ExifError> {
+    let temp = prepare_temp(path)?;
+    Metadata::file_clear_metadata(temp.path())
+        .map_err(|error| ExifError::Write(error.to_string()))?;
+    read(temp.path()).map_err(|error| ExifError::Write(error.to_string()))?;
+    temp.persist(path)
+        .map_err(|error| ExifError::Write(error.error.to_string()))?;
+    read(path)
+}
+
+fn rewrite(
+    path: &Path,
+    mutate: impl FnOnce(&mut Metadata) -> Result<(), ExifError>,
+) -> Result<ExifSummary, ExifError> {
+    let temp = prepare_temp(path)?;
+    let mut exif = Metadata::new_from_path(temp.path())
+        .map_err(|error| ExifError::Write(error.to_string()))?;
+    mutate(&mut exif)?;
+    exif.write_to_file(temp.path())
+        .map_err(|error| ExifError::Write(error.to_string()))?;
+    read(temp.path()).map_err(|error| ExifError::Write(error.to_string()))?;
+    temp.persist(path)
+        .map_err(|error| ExifError::Write(error.error.to_string()))?;
+    read(path)
+}
+
+fn prepare_temp(path: &Path) -> Result<tempfile::NamedTempFile, ExifError> {
     ensure_regular_file(path)?;
     if !writable_format(path) {
         return Err(ExifError::UnsupportedFormat);
@@ -185,17 +228,20 @@ pub fn write(path: &Path, update: &ExifUpdate) -> Result<ExifSummary, ExifError>
         .tempfile_in(parent)?;
     fs::copy(path, temp.path())?;
     fs::set_permissions(temp.path(), metadata.permissions())?;
+    Ok(temp)
+}
 
-    let mut exif = Metadata::new_from_path(temp.path())
-        .map_err(|error| ExifError::Write(error.to_string()))?;
-    apply(&mut exif, update);
-    exif.write_to_file(temp.path())
-        .map_err(|error| ExifError::Write(error.to_string()))?;
-    read(temp.path()).map_err(|error| ExifError::Write(error.to_string()))?;
-    temp.persist(path)
-        .map_err(|error| ExifError::Write(error.error.to_string()))?;
-
-    read(path)
+fn remove_gps_tags(exif: &mut Metadata) {
+    let gps: Vec<(u16, ExifTagGroup)> = (&*exif)
+        .into_iter()
+        .filter(|tag| tag.get_group() == ExifTagGroup::GPS)
+        .map(|tag| (tag.as_u16(), tag.get_group()))
+        .collect();
+    for (hex, group) in gps {
+        exif.remove_tag_by_hex_group(hex, group);
+    }
+    // Drop the ExifIFD pointer that would otherwise point at the removed IFD.
+    let _ = exif.remove_tag_by_hex_group(0x8825, ExifTagGroup::GENERIC);
 }
 
 /// The one-time backup path for an image.
@@ -355,6 +401,8 @@ mod tests {
         ));
         metadata.set_tag(ExifTag::Artist("Original Artist".to_string()));
         metadata.set_tag(ExifTag::DateTimeOriginal("2020:01:02 03:04:05".to_string()));
+        metadata.set_tag(ExifTag::GPSLatitudeRef("N".to_string()));
+        metadata.set_tag(ExifTag::GPSLongitudeRef("E".to_string()));
         metadata.write_to_file(&path).expect("metadata writes");
         (dir, path)
     }
@@ -421,6 +469,25 @@ mod tests {
         assert!(valid_datetime(" 2020:01:02 03:04:05 "));
         assert!(!valid_datetime("2020-01-02"));
         assert!(!valid_datetime("2020:02:31 00:00:00"));
+    }
+
+    #[test]
+    fn removes_gps_and_all_metadata_with_backups() {
+        let (_dir, path) = image_with_exif("jpg");
+        let summary = read(&path).expect("metadata reads");
+        assert!(summary.has_gps, "the fixture has GPS refs");
+
+        let summary = remove_gps(&path).expect("GPS removes");
+        assert!(!summary.has_gps);
+        assert!(
+            summary.fields.iter().any(|field| field.tag == "Make"),
+            "non-GPS tags survive"
+        );
+
+        let summary = clear_metadata(&path).expect("metadata clears");
+        assert!(summary.fields.is_empty());
+        assert!(summary.editable.description.is_empty());
+        assert!(backup_path(&path).is_file(), "a backup is created");
     }
 
     #[test]

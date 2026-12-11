@@ -702,9 +702,11 @@ views (the app always launches on Graph View):
   PNG and WebP. Saving writes to the original file, keeps a one-time
   `<name>.stemma-original` backup, preserves every other EXIF tag, and
   atomically replaces the file through a same-directory temporary copy.
-  GIF/BMP files and missing paths remain read-only; symbolic links are
-  refused. Because share bundles copy the referenced file, EXIF (including
-  GPS) travels with it.
+  **Remove GPS data** and **Remove all metadata** use the same backup and
+  replacement workflow. Thumbnails apply the EXIF orientation before
+  scaling, so rotated phone photos display upright. GIF/BMP files and
+  missing paths remain read-only; symbolic links are refused. Because share
+  bundles copy the referenced file, EXIF (including GPS) travels with it.
 - **Media albums** — the Media sidebar lists general and per-person albums.
   Create or edit an album with a name, description and optional person, drag
   media onto album rows to add them, drag within an album to reorder, and
