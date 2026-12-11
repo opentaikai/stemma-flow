@@ -14,6 +14,7 @@ use crate::db::Person;
 use crate::db::albums::{AlbumDraft, AlbumSummary};
 use crate::db::media::{MediaDraft, MediaLinkSummary, MediaOwner, MediaRecord, MediaSummary};
 use crate::gui::inspector::person_label;
+use crate::gui::media_exif;
 use crate::i18n::{tr, tr_args, trn};
 
 const THUMB_SIZE: f32 = 64.0;
@@ -140,6 +141,12 @@ impl ThumbnailCache {
             self.insert(result.path, texture);
         }
         ctx.request_repaint();
+    }
+
+    /// Drops a cached thumbnail, e.g. after its source metadata changed.
+    pub fn invalidate(&mut self, path: &Path) {
+        self.entries.remove(path);
+        self.pending.remove(path);
     }
 
     fn insert(&mut self, path: PathBuf, texture: Option<TextureHandle>) {
@@ -295,6 +302,7 @@ pub struct MediaState {
     pub album_confirm_delete: bool,
     pub album_error: Option<String>,
     pub media_albums: Vec<AlbumSummary>,
+    pub exif: media_exif::MediaExifState,
 }
 
 /// Draws the Media tab and returns the action the window should apply.
@@ -514,6 +522,17 @@ pub fn show(
                 );
                 ui.end_row();
             });
+        let exif_path = if state.draft.file_path.trim().is_empty() {
+            None
+        } else {
+            Some(crate::media_path::resolve(
+                db_path,
+                state.draft.file_path.trim(),
+            ))
+        };
+        if let Some(saved) = media_exif::show(ui, &mut state.exif, exif_path.as_deref()) {
+            state.thumbnails.invalidate(&saved);
+        }
         if !state.draft.file_path.trim().is_empty()
             && !crate::media_path::resolve(db_path, &state.draft.file_path).is_file()
         {

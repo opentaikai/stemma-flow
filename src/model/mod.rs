@@ -12,6 +12,7 @@ pub mod date_calc;
 pub mod descendant_list;
 pub mod descendant_view;
 pub mod duplicates;
+pub mod exif;
 pub mod fact;
 pub mod family_view;
 pub mod fan_chart;
