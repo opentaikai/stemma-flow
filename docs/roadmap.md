@@ -163,6 +163,7 @@ Goal: connect people to locations and sources of evidence beyond text.
 | Media albums and drag-and-drop organisation | done | P2 | General and per-person albums with drag/drop add and reorder |
 | Image EXIF metadata viewer and editor | done | P2 | Read-only tag view, description/artist/copyright/date editing, orientation-aware thumbnails and GPS/metadata removal for JPEG, PNG and WebP with originals backed up |
 | Relative media links so trees move between computers | done | P2 | Portable tree-relative paths, import/export and backup restore |
+| Copy media into the tree or keep external links | done | P2 | Collision-safe `media/` copies from the editor and attachment dialog; originals are kept |
 | Broken media link repair | done | P2 | Locate files or preview folder matches by filename |
 | Photo tree and scrapbook | done | P2 | Printable photo chart and album scrapbook HTML |
 

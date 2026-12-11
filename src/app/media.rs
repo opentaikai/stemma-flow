@@ -1,5 +1,6 @@
 //! Media and album actions.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::db::albums::{self as album_store, AlbumDraft, AlbumSummary};
@@ -26,17 +27,53 @@ impl StemmaApp {
         Ok(media_store::load_media(&conn, id)?)
     }
 
-    /// Inserts or updates a media record.
+    /// Inserts or updates a media record without copying the file.
+    #[cfg(test)]
     pub(crate) fn save_media(&mut self, draft: &MediaDraft) -> Result<String, AppError> {
+        self.save_media_with_storage(draft, false)
+    }
+
+    /// Inserts or updates a media record, optionally copying the file into the tree.
+    pub(crate) fn save_media_with_storage(
+        &mut self,
+        draft: &MediaDraft,
+        copy_into_tree: bool,
+    ) -> Result<String, AppError> {
+        let tree_base = self.active_db().and_then(Path::parent);
+        let (stored_draft, created) = if copy_into_tree {
+            let tree_dir = tree_base.ok_or(AppError::NoTree)?;
+            let source = crate::media_path::resolve(Some(tree_dir), &draft.file_path);
+            let copied = crate::media_copy::copy_into_tree(tree_dir, &source)?;
+            (
+                MediaDraft {
+                    file_path: copied.stored_path,
+                    ..draft.clone()
+                },
+                copied.created,
+            )
+        } else {
+            (draft.clone(), None)
+        };
+
         let conn = self.tree.conn()?;
-        let id = media_store::save_media_with_base(
-            &conn,
-            draft,
-            self.active_db().and_then(Path::parent),
-        )?;
+        let saved = media_store::save_media_with_base(&conn, &stored_draft, tree_base);
         drop(conn);
-        self.set_status(UiStatus::success("status.media_saved"));
-        Ok(id)
+        match saved {
+            Ok(id) => {
+                self.set_status(UiStatus::success(if created.is_some() {
+                    "status.media_copied"
+                } else {
+                    "status.media_saved"
+                }));
+                Ok(id)
+            }
+            Err(error) => {
+                if let Some(path) = created {
+                    let _ = fs::remove_file(path);
+                }
+                Err(error.into())
+            }
+        }
     }
 
     /// Points an existing media record at a new file while preserving its links.
@@ -232,5 +269,66 @@ impl StemmaApp {
             media_id,
             surname_first,
         )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::create_tree;
+    use std::fs;
+
+    #[test]
+    fn copy_storage_writes_a_relative_media_path() -> Result<(), AppError> {
+        let tree = tempfile::tempdir()?;
+        let db = tree.path().join("tree.db");
+        create_tree(&db)?;
+        let outside = tempfile::tempdir()?;
+        let source = outside.path().join("photo.jpg");
+        fs::write(&source, b"jpeg bytes")?;
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db);
+        let id = app.save_media_with_storage(
+            &MediaDraft {
+                file_path: source.to_string_lossy().to_string(),
+                caption: "Photo".to_string(),
+                ..MediaDraft::default()
+            },
+            true,
+        )?;
+        let record = app.load_media(&id)?.expect("media record");
+        assert!(record.file_path.starts_with("media/"));
+        assert!(tree.path().join(&record.file_path).is_file());
+        assert!(source.is_file(), "the original is kept");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_database_save_removes_the_copied_file() -> Result<(), AppError> {
+        let tree = tempfile::tempdir()?;
+        let db = tree.path().join("tree.db");
+        create_tree(&db)?;
+        let outside = tempfile::tempdir()?;
+        let source = outside.path().join("photo.jpg");
+        fs::write(&source, b"jpeg bytes")?;
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db);
+        let result = app.save_media_with_storage(
+            &MediaDraft {
+                id: Some("missing".to_string()),
+                file_path: source.to_string_lossy().to_string(),
+                ..MediaDraft::default()
+            },
+            true,
+        );
+        assert!(result.is_err());
+        let media_dir = tree.path().join("media");
+        let entries = fs::read_dir(&media_dir)
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(entries, 0, "the copied file is removed on failure");
+        Ok(())
     }
 }

@@ -1761,7 +1761,10 @@ impl TreeWindow {
                 self.media.error = None;
             }
             MediaEvent::Select(id) => self.load_media_draft(&id),
-            MediaEvent::Save(draft) => match self.app.save_media(&draft) {
+            MediaEvent::Save {
+                draft,
+                copy_into_tree,
+            } => match self.app.save_media_with_storage(&draft, copy_into_tree) {
                 Ok(id) => {
                     self.media.selected = Some(id);
                     self.media.loaded = false;
@@ -2112,10 +2115,10 @@ impl TreeWindow {
                     }
                 }
             }
-            Some(MediaAttachOutcome::AddFromFile) => {
+            Some(MediaAttachOutcome::AddFromFile { copy_into_tree }) => {
                 if let Some(path) = dialogs::pick_media_path() {
                     let draft = media_draft_for_path(&path);
-                    match self.app.save_media(&draft) {
+                    match self.app.save_media_with_storage(&draft, copy_into_tree) {
                         Ok(media_id) => {
                             if let Err(error) = self.app.attach_media(&media_id, &state.owner) {
                                 state.error = Some(super::error_text(&error));
