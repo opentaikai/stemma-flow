@@ -2927,7 +2927,10 @@ fn ui_created_repositories_round_trip() -> Result<(), GedcomError> {
         &mut conn,
         &RepositoryDraft {
             name: "Uppsala Archive".to_string(),
+            repository_type: "Archive".to_string(),
             address: "Main Street\nUppsala".to_string(),
+            email: "archive@example.org".to_string(),
+            web: "https://example.org".to_string(),
             notes: "First line\nSecond line".to_string(),
             links: vec![RepositoryLinkDraft {
                 source_id: "s1".to_string(),
@@ -2943,8 +2946,11 @@ fn ui_created_repositories_round_trip() -> Result<(), GedcomError> {
     for expected in [
         "0 @R1@ REPO",
         "1 NAME Uppsala Archive",
+        "1 _TYPE Archive",
         "1 ADDR Main Street",
         "2 CONT Uppsala",
+        "1 EMAIL archive@example.org",
+        "1 WWW https://example.org",
         "1 NOTE First line",
         "2 CONT Second line",
         "1 REPO @R1@",
@@ -2970,7 +2976,10 @@ fn ui_created_repositories_round_trip() -> Result<(), GedcomError> {
         .expect("load")
         .expect("repository exists");
     assert_eq!(loaded.name, "Uppsala Archive");
+    assert_eq!(loaded.repository_type.as_deref(), Some("Archive"));
     assert_eq!(loaded.address.as_deref(), Some("Main Street\nUppsala"));
+    assert_eq!(loaded.email.as_deref(), Some("archive@example.org"));
+    assert_eq!(loaded.web.as_deref(), Some("https://example.org"));
     assert_eq!(loaded.notes.as_deref(), Some("First line\nSecond line"));
     assert_eq!(loaded.links.len(), 1);
     assert_eq!(loaded.links[0].source_title, "Parish Book");
@@ -2980,6 +2989,82 @@ fn ui_created_repositories_round_trip() -> Result<(), GedcomError> {
         export_to_gedcom(&fresh)?,
         exported,
         "repository metadata must round-trip byte for byte"
+    );
+    Ok(())
+}
+
+#[test]
+fn repository_contacts_round_trip() -> Result<(), GedcomError> {
+    use crate::db::repositories::{list_repositories, load_repository};
+
+    let sample = "\
+0 @R1@ REPO
+1 NAME Uppsala Archive
+1 _TYPE Archive
+1 ADDR Main Street
+1 EMAIL archive@example.org
+1 WWW https://example.org
+1 NOTE Reading room
+0 @R2@ REPO
+1 NAME Lund Library
+1 TYPE Library
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(sample))?;
+    assert!(
+        report.warnings.is_empty(),
+        "repository contacts must import without warnings: {:?}",
+        report.warnings
+    );
+
+    let repositories = list_repositories(&conn).map_err(GedcomError::Store)?;
+    assert_eq!(repositories.len(), 2);
+    let archive = repositories
+        .iter()
+        .find(|repository| repository.name == "Uppsala Archive")
+        .expect("archive exists");
+    let archive_record = load_repository(&conn, &archive.id)
+        .map_err(GedcomError::Store)?
+        .expect("archive loads");
+    assert_eq!(archive_record.repository_type.as_deref(), Some("Archive"));
+    assert_eq!(archive_record.email.as_deref(), Some("archive@example.org"));
+    assert_eq!(archive_record.web.as_deref(), Some("https://example.org"));
+    let library = repositories
+        .iter()
+        .find(|repository| repository.name == "Lund Library")
+        .expect("library exists");
+    let library_record = load_repository(&conn, &library.id)
+        .map_err(GedcomError::Store)?
+        .expect("library loads");
+    assert_eq!(library_record.repository_type.as_deref(), Some("Library"));
+
+    let exported = export_to_gedcom(&conn)?;
+    for expected in [
+        "1 NAME Uppsala Archive",
+        "1 _TYPE Archive",
+        "1 EMAIL archive@example.org",
+        "1 WWW https://example.org",
+        "1 NAME Lund Library",
+        "1 _TYPE Library",
+    ] {
+        assert!(
+            exported.contains(expected),
+            "export must contain {expected:?}: {exported:?}"
+        );
+    }
+
+    let mut fresh = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut fresh, Cursor::new(exported.clone()))?;
+    assert!(
+        report.warnings.is_empty(),
+        "repository contacts must re-import cleanly: {:?}",
+        report.warnings
+    );
+    assert_eq!(
+        export_to_gedcom(&fresh)?,
+        exported,
+        "repository contacts must round-trip byte for byte"
     );
     Ok(())
 }

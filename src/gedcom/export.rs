@@ -166,7 +166,10 @@ struct ParticipantRow {
 struct RepositoryRow {
     id: String,
     name: String,
+    repository_type: Option<String>,
     address: Option<String>,
+    email: Option<String>,
+    web: Option<String>,
     notes: Option<String>,
 }
 
@@ -589,14 +592,19 @@ pub fn export_to_gedcom_with_bases(
         .collect();
 
     let mut repositories = Vec::new();
-    let mut stmt =
-        conn.prepare("SELECT id, name, address, notes FROM repositories ORDER BY rowid")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, repository_type, address, email, web, notes
+         FROM repositories ORDER BY rowid",
+    )?;
     let rows = stmt.query_map([], |row| {
         Ok(RepositoryRow {
             id: row.get(0)?,
             name: row.get(1)?,
-            address: row.get(2)?,
-            notes: row.get(3)?,
+            repository_type: row.get(2)?,
+            address: row.get(3)?,
+            email: row.get(4)?,
+            web: row.get(5)?,
+            notes: row.get(6)?,
         })
     })?;
     for row in rows {
@@ -1159,8 +1167,17 @@ pub fn export_to_gedcom_with_bases(
     for (index, repository) in repositories.iter().enumerate() {
         let _ = writeln!(out, "0 @R{}@ REPO", index + 1);
         let _ = writeln!(out, "1 NAME {}", repository.name);
+        if let Some(repository_type) = &repository.repository_type {
+            push_text(&mut out, 1, "_TYPE", repository_type);
+        }
         if let Some(address) = &repository.address {
             push_text(&mut out, 1, "ADDR", address);
+        }
+        if let Some(email) = &repository.email {
+            push_text(&mut out, 1, "EMAIL", email);
+        }
+        if let Some(web) = &repository.web {
+            push_text(&mut out, 1, "WWW", web);
         }
         if let Some(note) = &repository.notes {
             push_text(&mut out, 1, "NOTE", note);
