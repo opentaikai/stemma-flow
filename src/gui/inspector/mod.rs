@@ -72,6 +72,7 @@ pub enum InspectorAction {
         source_id: String,
         target: String,
         page: Option<String>,
+        date: Option<String>,
     },
     /// Attach an existing citation to another event.
     AttachCitation {

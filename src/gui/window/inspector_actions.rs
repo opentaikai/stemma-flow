@@ -330,12 +330,17 @@ impl TreeWindow {
                 source_id,
                 target,
                 page,
-            } => match self
-                .app
-                .add_citation(&source_id, &person_id, &target, page.as_deref())
-            {
+                date,
+            } => match self.app.add_citation(
+                &source_id,
+                &person_id,
+                &target,
+                page.as_deref(),
+                date.as_deref(),
+            ) {
                 Ok(_) => {
                     editor.citations.add_page.clear();
+                    editor.citations.add_date.clear();
                     self.fill_editor_citations(&mut editor.citations, &person_id);
                 }
                 Err(error) => editor.citations.error = Some(super::error_text(&error)),
@@ -689,12 +694,17 @@ impl TreeWindow {
                 source_id,
                 target,
                 page,
-            } => match self
-                .app
-                .add_citation(&source_id, person_id, &target, page.as_deref())
-            {
+                date,
+            } => match self.app.add_citation(
+                &source_id,
+                person_id,
+                &target,
+                page.as_deref(),
+                date.as_deref(),
+            ) {
                 Ok(_) => {
                     self.inspector.citations.add_page.clear();
+                    self.inspector.citations.add_date.clear();
                     self.inspector.citations.loaded = false;
                 }
                 Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),

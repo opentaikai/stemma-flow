@@ -167,10 +167,12 @@ pub(super) fn citations_card(
                     source_id,
                     target,
                     page,
+                    date,
                 } => InspectorAction::AddCitation {
                     source_id,
                     target,
                     page,
+                    date,
                 },
                 CitationsEvent::Attach {
                     citation_id,
