@@ -9,6 +9,14 @@ use egui::{RichText, Ui};
 use crate::i18n::{tr, tr_args};
 use crate::model::exif::{self, ExifEditable, ExifSummary, ExifUpdate};
 
+/// A pending metadata write or cleanup action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExifAction {
+    Save,
+    RemoveGps,
+    ClearAll,
+}
+
 /// State of the EXIF section for the selected media file.
 #[derive(Default)]
 pub struct MediaExifState {
@@ -17,7 +25,7 @@ pub struct MediaExifState {
     pub draft: ExifEditable,
     pub error: Option<String>,
     pub status: Option<String>,
-    pub confirm: bool,
+    pub pending: Option<ExifAction>,
     saving: bool,
     result: Option<Receiver<Result<ExifSummary, String>>>,
     save_path: Option<PathBuf>,
@@ -34,7 +42,7 @@ impl MediaExifState {
         self.draft = ExifEditable::default();
         self.error = None;
         self.status = None;
-        self.confirm = false;
+        self.pending = None;
         let Some(path) = path else {
             return;
         };
@@ -84,33 +92,49 @@ impl MediaExifState {
         }
     }
 
-    fn start_save(&mut self, path: &Path) {
-        if !exif::valid_datetime(&self.draft.date_time_original) {
-            self.error = Some(tr("media_exif.invalid_date").to_string());
-            return;
-        }
-        let Some(summary) = self.summary.as_ref() else {
-            return;
+    fn start_action(&mut self, path: &Path, action: ExifAction) {
+        let update = if action == ExifAction::Save {
+            if !exif::valid_datetime(&self.draft.date_time_original) {
+                self.error = Some(tr("media_exif.invalid_date").to_string());
+                return;
+            }
+            let Some(summary) = self.summary.as_ref() else {
+                return;
+            };
+            let update = ExifUpdate::changed_from(summary, &self.draft);
+            if update.is_empty() {
+                self.pending = None;
+                return;
+            }
+            Some(update)
+        } else {
+            None
         };
-        let update = ExifUpdate::changed_from(summary, &self.draft);
-        if update.is_empty() {
-            self.confirm = false;
-            return;
-        }
+
         let path = path.to_path_buf();
         let save_path = path.clone();
         let (sender, receiver) = mpsc::channel();
         let spawned = thread::Builder::new()
-            .name("media-exif-save".to_string())
+            .name("media-exif-write".to_string())
             .spawn(move || {
-                let _ = sender.send(exif::write(&path, &update).map_err(|error| error.to_string()));
+                let result = match action {
+                    ExifAction::Save => {
+                        let Some(update) = update.as_ref() else {
+                            return;
+                        };
+                        exif::write(&path, update)
+                    }
+                    ExifAction::RemoveGps => exif::remove_gps(&path),
+                    ExifAction::ClearAll => exif::clear_metadata(&path),
+                };
+                let _ = sender.send(result.map_err(|error| error.to_string()));
             });
         match spawned {
             Ok(_) => {
                 self.result = Some(receiver);
                 self.save_path = Some(save_path);
                 self.saving = true;
-                self.confirm = false;
+                self.pending = None;
                 self.error = None;
                 self.status = None;
             }
@@ -183,37 +207,71 @@ pub fn show(ui: &mut Ui, state: &mut MediaExifState, path: Option<&Path>) -> Opt
                     });
                 let dirty = state.draft != summary.editable;
                 ui.label(RichText::new(tr("media_exif.write_warning")).weak().small());
-                if ui
-                    .add_enabled(
-                        dirty && !state.saving,
-                        egui::Button::new(tr("media_exif.save")),
-                    )
-                    .clicked()
-                {
-                    state.confirm = true;
-                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            dirty && !state.saving,
+                            egui::Button::new(tr("media_exif.save")),
+                        )
+                        .clicked()
+                    {
+                        state.pending = Some(ExifAction::Save);
+                    }
+                    if summary.has_gps
+                        && ui
+                            .add_enabled(
+                                !state.saving,
+                                egui::Button::new(tr("media_exif.remove_gps")),
+                            )
+                            .clicked()
+                    {
+                        state.pending = Some(ExifAction::RemoveGps);
+                    }
+                    if !summary.fields.is_empty()
+                        && ui
+                            .add_enabled(
+                                !state.saving,
+                                egui::Button::new(tr("media_exif.remove_all")),
+                            )
+                            .clicked()
+                    {
+                        state.pending = Some(ExifAction::ClearAll);
+                    }
+                });
                 if state.saving {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(tr("media_exif.saving"));
                     });
                 }
-                if state.confirm {
+                if let Some(action) = state.pending {
                     let backup = exif::backup_path(path);
+                    let prompt = match action {
+                        ExifAction::Save => tr("media_exif.confirm"),
+                        ExifAction::RemoveGps => tr("media_exif.confirm_remove_gps"),
+                        ExifAction::ClearAll => tr("media_exif.confirm_remove_all"),
+                    };
+                    let confirm = match action {
+                        ExifAction::Save => tr("media_exif.confirm"),
+                        ExifAction::RemoveGps => tr("media_exif.remove_gps_confirm"),
+                        ExifAction::ClearAll => tr("media_exif.remove_all_confirm"),
+                    };
                     ui.separator();
+                    ui.label(RichText::new(prompt).strong());
                     ui.label(
                         RichText::new(tr_args(
                             "media_exif.backup_hint",
                             &[("path", backup.display().to_string())],
                         ))
-                        .strong(),
+                        .weak()
+                        .small(),
                     );
                     ui.horizontal(|ui| {
-                        if ui.button(tr("media_exif.confirm")).clicked() {
-                            state.start_save(path);
+                        if ui.button(confirm).clicked() {
+                            state.start_action(path, action);
                         }
                         if ui.button(tr("common.cancel")).clicked() {
-                            state.confirm = false;
+                            state.pending = None;
                         }
                     });
                 }
