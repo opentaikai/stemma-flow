@@ -690,7 +690,11 @@ views (the app always launches on Graph View):
   folder are stored relative to the database and resolved when opened, so
   moving the tree and its media together keeps the links working; external
   files stay absolute. The editor shows the stored path and a hint when it
-  is relative. Deleting a record cascades its attachments. **Media…** dialogs
+  is relative. New files can instead be **copied into the tree** under its
+  `media/` folder; collisions get a numeric suffix (`photo-1.jpg`), the
+  original stays in place, and files already inside the tree are not
+  duplicated. The attachment dialog offers the same choice. Deleting a
+  media record never deletes a copied file. **Media…** dialogs
   on person, family, fact, source and place records list attached media,
   attach existing records, add a file directly and detach links.
   Citation/place media now round-trip through GEDCOM; copying files into the
