@@ -696,6 +696,15 @@ views (the app always launches on Graph View):
   Citation/place media now round-trip through GEDCOM; copying files into the
   tree remains deferred. Media attached to a person can be marked as that
   person's **portrait** in the editor and is used by the photo tree.
+  The editor also shows an **EXIF metadata** section. It reads all tags
+  read-only, flags GPS location data, and lets the user edit
+  `ImageDescription`, `Artist`, `Copyright` and `DateTimeOriginal` for JPEG,
+  PNG and WebP. Saving writes to the original file, keeps a one-time
+  `<name>.stemma-original` backup, preserves every other EXIF tag, and
+  atomically replaces the file through a same-directory temporary copy.
+  GIF/BMP files and missing paths remain read-only; symbolic links are
+  refused. Because share bundles copy the referenced file, EXIF (including
+  GPS) travels with it.
 - **Media albums** — the Media sidebar lists general and per-person albums.
   Create or edit an album with a name, description and optional person, drag
   media onto album rows to add them, drag within an album to reorder, and
