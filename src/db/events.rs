@@ -1,4 +1,4 @@
-//! Place-event loading and editing.
+//! Event loading, editing and comparison.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -18,6 +18,19 @@ pub struct PlaceEventRecord {
     pub private: bool,
     pub person_id: Option<String>,
     pub family_id: Option<String>,
+}
+
+/// One event attached to a person, used by the event comparison tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonEventRow {
+    pub event_id: String,
+    pub event_type: String,
+    pub label: String,
+    pub date: Option<String>,
+    pub place: Option<String>,
+    pub value: Option<String>,
+    pub role: Option<String>,
+    pub private: bool,
 }
 
 /// The editable fields of a place event.
@@ -58,6 +71,46 @@ pub fn load_event(conn: &Connection, event_id: &str) -> DbResult<Option<PlaceEve
         )
         .optional()?;
     Ok(record)
+}
+
+/// Lists every event a person is connected to: their own events, family
+/// events where they are a spouse, and events where they are a participant.
+pub fn list_person_events(conn: &Connection, person_id: &str) -> DbResult<Vec<PersonEventRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT e.id, e.event_type, COALESCE(ft.label, e.event_type),
+                e.date, pl.name, e.description,
+                CASE WHEN e.person_id = ?1 THEN NULL
+                     ELSE COALESCE(r.label, ep.role_key) END,
+                e.private
+         FROM events e
+         LEFT JOIN fact_types ft ON ft.key = e.event_type
+         LEFT JOIN places pl ON pl.id = e.place_id
+         LEFT JOIN event_participants ep
+                ON ep.event_id = e.id AND ep.person_id = ?1
+         LEFT JOIN fact_type_roles r
+                ON r.fact_type_key = e.event_type AND r.role_key = ep.role_key
+         WHERE e.person_id = ?1
+            OR (ep.person_id = ?1 AND (e.person_id IS NULL OR e.person_id <> ?1))
+            OR e.family_id IN (
+                SELECT id FROM families WHERE husband_id = ?1 OR wife_id = ?1
+            )
+         ORDER BY e.event_type, e.date, e.id",
+    )?;
+    let rows = stmt
+        .query_map(params![person_id], |row| {
+            Ok(PersonEventRow {
+                event_id: row.get(0)?,
+                event_type: row.get(1)?,
+                label: row.get(2)?,
+                date: row.get(3)?,
+                place: row.get(4)?,
+                value: row.get(5)?,
+                role: row.get(6)?,
+                private: row.get::<_, i64>(7)? != 0,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// Updates the editable event fields; an empty date or description clears it.
@@ -121,6 +174,51 @@ mod tests {
         assert!(record.private);
         assert_eq!(record.person_id.as_deref(), Some("p1"));
         assert_eq!(record.family_id, None);
+    }
+
+    #[test]
+    fn lists_own_family_and_participant_events() {
+        let conn = connection();
+        conn.execute_batch(
+            "INSERT INTO people (id, given_name, surname, gender)
+             VALUES ('p2', 'Otto', 'King', 'M'),
+                    ('p3', 'Bo', 'King', 'M');
+             INSERT INTO families (id, husband_id, wife_id)
+             VALUES ('f1', 'p1', 'p2');
+             INSERT INTO events
+                (id, event_type, date, place_id, description, private, person_id, family_id)
+             VALUES ('e2', 'MARRIAGE', '1850', 'pl1', 'Wedding', 0, NULL, 'f1'),
+                    ('e3', 'CENSUS', '1851', 'pl1', 'Household', 1, 'p2', NULL),
+                    ('e4', 'OCCUPATION', '1852', NULL, 'Unrelated', 0, 'p3', NULL);
+             INSERT INTO event_participants (event_id, person_id, role_key)
+             VALUES ('e2', 'p1', 'WITNESS'),
+                    ('e3', 'p1', 'WITNESS');",
+        )
+        .expect("comparison fixtures");
+
+        let events = list_person_events(&conn, "p1").expect("events list");
+        assert_eq!(events.len(), 3, "own, family and participant events");
+        let marriage = events
+            .iter()
+            .find(|event| event.event_id == "e2")
+            .expect("marriage event");
+        assert_eq!(marriage.event_type, "MARRIAGE");
+        assert_eq!(marriage.role.as_deref(), Some("WITNESS"));
+        let census = events
+            .iter()
+            .find(|event| event.event_id == "e3")
+            .expect("census event");
+        assert_eq!(census.role.as_deref(), Some("WITNESS"));
+        assert!(census.private);
+        assert!(
+            events.iter().all(|event| event.event_id != "e4"),
+            "unrelated events are excluded"
+        );
+        assert!(
+            list_person_events(&conn, "missing")
+                .expect("empty")
+                .is_empty()
+        );
     }
 
     #[test]
