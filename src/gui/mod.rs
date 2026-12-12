@@ -20,6 +20,7 @@ pub mod date_calculator;
 pub mod date_picker;
 pub mod descendant_list;
 pub mod dialogs;
+pub mod event_comparison;
 pub mod event_editor;
 pub mod export_dialog;
 pub mod fact_types;

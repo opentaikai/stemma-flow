@@ -20,6 +20,7 @@ use super::couples;
 use super::database_tools;
 use super::dataclean as dataclean_ui;
 use super::date_calculator;
+use super::event_comparison;
 use super::event_editor;
 use super::fact_types;
 use super::file_prompt;
@@ -98,6 +99,7 @@ pub struct TreeWindow {
     pub(super) couple_rows_stale: bool,
     pub(super) association_view: associations_view::AssociationViewState,
     pub(super) relationship_calculator: relationship_calculator::RelationshipCalculatorState,
+    pub(super) event_comparison: event_comparison::EventComparisonState,
     pub(super) merge: merge_dialog::MergeState,
     pub(super) db_tools: database_tools::DatabaseToolsState,
     pub(super) data_clean: dataclean_ui::DataCleanState,
@@ -158,6 +160,7 @@ impl TreeWindow {
             association_view: associations_view::AssociationViewState::default(),
             relationship_calculator: relationship_calculator::RelationshipCalculatorState::default(
             ),
+            event_comparison: event_comparison::EventComparisonState::default(),
             merge: merge_dialog::MergeState::default(),
             db_tools: database_tools::DatabaseToolsState::default(),
             data_clean: dataclean_ui::DataCleanState::default(),
@@ -245,6 +248,7 @@ impl TreeWindow {
             self.show_print_settings_window(ctx);
             self.show_event_editor(ctx);
             self.show_relationship_calculator(ctx);
+            self.show_event_comparison(ctx);
             self.show_merge_window(ctx);
             self.show_database_tools(ctx);
             self.show_data_clean_window(ctx);
