@@ -1330,6 +1330,10 @@ impl<R: BufRead> RecordReader<R> {
                 } else if media.slot.is_some() {
                     media_child(&mut rec.media, media, line, line_no, 1, &mut warning);
                 } else if line.level == 2 {
+                    if line.tag != "CONT" && line.tag != "CONC" {
+                        *text_continuation = false;
+                        *note_continuation = false;
+                    }
                     if line.tag == "PHRASE" && *data_date_phrase {
                         if rec.data_date.is_none() {
                             rec.data_date = Some(format!("({})", line.payload.trim()));
