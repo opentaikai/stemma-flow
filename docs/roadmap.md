@@ -146,6 +146,7 @@ Goal: keep research organised beside the people it concerns.
 | Bookmarks, history and back/forward navigation | done | P2 | Workspace toolbar navigation with 50-person session history and persistent per-tree bookmarks |
 | Date calculator and pop-up calendar | done | P2 | Difference/arithmetic/conversion calculator and reusable multi-calendar picker for vital and task dates |
 | Soundex calculator | done | P2 | American Soundex, Daitch–Mokotoff and Cologne with optional name comparison |
+| Event comparison tool | done | P2 | Side-by-side two-person event comparison with shared and matching-detail markers |
 
 ## M4 - Places and media (P1)
 

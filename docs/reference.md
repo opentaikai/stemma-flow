@@ -520,6 +520,21 @@ Common accented Latin letters are folded to ASCII before encoding;
 punctuation and non-Latin letters are ignored. The calculator is read-only
 and does not currently change duplicate scoring.
 
+## Event comparison
+
+**Tools > Event Comparison…** opens a read-only side-by-side comparison of
+two people's events. The first person is prefilled from the tree root when
+available and the second from the current selection. Each person's own
+events, family events where they are a spouse and events where they are a
+participant are included, and events are grouped by fact type in
+chronological order with undated events last.
+
+An event is marked **shared** when the same event record is linked to both
+people, and **same details** when a separate event records the same fact
+type, date and place. Events with no date and no place are never treated as
+matching details. Private events remain visible in this internal research
+view with a **private** marker. The tool never writes to the tree.
+
 ## Native file dialogs & background jobs
 
 - `gui::dialogs::{pick_gedcom_import_path, prompt_gedcom_export_path,
