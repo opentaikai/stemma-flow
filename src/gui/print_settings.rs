@@ -140,10 +140,19 @@ pub fn show(ctx: &Context, state: &mut PrintSettingsState) -> Option<PrintSettin
             });
             ui.horizontal(|ui| {
                 ui.label(tr("print_settings.save_format"));
-                ui.selectable_value(&mut state.report_format, ReportFormat::Html, "HTML");
-                ui.selectable_value(&mut state.report_format, ReportFormat::Pdf, "PDF");
+                egui::ComboBox::from_id_salt("print_settings_format")
+                    .selected_text(state.report_format.label())
+                    .show_ui(ui, |ui| {
+                        for format in ReportFormat::ALL {
+                            ui.selectable_value(&mut state.report_format, format, format.label());
+                        }
+                    });
             });
-            ui.label(RichText::new(tr("print_settings.pdf_hint")).weak().small());
+            ui.label(
+                RichText::new(tr("print_settings.format_hint"))
+                    .weak()
+                    .small(),
+            );
             ui.separator();
             egui::Grid::new("print_settings_fields")
                 .num_columns(2)

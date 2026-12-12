@@ -112,6 +112,10 @@ pub fn prompt_report_path(
     let (label, extensions) = match format {
         ReportFormat::Html => ("HTML Report", &["html", "htm"][..]),
         ReportFormat::Pdf => ("PDF Report", &["pdf"][..]),
+        ReportFormat::Odt => ("OpenDocument Text", &["odt"][..]),
+        ReportFormat::Rtf => ("RTF Document", &["rtf"][..]),
+        ReportFormat::Latex => ("LaTeX Document", &["tex"][..]),
+        ReportFormat::Text => ("Plain Text", &["txt"][..]),
     };
     let mut dialog = FileDialog::new()
         .add_filter(label, extensions)
@@ -170,6 +174,13 @@ mod tests {
             "pedigree-Ada-20260101.html"
         );
         assert_eq!(report_file_name("report", ReportFormat::Pdf), "report.pdf");
+        assert_eq!(report_file_name("report", ReportFormat::Odt), "report.odt");
+        assert_eq!(report_file_name("report", ReportFormat::Rtf), "report.rtf");
+        assert_eq!(
+            report_file_name("report", ReportFormat::Latex),
+            "report.tex"
+        );
+        assert_eq!(report_file_name("report", ReportFormat::Text), "report.txt");
     }
 
     #[test]

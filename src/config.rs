@@ -339,7 +339,7 @@ mod tests {
             allow_online_geocoding: true,
             allow_online_map_tiles: true,
             language: "de".to_string(),
-            report_format: ReportFormat::Pdf,
+            report_format: ReportFormat::Odt,
             saved_searches: vec![SavedPersonSearch::new(
                 "London born",
                 crate::model::person_search::PersonSearchCriteria {

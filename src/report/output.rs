@@ -1,16 +1,22 @@
-//! Shared report output dispatch for HTML and PDF.
+//! Shared report output dispatch for the supported report formats.
 
 use std::path::Path;
 
 use crate::model::print_profile::ReportKind;
+use crate::model::report_format::ReportFormat;
 
-/// Writes report HTML, rendering a PDF when the destination ends in `.pdf`.
+/// Writes report HTML in the format selected by the destination extension.
 pub fn write(path: &Path, html: &str) -> Result<usize, String> {
-    if is_pdf_path(path) {
-        crate::report::pdf::write(path, html)
-    } else {
-        std::fs::write(path, html.as_bytes()).map_err(|error| error.to_string())?;
-        Ok(html.len())
+    match ReportFormat::from_path(path).unwrap_or(ReportFormat::Html) {
+        ReportFormat::Html => {
+            std::fs::write(path, html.as_bytes()).map_err(|error| error.to_string())?;
+            Ok(html.len())
+        }
+        ReportFormat::Pdf => crate::report::pdf::write(path, html),
+        ReportFormat::Odt => crate::report::format::write_odt(path, html),
+        ReportFormat::Rtf => crate::report::format::write_rtf(path, html),
+        ReportFormat::Latex => crate::report::format::write_latex(path, html),
+        ReportFormat::Text => crate::report::format::write_text(path, html),
     }
 }
 
@@ -27,9 +33,7 @@ pub fn write_report(
 }
 
 pub fn is_pdf_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+    ReportFormat::from_path(path) == Some(ReportFormat::Pdf)
 }
 
 #[cfg(test)]
@@ -86,6 +90,48 @@ mod tests {
             std::fs::read_to_string(&path).expect("read"),
             "<html>ok</html>"
         );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn dispatches_by_extension_for_new_formats() {
+        let base = std::env::temp_dir().join(format!("stemma-output-{}", uuid::Uuid::new_v4()));
+        let html = "<html><body><h1>Report</h1><p>Ada</p></body></html>";
+        let rtf = base.with_extension("rtf");
+        write(&rtf, html).expect("rtf");
+        assert!(
+            std::fs::read_to_string(&rtf)
+                .expect("rtf read")
+                .starts_with("{\\rtf1")
+        );
+        let tex = base.with_extension("tex");
+        write(&tex, html).expect("tex");
+        assert!(
+            std::fs::read_to_string(&tex)
+                .expect("tex read")
+                .contains("\\documentclass")
+        );
+        let odt = base.with_extension("odt");
+        write(&odt, html).expect("odt");
+        let bytes = std::fs::read(&odt).expect("odt read");
+        assert_eq!(bytes.get(..2), Some(b"PK".as_slice()));
+        for path in [rtf, tex, odt] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn writes_plain_text_reports() {
+        let path = std::env::temp_dir().join(format!("stemma-output-{}.txt", uuid::Uuid::new_v4()));
+        let bytes = write(
+            &path,
+            "<html><body><h1>Report</h1><p>Ada &amp; King</p></body></html>",
+        )
+        .expect("text writes");
+        let contents = std::fs::read_to_string(&path).expect("read");
+        assert!(contents.contains("Report"));
+        assert!(contents.contains("Ada & King"));
+        assert!(bytes > 0);
         let _ = std::fs::remove_file(path);
     }
 }
