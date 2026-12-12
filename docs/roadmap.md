@@ -203,7 +203,8 @@ features are opt-in and can be disabled.
 
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
-| GEDCOM 7.0 round-trip | deferred | P2 | Keep 5.5.1 support |
+| GEDCOM 7.0 import and export | done | P2 | Auto-detected import and opt-in export; 5.5.1 remains the default |
+| GEDCOM 7.0 full fidelity | deferred | P2 | GEDZIP, every extension, and complete 7.0 metadata |
 | Direct importers: Family Tree Maker, Legacy, PAF, TMG, Family Origins | deferred | P2 | Format-specific parsers |
 | FamilySearch Family Tree sync | deferred | P2 | OAuth, review before write |
 | Ancestry TreeShare (upload and download) | deferred | P2 | Credentials and conflict review |
