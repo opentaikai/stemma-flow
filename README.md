@@ -38,7 +38,8 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
   detection and merge, DataClean and PlaceClean.
 - **Reports and publishing:** family group sheets, individual summaries and
   lists, ahnentafel, descendant lists, kinship, timelines, calendars,
-  administrative lists, family history books and a static website.
+  administrative lists, family history books and a static website. Reports
+  export as HTML, PDF, OpenDocument, RTF, LaTeX or plain text.
 - **Change history:** optional per-tree save explanations, draft snapshots
   with conflict detection, and a filterable audit log exported as HTML, PDF
   or CSV.

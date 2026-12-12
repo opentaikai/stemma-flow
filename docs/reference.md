@@ -875,12 +875,12 @@ views (the app always launches on Graph View):
   Chart**, **Hourglass & Bow-tie** and **Wall Charts** dialogs include an
   **SVG…** button that saves the inline chart as a standalone SVG with its
   styles and embedded images. The main **Export…** button keeps using the
-  global HTML/PDF format from Print Settings.
+  global report format from Print Settings.
 - **Family History Books** — **Reports > Family History Book…** composes
   multiple books per tree from text chapters, individual summaries, family
   group sheets, person timelines, photo albums and group rosters. Chapters
   can be reordered and exported as one cover-and-contents document in the
-  global HTML/PDF format, with duplicate report headers and page rules
+  global report format, with duplicate report headers and page rules
   trimmed for a unified book layout.
 - **Static Website** — **Reports > Static Website…** writes a folder of
   linked HTML pages with an index and search, surnames, people, families,
@@ -937,14 +937,19 @@ views (the app always launches on Graph View):
   independently with print-only header and footer text (`{report}`,
   `{tree}` and `{date}` placeholders), an optional 8–40 mm page margin,
   a font family and a base body size from 6–24 pt. Settings persist in the
-  application config and apply to every HTML export; empty fields keep the
-  report's designed defaults.
+  application config and apply to every HTML and PDF export; empty fields
+  keep the report's designed defaults. The other formats include the
+  header/footer text but use standard page styling.
 - **Report formats** — **Reports > Print Settings…** also chooses a global
-  **HTML** or **PDF** save format. Report buttons read **Export…** and the
-  native save dialog uses the matching extension. PDF is rendered from the
-  same decorated HTML through an installed Chromium, Chrome, Edge or
-  wkhtmltopdf, so print profiles and charts are preserved; if no renderer
-  is available, export HTML and use the browser's print-to-PDF dialog.
+  **HTML**, **PDF**, **OpenDocument**, **RTF**, **LaTeX** or **plain text**
+  save format. Report buttons read **Export…** and the native save dialog
+  uses the matching extension. PDF is rendered from the same decorated HTML
+  through an installed Chromium, Chrome, Edge or wkhtmltopdf, so print
+  profiles and charts are preserved; if no renderer is available, export
+  HTML and use the browser's print-to-PDF dialog. OpenDocument (`.odt`)
+  embeds report images and chart SVG; RTF embeds PNG/JPEG images; LaTeX
+  writes images to a sibling `<name>-assets` folder. RTF, LaTeX and plain
+  text represent charts as a text outline.
 - **Research** — sub-tabs for **Tasks**, **Groups** and **Problems**.
   Problems surfaces focused missing data and contradictions: unnamed people,
   missing birth dates, impossible chronology, implausible parent ages,

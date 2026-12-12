@@ -189,7 +189,8 @@ Goal: turn research into shareable output.
 | Hourglass and bow-tie charts | done | P2 | Vertical and horizontal combined ancestor/descendant charts |
 | Ancestor and descendant wall charts | done | P2 | A3–A0 wall charts with media backgrounds and dimming |
 | Print customisation: headers, footers, margins, fonts | done | P2 | Per-report profiles for all printable HTML reports |
-| Save reports as PDF, DOCX, XLSX, RTF, HTML, EPUB, Markdown | partial | P1 | HTML and PDF done; DOCX, XLSX, RTF, EPUB and Markdown pending |
+| Save reports as HTML, PDF, OpenDocument, RTF, LaTeX and plain text | done | P1 | Native writers plus the external PDF renderer |
+| DOCX, XLSX, EPUB and Markdown report export | deferred | P2 | Outside the current report format set |
 | Save charts as PDF or SVG | done | P2 | Standalone SVG export for all chart reports; PDF via the global format |
 | Family history books | done | P2 | Per-tree books with text and report chapters, cover and contents |
 | Static family website export | done | P2 | Folder site with search, pages, media and privacy; publishing left to the user |
