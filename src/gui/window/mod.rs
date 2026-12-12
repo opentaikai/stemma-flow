@@ -588,6 +588,7 @@ mod tests {
                 events: 0,
                 citations: 0,
                 participants: 0,
+                source_version: None,
                 warnings: Vec::new(),
             }));
         assert!(

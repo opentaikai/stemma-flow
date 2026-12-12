@@ -1,7 +1,8 @@
-//! GEDCOM 5.5.1 import and export engine.
+//! GEDCOM 5.5.1 and 7.0 import/export engine.
 
 pub mod export;
 pub mod import;
+pub mod version;
 
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ pub use export::{
     ExportOptions, export_to_gedcom, export_to_gedcom_with_bases, export_to_gedcom_with_options,
 };
 pub use import::{import_gedcom, import_gedcom_with_base, import_gedcom_with_bases};
+pub use version::GedcomVersion;
 
 use thiserror::Error;
 
@@ -22,6 +24,8 @@ pub struct ImportReport {
     pub events: usize,
     pub citations: usize,
     pub participants: usize,
+    /// Dialect declared by the imported document's `HEAD.GEDC.VERS` line.
+    pub source_version: Option<GedcomVersion>,
     pub warnings: Vec<String>,
 }
 

@@ -483,10 +483,11 @@ pub fn is_image_path(path: &str, format: Option<&str>) -> bool {
                 .and_then(|extension| extension.to_str())
                 .map(str::to_ascii_lowercase)
         });
-    matches!(
-        value.as_deref(),
-        Some("jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp")
-    )
+    match value.as_deref() {
+        Some("jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp") => true,
+        Some(media_type) => media_type.starts_with("image/"),
+        None => false,
+    }
 }
 
 /// Sets or clears the primary portrait for a person.
@@ -715,5 +716,19 @@ mod tests {
                 .expect("list")
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod image_path_tests {
+    use super::is_image_path;
+
+    #[test]
+    fn accepts_media_types_and_extensions() {
+        assert!(is_image_path("photo.jpg", None));
+        assert!(is_image_path("photo", Some("image/jpeg")));
+        assert!(is_image_path("photo.jpg", Some("image/jpeg")));
+        assert!(!is_image_path("photo.pdf", Some("application/pdf")));
+        assert!(!is_image_path("photo", None));
     }
 }

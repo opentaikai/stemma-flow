@@ -1,4 +1,4 @@
-//! Serializes the SQLite state back into GEDCOM 5.5.1.
+//! Serializes the SQLite state back into GEDCOM 5.5.1 or 7.0.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -8,7 +8,7 @@ use rusqlite::Connection;
 
 use crate::db::Pedigree;
 use crate::db::facts::FactLookup;
-use crate::gedcom::GedcomError;
+use crate::gedcom::{GedcomError, GedcomVersion};
 use crate::model::date;
 use crate::model::lds::LdsOrdinanceKind;
 
@@ -67,6 +67,8 @@ pub struct ExportOptions {
     /// 0 asks the exporter to read the current year from SQLite.
     pub current_year: i32,
     pub write_markers: bool,
+    /// GEDCOM dialect written by the exporter. 5.5.1 is the default.
+    pub version: GedcomVersion,
 }
 
 impl Default for ExportOptions {
@@ -77,6 +79,7 @@ impl Default for ExportOptions {
             living_age: crate::db::privacy::DEFAULT_LIVING_AGE,
             current_year: 0,
             write_markers: true,
+            version: GedcomVersion::V551,
         }
     }
 }
@@ -208,18 +211,307 @@ struct CitationRow {
 
 type CitationsByEvent<'a> = HashMap<&'a str, Vec<&'a CitationRow>>;
 
-/// Canonicalises a stored date for export. Unparseable legacy text is
-/// emitted as a GEDCOM date phrase so the file stays valid and the text
-/// survives; whitespace (including newlines) collapses to single spaces.
-fn date_payload(raw: &str) -> Option<String> {
+/// A date split into its 7.0 `DATE` payload and optional `PHRASE` text.
+struct DateOutput {
+    value: String,
+    phrase: Option<String>,
+}
+
+/// Canonicalises a stored date for export. 5.5.1 keeps the existing
+/// `BC`/dual-year/phrase syntax; 7.0 converts the removed forms.
+fn date_output(raw: &str, version: GedcomVersion) -> Option<DateOutput> {
     let cleaned = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if cleaned.is_empty() {
         return None;
     }
-    Some(match date::canonicalize(&cleaned) {
-        Ok(canonical) => canonical,
-        Err(_) => format!("({cleaned})"),
+    if version.is_v7() {
+        return Some(date_output_v7(&cleaned));
+    }
+    Some(DateOutput {
+        value: match date::canonicalize(&cleaned) {
+            Ok(canonical) => canonical,
+            Err(_) => format!("({cleaned})"),
+        },
+        phrase: None,
     })
+}
+
+/// Builds a 7.0 date value: `BC` becomes `BCE`, dual years use the later
+/// year (or a `BET` range when only the year is known), and the original
+/// notation moves to `PHRASE`.
+fn date_output_v7(cleaned: &str) -> DateOutput {
+    let (prefix, phrase) = match split_trailing_phrase(cleaned) {
+        Some((prefix, phrase)) if !phrase.is_empty() => (prefix, Some(phrase.to_string())),
+        _ => (cleaned, None),
+    };
+    let prefix = prefix.trim();
+    if prefix.is_empty() {
+        return DateOutput {
+            value: String::new(),
+            phrase,
+        };
+    }
+    if prefix.starts_with("@#D") && prefix.ends_with('@') {
+        return DateOutput {
+            value: String::new(),
+            phrase,
+        };
+    }
+    match date::canonicalize(prefix) {
+        Ok(canonical) => {
+            let (value, dual) = convert_dual_and_bc(&canonical);
+            DateOutput {
+                value,
+                phrase: if dual {
+                    Some(cleaned.to_string())
+                } else {
+                    phrase
+                },
+            }
+        }
+        Err(_) => DateOutput {
+            value: String::new(),
+            phrase: Some(cleaned.to_string()),
+        },
+    }
+}
+
+/// Splits `text` into the part before a trailing parenthesised phrase and
+/// the phrase body.
+fn split_trailing_phrase(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim();
+    let inner_end = text.strip_suffix(')')?;
+    let start = inner_end.rfind('(')?;
+    Some((text[..start].trim(), inner_end[start + 1..].trim()))
+}
+
+/// Converts `BC` and dual years in a canonical GEDCOM date.
+fn convert_dual_and_bc(canonical: &str) -> (String, bool) {
+    let tokens: Vec<&str> = canonical.split_whitespace().collect();
+    if tokens.len() == 1
+        && let Some((first, second)) = parse_dual_year(tokens[0])
+    {
+        return (format!("BET {first} AND {second}"), true);
+    }
+    let mut dual = false;
+    let mut out = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token == "BC" {
+            out.push("BCE".to_string());
+        } else if let Some((_, second)) = parse_dual_year(token) {
+            dual = true;
+            out.push(second.to_string());
+        } else {
+            out.push(token.to_string());
+        }
+    }
+    (out.join(" "), dual)
+}
+
+/// Reads a Gregorian dual-year token such as `1648/49` or `1903/4`.
+fn parse_dual_year(token: &str) -> Option<(u32, u32)> {
+    let (first, second) = token.split_once('/')?;
+    if second.contains('/') || first.is_empty() || second.is_empty() {
+        return None;
+    }
+    if !first.chars().all(|c| c.is_ascii_digit()) || !second.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let first: u32 = first.parse().ok()?;
+    let second_value: u32 = second.parse().ok()?;
+    match second.len() {
+        4 => Some((first, second_value)),
+        1 | 2 => {
+            let century = (first / 100) * 100;
+            let mut year = century + second_value;
+            if year < first {
+                year += 100;
+            }
+            Some((first, year))
+        }
+        _ => None,
+    }
+}
+
+/// Writes a `DATE`/`_DATE` line in the selected dialect.
+fn write_date(out: &mut String, level: u8, tag: &str, raw: &str, version: GedcomVersion) {
+    let Some(output) = date_output(raw, version) else {
+        return;
+    };
+    if version.is_v7() {
+        if output.value.is_empty() {
+            let _ = writeln!(out, "{level} {tag}");
+        } else {
+            let _ = writeln!(out, "{level} {tag} {}", output.value);
+        }
+        if let Some(phrase) = output.phrase.filter(|phrase| !phrase.is_empty()) {
+            push_text(out, level + 1, "PHRASE", &phrase);
+        }
+    } else {
+        let _ = writeln!(out, "{level} {tag} {}", output.value);
+    }
+}
+
+/// Writes an association block in the selected dialect.
+fn write_association(
+    out: &mut String,
+    level: u8,
+    xref: &str,
+    relationship: &str,
+    version: GedcomVersion,
+) {
+    let _ = writeln!(out, "{level} ASSO {xref}");
+    if version.is_v7() {
+        let _ = writeln!(out, "{} ROLE OTHER", level + 1);
+        if !relationship.trim().is_empty() {
+            push_text(out, level + 2, "PHRASE", relationship);
+        }
+    } else {
+        push_text(out, level + 1, "RELA", relationship);
+    }
+}
+
+/// Writes a non-birth pedigree in the selected dialect.
+fn write_pedigree(out: &mut String, pedigree: Pedigree, version: GedcomVersion) {
+    if version.is_v7() {
+        let (enum_value, phrase) = match pedigree {
+            Pedigree::Birth => ("BIRTH", None),
+            Pedigree::Adopted => ("ADOPTED", None),
+            Pedigree::Foster => ("FOSTER", None),
+            Pedigree::Step => ("OTHER", Some("Step")),
+            Pedigree::Sealing => ("SEALING", None),
+        };
+        let _ = writeln!(out, "2 PEDI {enum_value}");
+        if let Some(phrase) = phrase {
+            push_text(out, 3, "PHRASE", phrase);
+        }
+    } else {
+        let _ = writeln!(out, "2 PEDI {}", pedigree.as_str());
+    }
+}
+
+/// Maps an app media format onto a 7.0 media type.
+fn media_type_for(format: Option<&str>, file_path: &str) -> String {
+    let value = format.unwrap_or("").trim();
+    if value.contains('/') {
+        return value.to_string();
+    }
+    if !value.is_empty()
+        && let Some(media_type) = media_type_from_extension(value)
+    {
+        return media_type.to_string();
+    }
+    media_type_from_extension(file_path)
+        .unwrap_or("application/octet-stream")
+        .to_string()
+}
+
+fn media_type_from_extension(value: &str) -> Option<&'static str> {
+    let extension = Path::new(value)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or(value)
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "heic" | "heif" => "image/heic",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        _ => return None,
+    })
+}
+
+/// Maps a free-text name type onto the 7.0 `NAME.TYPE` enum.
+fn name_type_payload(raw: &str) -> (String, Option<String>) {
+    let value = raw.trim();
+    let enum_value = match value.to_ascii_uppercase().as_str() {
+        "AKA" => Some("AKA"),
+        "BIRTH" => Some("BIRTH"),
+        "IMMIGRANT" => Some("IMMIGRANT"),
+        "MAIDEN" => Some("MAIDEN"),
+        "PROFESSIONAL" => Some("PROFESSIONAL"),
+        "RELIGIOUS" => Some("RELIGIOUS"),
+        "OTHER" => Some("OTHER"),
+        _ => None,
+    };
+    match enum_value {
+        Some(enum_value) => (enum_value.to_string(), None),
+        None => ("OTHER".to_string(), non_empty(value)),
+    }
+}
+
+/// Maps a free-text media type onto the 7.0 `MEDI` enum.
+fn media_enum_payload(raw: &str) -> (String, Option<String>) {
+    let value = raw.trim();
+    let upper = value.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "AUDIO"
+            | "BOOK"
+            | "CARD"
+            | "ELECTRONIC"
+            | "FICHE"
+            | "FILM"
+            | "MAGAZINE"
+            | "MANUSCRIPT"
+            | "MAP"
+            | "NEWSPAPER"
+            | "PHOTO"
+            | "TOMBSTONE"
+            | "VIDEO"
+            | "OTHER"
+    ) {
+        (upper, None)
+    } else {
+        ("OTHER".to_string(), non_empty(value))
+    }
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn write_name_type(out: &mut String, level: u8, raw: &str) {
+    let (enum_value, phrase) = name_type_payload(raw);
+    let _ = writeln!(out, "{level} TYPE {enum_value}");
+    if let Some(phrase) = phrase {
+        push_text(out, level + 1, "PHRASE", &phrase);
+    }
+}
+
+fn write_media_enum(out: &mut String, level: u8, tag: &str, raw: &str) {
+    let (enum_value, phrase) = media_enum_payload(raw);
+    let _ = writeln!(out, "{level} {tag} {enum_value}");
+    if let Some(phrase) = phrase {
+        push_text(out, level + 1, "PHRASE", &phrase);
+    }
+}
+
+fn lds_status_payload(status: &str, version: GedcomVersion) -> String {
+    if version.is_v7() {
+        match status.trim().to_ascii_uppercase().as_str() {
+            "DNS/CAN" => "DNS_CAN".to_string(),
+            "PRE-1970" => "PRE_1970".to_string(),
+            _ => status.to_string(),
+        }
+    } else {
+        status.to_string()
+    }
 }
 
 /// Loads ordered notes for one nullable owner column.
@@ -283,6 +575,7 @@ struct EventWriter<'a, 'b> {
     tasks: &'a HashMap<&'b str, Vec<&'b str>>,
     citation_tasks: &'a HashMap<&'b str, Vec<&'b str>>,
     write_markers: bool,
+    version: GedcomVersion,
 }
 
 impl EventWriter<'_, '_> {
@@ -305,10 +598,8 @@ impl EventWriter<'_, '_> {
                 let _ = writeln!(out, "1 {tag}");
             }
         }
-        if let Some(date) = &event.date
-            && let Some(payload) = date_payload(date)
-        {
-            let _ = writeln!(out, "2 DATE {payload}");
+        if let Some(date) = &event.date {
+            write_date(out, 2, "DATE", date, self.version);
         }
         if ordinance.is_some()
             && let Some(temple) = &event.temple
@@ -330,6 +621,7 @@ impl EventWriter<'_, '_> {
         if ordinance.is_some()
             && let Some(status) = &event.lds_status
         {
+            let status = lds_status_payload(status, self.version);
             let _ = writeln!(out, "2 STAT {status}");
         }
         if ordinance == Some(LdsOrdinanceKind::SealingChild)
@@ -366,12 +658,20 @@ impl EventWriter<'_, '_> {
                     }
                 }
                 if let Some(media) = &citation.media_type {
-                    let _ = writeln!(out, "3 MEDI {media}");
+                    if self.version.is_v7() {
+                        write_media_enum(out, 3, "_MEDI", media);
+                    } else {
+                        let _ = writeln!(out, "3 MEDI {media}");
+                    }
                 }
                 if citation.data_date.is_some() || citation.data_text.is_some() {
                     out.push_str("3 DATA\n");
                     if let Some(date) = &citation.data_date {
-                        let _ = writeln!(out, "4 DATE {date}");
+                        if self.version.is_v7() {
+                            write_date(out, 4, "DATE", date, self.version);
+                        } else {
+                            let _ = writeln!(out, "4 DATE {date}");
+                        }
                     }
                     if let Some(text) = &citation.data_text {
                         push_text(out, 4, "TEXT", text);
@@ -391,8 +691,7 @@ impl EventWriter<'_, '_> {
         }
         if let Some(associations) = self.event_associations.get(event.id.as_str()) {
             for (xref, relationship) in associations {
-                let _ = writeln!(out, "2 ASSO {xref}");
-                push_text(out, 3, "RELA", relationship);
+                write_association(out, 2, xref, relationship, self.version);
             }
         }
         if let Some(tasks) = self.tasks.get(event.id.as_str()) {
@@ -413,6 +712,9 @@ impl EventWriter<'_, '_> {
 
 /// Serializes people, families, sources, repositories, events and
 /// citations into a GEDCOM 5.5.1 document.
+///
+/// This convenience wrapper always uses the default 5.5.1 profile. Use
+/// [`export_to_gedcom_with_options`] to select GEDCOM 7.0.
 ///
 /// Row order (`ORDER BY rowid`) makes the output deterministic: exporting the
 /// same database twice yields identical text.
@@ -445,13 +747,19 @@ pub fn export_to_gedcom_with_bases(
     let facts = crate::db::facts::load_fact_lookup(conn)?;
     let mut out = String::new();
     out.push_str("0 HEAD\n");
-    out.push_str("1 SOUR STEMMA_FLOW\n");
-    let version = env!("CARGO_PKG_VERSION");
-    let _ = writeln!(out, "2 VERS {version}");
-    out.push_str("1 GEDC\n");
-    out.push_str("2 VERS 5.5.1\n");
-    out.push_str("2 FORM LINEAGE-LINKED\n");
-    out.push_str("1 CHAR UTF-8\n");
+    if options.version.is_v7() {
+        out.push_str("1 GEDC\n");
+        out.push_str("2 VERS 7.0\n");
+        out.push_str("1 SOUR STEMMA_FLOW\n");
+        let _ = writeln!(out, "2 VERS {}", env!("CARGO_PKG_VERSION"));
+    } else {
+        out.push_str("1 SOUR STEMMA_FLOW\n");
+        let _ = writeln!(out, "2 VERS {}", env!("CARGO_PKG_VERSION"));
+        out.push_str("1 GEDC\n");
+        out.push_str("2 VERS 5.5.1\n");
+        out.push_str("2 FORM LINEAGE-LINKED\n");
+        out.push_str("1 CHAR UTF-8\n");
+    }
 
     let mut people = Vec::new();
     let mut stmt = conn.prepare(
@@ -1187,6 +1495,7 @@ pub fn export_to_gedcom_with_bases(
         tasks: &tasks_by_event,
         citation_tasks: &tasks_by_citation,
         write_markers: options.write_markers,
+        version: options.version,
     };
 
     // Repositories and sources precede INDI/FAM so a streaming importer can
@@ -1233,7 +1542,15 @@ pub fn export_to_gedcom_with_bases(
                     let _ = writeln!(out, "2 CALN {call_number}");
                 }
                 if let Some(media_type) = &link.media_type {
-                    let _ = writeln!(out, "2 MEDI {media_type}");
+                    if options.version.is_v7() {
+                        if link.call_number.is_some() {
+                            write_media_enum(&mut out, 3, "MEDI", media_type);
+                        } else {
+                            write_media_enum(&mut out, 2, "_MEDI", media_type);
+                        }
+                    } else {
+                        let _ = writeln!(out, "2 MEDI {media_type}");
+                    }
                 }
             }
         }
@@ -1251,12 +1568,21 @@ pub fn export_to_gedcom_with_bases(
             }
         }
         if source.data_date.is_some() || source.data_text.is_some() {
-            out.push_str("1 DATA\n");
-            if let Some(date) = &source.data_date {
-                let _ = writeln!(out, "2 DATE {date}");
-            }
-            if let Some(text) = &source.data_text {
-                push_text(&mut out, 2, "TEXT", text);
+            if options.version.is_v7() {
+                if let Some(text) = &source.data_text {
+                    push_text(&mut out, 1, "TEXT", text);
+                }
+                if let Some(date) = &source.data_date {
+                    write_date(&mut out, 1, "_DATA_DATE", date, options.version);
+                }
+            } else {
+                out.push_str("1 DATA\n");
+                if let Some(date) = &source.data_date {
+                    let _ = writeln!(out, "2 DATE {date}");
+                }
+                if let Some(text) = &source.data_text {
+                    push_text(&mut out, 2, "TEXT", text);
+                }
             }
         }
     }
@@ -1268,11 +1594,19 @@ pub fn export_to_gedcom_with_bases(
             "1 FILE {}",
             crate::media_path::export(tree_base, &media.file_path)
         );
-        if let Some(format) = &media.format {
-            let _ = writeln!(out, "2 FORM {format}");
-        }
-        if let Some(caption) = &media.caption {
-            push_text(&mut out, 1, "TITL", caption);
+        if options.version.is_v7() {
+            let media_type = media_type_for(media.format.as_deref(), &media.file_path);
+            let _ = writeln!(out, "2 FORM {media_type}");
+            if let Some(caption) = &media.caption {
+                push_text(&mut out, 2, "TITL", caption);
+            }
+        } else {
+            if let Some(format) = &media.format {
+                let _ = writeln!(out, "2 FORM {format}");
+            }
+            if let Some(caption) = &media.caption {
+                push_text(&mut out, 1, "TITL", caption);
+            }
         }
         if let Some(notes) = &media.notes {
             push_text(&mut out, 1, "NOTE", notes);
@@ -1343,7 +1677,11 @@ pub fn export_to_gedcom_with_bases(
             let _ = writeln!(out, "1 _ENCLOSED_BY {parent_xref}");
         }
         if let Some(date) = &place.date {
-            push_text(&mut out, 1, "_DATE", date);
+            if options.version.is_v7() {
+                write_date(&mut out, 1, "_DATE", date, options.version);
+            } else {
+                push_text(&mut out, 1, "_DATE", date);
+            }
         }
         if let Some(names) = place_names.get(&place.id) {
             for name in names {
@@ -1352,7 +1690,11 @@ pub fn export_to_gedcom_with_bases(
                     push_text(&mut out, 2, "_TYPE", name_type);
                 }
                 if let Some(date) = &name.date {
-                    push_text(&mut out, 2, "_DATE", date);
+                    if options.version.is_v7() {
+                        write_date(&mut out, 2, "_DATE", date, options.version);
+                    } else {
+                        push_text(&mut out, 2, "_DATE", date);
+                    }
                 }
                 if let Some(language) = &name.language {
                     push_text(&mut out, 2, "_LANG", language);
@@ -1415,7 +1757,11 @@ pub fn export_to_gedcom_with_bases(
                     .collect::<Vec<_>>()
                     .join(" ");
                 let _ = writeln!(out, "1 NAME {given_part} /{}/", name.surname);
-                let _ = writeln!(out, "2 TYPE {}", name.name_type);
+                if options.version.is_v7() {
+                    write_name_type(&mut out, 2, &name.name_type);
+                } else {
+                    let _ = writeln!(out, "2 TYPE {}", name.name_type);
+                }
                 if !name.prefix.is_empty() {
                     let _ = writeln!(out, "2 NPFX {}", name.prefix);
                 }
@@ -1432,7 +1778,12 @@ pub fn export_to_gedcom_with_bases(
         }
         let _ = writeln!(out, "1 SEX {}", person.gender);
         if options.write_markers && (person.private || person.living) {
-            out.push_str("1 RESN privacy\n");
+            let marker = if options.version.is_v7() {
+                "PRIVACY"
+            } else {
+                "privacy"
+            };
+            let _ = writeln!(out, "1 RESN {marker}");
         }
         if let Some(notes) = person_notes.get(&person.id) {
             for note in notes {
@@ -1450,7 +1801,7 @@ pub fn export_to_gedcom_with_bases(
                 if let Some(xref) = family_xref.get(family_id) {
                     let _ = writeln!(out, "1 FAMC {xref}");
                     if pedigree != Pedigree::Birth {
-                        let _ = writeln!(out, "2 PEDI {}", pedigree.as_str());
+                        write_pedigree(&mut out, pedigree, options.version);
                     }
                 }
             }
@@ -1465,8 +1816,13 @@ pub fn export_to_gedcom_with_bases(
         if let Some(associations) = associations_by_person.get(person.id.as_str()) {
             for association in associations {
                 if let Some(xref) = person_xref.get(association.associate_id.as_str()) {
-                    let _ = writeln!(out, "1 ASSO {xref}");
-                    push_text(&mut out, 2, "RELA", &association.relationship);
+                    write_association(
+                        &mut out,
+                        1,
+                        xref,
+                        &association.relationship,
+                        options.version,
+                    );
                 }
             }
         }

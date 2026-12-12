@@ -1,11 +1,13 @@
-//! Streaming line-by-line parser for GEDCOM 5.5.1 records.
+//! Streaming line-by-line parser for GEDCOM 5.5.1 and 7.0 records.
 //!
 //! Reads through any [`BufRead`] one physical line at a time, reassembles
 //! `CONC`/`CONT`-wrapped lines byte-wise *before* decoding (exporters wrap
 //! at a fixed byte width and can split multi-byte characters across the
 //! break), honours the `1 CHAR` header charset with a Windows-1251 fallback,
 //! and yields completed `INDI`/`FAM` records, so memory stays proportional
-//! to the number of pointers rather than the file size.
+//! to the number of pointers rather than the file size. The header's
+//! `GEDC.VERS` is reported so callers can label the detected dialect, while
+//! the reader itself accepts 5.5.1 and 7.0 structures as a tolerant superset.
 
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
@@ -18,7 +20,7 @@ use crate::db::Pedigree;
 use crate::db::facts::FactLookup;
 use crate::db::media::MediaOwner;
 use crate::db::tasks::TaskOwner;
-use crate::gedcom::{GedcomError, ImportReport};
+use crate::gedcom::{GedcomError, GedcomVersion, ImportReport};
 use crate::model::fact::FactScope;
 use crate::model::lds::LdsOrdinanceKind;
 
@@ -121,6 +123,14 @@ enum MediaField {
 struct MediaParseState {
     slot: Option<usize>,
     field: MediaField,
+}
+
+/// Transient state for the event currently being parsed.
+#[derive(Debug, Default)]
+struct EventParseState {
+    media: MediaParseState,
+    association: Option<usize>,
+    date_phrase: bool,
 }
 
 /// A parsed `0 @I1@ INDI` record.
@@ -421,7 +431,88 @@ pub(crate) fn parse_name(payload: &str) -> (String, String) {
 fn normalize_gender(payload: &str) -> String {
     match payload.trim() {
         gender @ ("M" | "F" | "U") => gender.to_string(),
+        // GEDCOM 7 adds X, but the database constraint only stores M/F/U.
         _ => "U".to_string(),
+    }
+}
+
+/// Maps a GEDCOM 7 `MEDI` enum onto the app's lowercase media label.
+fn normalize_media_enum(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let upper = value.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "AUDIO"
+            | "BOOK"
+            | "CARD"
+            | "ELECTRONIC"
+            | "FICHE"
+            | "FILM"
+            | "MAGAZINE"
+            | "MANUSCRIPT"
+            | "MAP"
+            | "NEWSPAPER"
+            | "PHOTO"
+            | "TOMBSTONE"
+            | "VIDEO"
+    ) {
+        Some(upper.to_ascii_lowercase())
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Normalises the GEDCOM 7 `BCE` epoch to the app's canonical `BC` token.
+fn normalize_date_text(value: &str) -> String {
+    value
+        .split_whitespace()
+        .map(|token| {
+            if token.eq_ignore_ascii_case("BCE") {
+                "BC"
+            } else {
+                token
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Turns a GEDCOM 7 `ROLE` enum into the app's free-text association label.
+fn association_role_label(role: &str) -> String {
+    match role.trim().to_ascii_uppercase().as_str() {
+        "CHIL" => "Child".to_string(),
+        "CLERGY" => "Clergy".to_string(),
+        "FATH" => "Father".to_string(),
+        "FRIEND" => "Friend".to_string(),
+        "GODP" => "Godparent".to_string(),
+        "HUSB" => "Husband".to_string(),
+        "MOTH" => "Mother".to_string(),
+        "MULTIPLE" => "Multiple".to_string(),
+        "NGHBR" => "Neighbour".to_string(),
+        "OFFICIATOR" => "Officiator".to_string(),
+        "PARENT" => "Parent".to_string(),
+        "SPOU" => "Spouse".to_string(),
+        "WIFE" => "Wife".to_string(),
+        "WITN" => "Witness".to_string(),
+        "OTHER" => "Associate".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Maps a GEDCOM 7 `NAME.TYPE` enum onto the app's free-text name type.
+fn normalize_name_type(value: &str) -> String {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "AKA" => "aka".to_string(),
+        "BIRTH" => "birth".to_string(),
+        "IMMIGRANT" => "immigrant".to_string(),
+        "MAIDEN" => "maiden".to_string(),
+        "PROFESSIONAL" => "professional".to_string(),
+        "RELIGIOUS" => "religious".to_string(),
+        "OTHER" => "other".to_string(),
+        other => other.to_ascii_lowercase(),
     }
 }
 
@@ -626,9 +717,10 @@ enum Current {
         in_name: bool,
         association_slot: Option<usize>,
         famc_slot: Option<usize>,
+        /// A `PEDI OTHER` is waiting for its `PHRASE`.
+        famc_phrase: bool,
         media: MediaParseState,
-        event_media: MediaParseState,
-        event_association: Option<usize>,
+        event: EventParseState,
     },
     Fam {
         rec: Box<FamRecord>,
@@ -636,13 +728,16 @@ enum Current {
         /// Index of the family note receiving `CONT`/`CONC` lines.
         note_slot: Option<usize>,
         media: MediaParseState,
-        event_media: MediaParseState,
-        event_association: Option<usize>,
+        event: EventParseState,
     },
     Sour {
         rec: SourRecord,
         section: SourSection,
         media: MediaParseState,
+        /// An empty `_DATA_DATE` is waiting for its `PHRASE`.
+        data_date_phrase: bool,
+        text_continuation: bool,
+        note_continuation: bool,
     },
     Obj {
         xref: String,
@@ -665,6 +760,8 @@ enum Current {
         rec: PlaceParse,
         field: CustomField,
         name_slot: Option<usize>,
+        place_date_phrase: bool,
+        name_date_phrase: bool,
     },
     Repo(RepositoryRecord),
     Skipped,
@@ -795,6 +892,10 @@ pub(crate) struct RecordReader<R: BufRead> {
     saw_trlr: bool,
     warned_eof: bool,
     done: bool,
+    /// Dialect from `HEAD.GEDC.VERS`, when the header declares one.
+    source_version: Option<GedcomVersion>,
+    in_header: bool,
+    in_gedc: bool,
 }
 
 impl<R: BufRead> RecordReader<R> {
@@ -813,7 +914,14 @@ impl<R: BufRead> RecordReader<R> {
             saw_trlr: false,
             warned_eof: false,
             done: false,
+            source_version: None,
+            in_header: false,
+            in_gedc: false,
         }
+    }
+
+    pub(crate) fn source_version(&self) -> Option<GedcomVersion> {
+        self.source_version
     }
 
     pub(crate) fn into_warnings(self) -> Vec<String> {
@@ -970,6 +1078,8 @@ impl<R: BufRead> RecordReader<R> {
     }
 
     fn start_record(&mut self, line: Line<'_>) {
+        self.in_header = line.tag == "HEAD";
+        self.in_gedc = false;
         match line.tag {
             "INDI" => {
                 self.current = match line.xref {
@@ -982,9 +1092,9 @@ impl<R: BufRead> RecordReader<R> {
                         in_name: false,
                         association_slot: None,
                         famc_slot: None,
+                        famc_phrase: false,
                         media: MediaParseState::default(),
-                        event_media: MediaParseState::default(),
-                        event_association: None,
+                        event: EventParseState::default(),
                     }),
                     None => {
                         let message =
@@ -1001,8 +1111,7 @@ impl<R: BufRead> RecordReader<R> {
                         event_slot: None,
                         note_slot: None,
                         media: MediaParseState::default(),
-                        event_media: MediaParseState::default(),
-                        event_association: None,
+                        event: EventParseState::default(),
                     }),
                     None => {
                         let message =
@@ -1018,6 +1127,9 @@ impl<R: BufRead> RecordReader<R> {
                         rec: SourRecord::new(xref),
                         section: SourSection::None,
                         media: MediaParseState::default(),
+                        data_date_phrase: false,
+                        text_continuation: false,
+                        note_continuation: false,
                     }),
                     None => {
                         let message =
@@ -1059,15 +1171,17 @@ impl<R: BufRead> RecordReader<R> {
                     }
                 };
             }
-            "NOTE" => {
+            "NOTE" | "SNOTE" => {
                 self.current = match line.xref {
                     Some(xref) => Some(Current::Note {
                         xref: xref.to_string(),
                         body: line.payload.to_string(),
                     }),
                     None => {
-                        let message =
-                            format!("line {}: NOTE record without @XREF@ skipped", self.line_no);
+                        let message = format!(
+                            "line {}: {} record without @XREF@ skipped",
+                            self.line_no, line.tag
+                        );
                         self.warnings.push(message);
                         Some(Current::Skipped)
                     }
@@ -1106,6 +1220,8 @@ impl<R: BufRead> RecordReader<R> {
                         },
                         field: CustomField::None,
                         name_slot: None,
+                        place_date_phrase: false,
+                        name_date_phrase: false,
                     }),
                     None => Some(Current::Skipped),
                 };
@@ -1130,6 +1246,18 @@ impl<R: BufRead> RecordReader<R> {
 
     fn route_subline(&mut self, line: Line<'_>) {
         let line_no = self.line_no;
+        if self.in_header {
+            match (line.level, line.tag) {
+                (1, "GEDC") => self.in_gedc = true,
+                (2, "VERS") if self.in_gedc => {
+                    self.source_version = GedcomVersion::from_gedc_vers(line.payload);
+                    self.in_gedc = false;
+                }
+                (1, _) => self.in_gedc = false,
+                _ => {}
+            }
+            return;
+        }
         let mut warning: Option<String> = None;
         match &mut self.current {
             None | Some(Current::Skipped) => {}
@@ -1137,15 +1265,33 @@ impl<R: BufRead> RecordReader<R> {
                 rec,
                 section,
                 media,
+                data_date_phrase,
+                text_continuation,
+                note_continuation,
             }) => {
                 if line.level == 1 {
                     *media = MediaParseState::default();
+                    *data_date_phrase = false;
+                    *text_continuation = false;
+                    *note_continuation = false;
                     match line.tag {
                         "TITL" => rec.title = line.payload.to_string(),
                         "AUTH" => rec.author = optional_payload(line.payload),
                         "PUBL" => rec.publication = optional_payload(line.payload),
                         "ABBR" => rec.abbreviation = optional_payload(line.payload),
-                        "NOTE" => rec.note = Some(line.payload.to_string()),
+                        "NOTE" => {
+                            rec.note = Some(line.payload.to_string());
+                            *note_continuation = true;
+                        }
+                        "TEXT" => {
+                            rec.data_text = optional_payload(line.payload);
+                            *text_continuation = true;
+                        }
+                        "_DATA_DATE" => {
+                            rec.data_date = optional_payload(line.payload)
+                                .map(|value| normalize_date_text(&value));
+                            *data_date_phrase = true;
+                        }
                         "DATA" => *section = SourSection::Data,
                         "OBJE" => {
                             start_media(&mut rec.media, media, line.payload, line_no, &mut warning);
@@ -1184,21 +1330,96 @@ impl<R: BufRead> RecordReader<R> {
                 } else if media.slot.is_some() {
                     media_child(&mut rec.media, media, line, line_no, 1, &mut warning);
                 } else if line.level == 2 {
+                    if line.tag != "CONT" && line.tag != "CONC" {
+                        *text_continuation = false;
+                        *note_continuation = false;
+                    }
+                    if line.tag == "PHRASE" && *data_date_phrase {
+                        if rec.data_date.is_none() {
+                            rec.data_date = Some(format!("({})", line.payload.trim()));
+                        }
+                        *data_date_phrase = false;
+                    } else if line.tag == "CONT" || line.tag == "CONC" {
+                        let new_line = line.tag == "CONT";
+                        if *text_continuation {
+                            if let Some(text) = rec.data_text.as_mut() {
+                                append_text(text, line.payload, new_line);
+                            }
+                        } else if *note_continuation {
+                            if let Some(note) = rec.note.as_mut() {
+                                append_text(note, line.payload, new_line);
+                            }
+                        } else {
+                            warning = Some(unknown_tag_warning(line_no, &line));
+                        }
+                    } else {
+                        match *section {
+                            SourSection::Data => match line.tag {
+                                "DATE" => {
+                                    rec.data_date = optional_payload(line.payload)
+                                        .map(|value| normalize_date_text(&value));
+                                }
+                                "TEXT" => rec.data_text = optional_payload(line.payload),
+                                "EVEN" | "AGNC" => {}
+                                _ => warning = Some(unknown_tag_warning(line_no, &line)),
+                            },
+                            SourSection::Repository => match rec.repositories.last_mut() {
+                                Some(repository) => match line.tag {
+                                    "CALN" => {
+                                        repository.call_number = optional_payload(line.payload);
+                                    }
+                                    "MEDI" | "_MEDI" => {
+                                        repository.media_type = normalize_media_enum(line.payload);
+                                    }
+                                    _ => warning = Some(unknown_tag_warning(line_no, &line)),
+                                },
+                                None => warning = Some(unknown_tag_warning(line_no, &line)),
+                            },
+                            SourSection::None => {
+                                warning = Some(unknown_tag_warning(line_no, &line));
+                            }
+                        }
+                    }
+                } else if line.level == 3 {
                     match *section {
-                        SourSection::Data => match line.tag {
-                            "DATE" => rec.data_date = optional_payload(line.payload),
-                            "TEXT" => rec.data_text = optional_payload(line.payload),
-                            _ => warning = Some(unknown_tag_warning(line_no, &line)),
-                        },
                         SourSection::Repository => match rec.repositories.last_mut() {
                             Some(repository) => match line.tag {
-                                "CALN" => repository.call_number = optional_payload(line.payload),
-                                "MEDI" => repository.media_type = optional_payload(line.payload),
+                                "MEDI" | "_MEDI" => {
+                                    repository.media_type = normalize_media_enum(line.payload);
+                                }
+                                "PHRASE" => {
+                                    if let Some(value) = optional_payload(line.payload) {
+                                        repository.media_type = Some(value);
+                                    }
+                                }
                                 _ => warning = Some(unknown_tag_warning(line_no, &line)),
                             },
                             None => warning = Some(unknown_tag_warning(line_no, &line)),
                         },
+                        SourSection::Data => match line.tag {
+                            "DATE" => {
+                                rec.data_date = optional_payload(line.payload)
+                                    .map(|value| normalize_date_text(&value));
+                            }
+                            "PHRASE" => {
+                                if rec.data_date.is_none() {
+                                    rec.data_date = Some(format!("({})", line.payload.trim()));
+                                }
+                                *data_date_phrase = false;
+                            }
+                            "PLAC" => {}
+                            _ => warning = Some(unknown_tag_warning(line_no, &line)),
+                        },
                         SourSection::None => warning = Some(unknown_tag_warning(line_no, &line)),
+                    }
+                } else if line.level == 4
+                    && *section == SourSection::Repository
+                    && line.tag == "PHRASE"
+                {
+                    if let Some(repository) = rec.repositories.last_mut()
+                        && let Some(value) = optional_payload(line.payload)
+                    {
+                        repository.media_type = Some(value);
                     }
                 } else {
                     warning = Some(unknown_tag_warning(line_no, &line));
@@ -1214,6 +1435,7 @@ impl<R: BufRead> RecordReader<R> {
             Some(Current::Note { body, .. }) => match (line.level, line.tag) {
                 (1, "CONT") => append_text(body, line.payload, true),
                 (1, "CONC") => append_text(body, line.payload, false),
+                (1, "MIME" | "LANG" | "TRAN") => {}
                 _ => warning = Some(unknown_tag_warning(line_no, &line)),
             },
             Some(Current::Task { rec, field }) => match (line.level, line.tag) {
@@ -1270,9 +1492,15 @@ impl<R: BufRead> RecordReader<R> {
                 rec,
                 field,
                 name_slot,
+                place_date_phrase,
+                name_date_phrase,
             }) => {
-                if line.level == 1 && line.tag != "_ALT_NAME" {
-                    *name_slot = None;
+                if line.level == 1 {
+                    *place_date_phrase = false;
+                    if line.tag != "_ALT_NAME" {
+                        *name_slot = None;
+                        *name_date_phrase = false;
+                    }
                 }
                 match (line.level, line.tag) {
                     (1, "NAME") => {
@@ -1293,13 +1521,24 @@ impl<R: BufRead> RecordReader<R> {
                             ));
                         }
                     }
-                    (1, "_DATE") => rec.date = optional_payload(line.payload),
+                    (1, "_DATE") => {
+                        rec.date =
+                            optional_payload(line.payload).map(|value| normalize_date_text(&value));
+                        *place_date_phrase = true;
+                    }
+                    (2, "PHRASE") if *place_date_phrase => {
+                        if rec.date.is_none() {
+                            rec.date = Some(format!("({})", line.payload.trim()));
+                        }
+                        *place_date_phrase = false;
+                    }
                     (1, "_ALT_NAME") => {
                         rec.alternate_names.push(ParsedPlaceName {
                             name: line.payload.to_string(),
                             ..ParsedPlaceName::default()
                         });
                         *name_slot = Some(rec.alternate_names.len() - 1);
+                        *name_date_phrase = false;
                         *field = CustomField::PlaceName;
                     }
                     (2, "_TYPE") => {
@@ -1313,8 +1552,19 @@ impl<R: BufRead> RecordReader<R> {
                         if let Some(slot) = *name_slot
                             && let Some(name) = rec.alternate_names.get_mut(slot)
                         {
-                            name.date = optional_payload(line.payload);
+                            name.date = optional_payload(line.payload)
+                                .map(|value| normalize_date_text(&value));
+                            *name_date_phrase = true;
                         }
+                    }
+                    (3, "PHRASE") if *name_date_phrase => {
+                        if let Some(slot) = *name_slot
+                            && let Some(name) = rec.alternate_names.get_mut(slot)
+                            && name.date.is_none()
+                        {
+                            name.date = Some(format!("({})", line.payload.trim()));
+                        }
+                        *name_date_phrase = false;
                     }
                     (2, "_LANG") => {
                         if let Some(slot) = *name_slot
@@ -1429,18 +1679,18 @@ impl<R: BufRead> RecordReader<R> {
                 in_name,
                 association_slot,
                 famc_slot,
+                famc_phrase,
                 media,
-                event_media,
-                event_association,
+                event,
             }) => {
                 if line.level == 1 {
                     *event_slot = None;
                     *note_slot = None;
                     *association_slot = None;
                     *famc_slot = None;
+                    *famc_phrase = false;
                     *media = MediaParseState::default();
-                    *event_media = MediaParseState::default();
-                    *event_association = None;
+                    *event = EventParseState::default();
                     *in_name = line.tag == "NAME";
                     match line.tag {
                         "NAME" => {
@@ -1542,7 +1792,14 @@ impl<R: BufRead> RecordReader<R> {
                 } else if let Some(slot) = *association_slot {
                     let relationship = rec.associations.get_mut(slot);
                     match (line.level, line.tag, relationship) {
-                        (2, "RELA", Some(association)) => {
+                        (2, "RELA" | "ROLE", Some(association)) => {
+                            association.relationship = if line.tag == "ROLE" {
+                                association_role_label(line.payload)
+                            } else {
+                                line.payload.trim().to_string()
+                            };
+                        }
+                        (3, "PHRASE", Some(association)) => {
                             association.relationship = line.payload.trim().to_string();
                         }
                         (3, "CONT", Some(association)) => {
@@ -1558,22 +1815,46 @@ impl<R: BufRead> RecordReader<R> {
                     }
                 } else if let Some(slot) = *famc_slot {
                     match (line.level, line.tag) {
-                        (2, "PEDI") => match Pedigree::from_gedcom(line.payload) {
-                            Some(pedigree) => {
-                                if let Some(link) = rec.famc.get_mut(slot) {
-                                    link.pedigree = Some(pedigree);
+                        (2, "PEDI") => {
+                            if line.payload.trim().eq_ignore_ascii_case("OTHER") {
+                                *famc_phrase = true;
+                            } else {
+                                *famc_phrase = false;
+                                match Pedigree::from_gedcom(line.payload) {
+                                    Some(pedigree) => {
+                                        if let Some(link) = rec.famc.get_mut(slot) {
+                                            link.pedigree = Some(pedigree);
+                                        }
+                                    }
+                                    None => {
+                                        warning = Some(format!(
+                                            "line {line_no}: unknown PEDI value {}",
+                                            line.payload.trim()
+                                        ));
+                                    }
                                 }
                             }
-                            None => {
-                                warning = Some(format!(
-                                    "line {line_no}: unknown PEDI value {}",
-                                    line.payload.trim()
-                                ));
+                        }
+                        (3, "PHRASE") if *famc_phrase => {
+                            *famc_phrase = false;
+                            match Pedigree::from_gedcom(line.payload) {
+                                Some(pedigree) => {
+                                    if let Some(link) = rec.famc.get_mut(slot) {
+                                        link.pedigree = Some(pedigree);
+                                    }
+                                }
+                                None => {
+                                    warning = Some(format!(
+                                        "line {line_no}: unsupported PEDI phrase {}",
+                                        line.payload.trim()
+                                    ));
+                                }
                             }
-                        },
+                        }
                         (2, "STAT") => {}
                         _ => {
                             *famc_slot = None;
+                            *famc_phrase = false;
                             warning = Some(unknown_tag_warning(line_no, &line));
                         }
                     }
@@ -1586,17 +1867,26 @@ impl<R: BufRead> RecordReader<R> {
                         match alternate_slot {
                             Some(slot) => {
                                 if let Some(name) = rec.alternate_names.get_mut(*slot) {
-                                    match line.tag {
-                                        "NPFX" => name.prefix = line.payload.to_string(),
-                                        "NSFX" => name.suffix = line.payload.to_string(),
-                                        "GIVN" => name.given_name = line.payload.to_string(),
-                                        "SURN" => name.surname = line.payload.to_string(),
-                                        "_MIDN" => name.middle_name = line.payload.to_string(),
-                                        "_PGVN" | "NICK" => {
-                                            name.nickname = line.payload.to_string()
+                                    if line.level == 3 && line.tag == "PHRASE" {
+                                        name.name_type = optional_payload(line.payload);
+                                    } else {
+                                        match line.tag {
+                                            "NPFX" => name.prefix = line.payload.to_string(),
+                                            "NSFX" => name.suffix = line.payload.to_string(),
+                                            "GIVN" => name.given_name = line.payload.to_string(),
+                                            "SURN" => name.surname = line.payload.to_string(),
+                                            "_MIDN" => name.middle_name = line.payload.to_string(),
+                                            "_PGVN" | "NICK" => {
+                                                name.nickname = line.payload.to_string()
+                                            }
+                                            "TYPE" => {
+                                                name.name_type = optional_payload(line.payload)
+                                                    .map(|value| normalize_name_type(&value));
+                                            }
+                                            _ => {
+                                                warning = Some(unknown_tag_warning(line_no, &line));
+                                            }
                                         }
-                                        "TYPE" => name.name_type = optional_payload(line.payload),
-                                        _ => warning = Some(unknown_tag_warning(line_no, &line)),
                                     }
                                 } else {
                                     warning = Some(unknown_tag_warning(line_no, &line));
@@ -1609,21 +1899,13 @@ impl<R: BufRead> RecordReader<R> {
                                 "SURN" => rec.surname = line.payload.to_string(),
                                 "_MIDN" => rec.middle_name = line.payload.to_string(),
                                 "_PGVN" | "NICK" => rec.nickname = line.payload.to_string(),
-                                "TYPE" => {}
+                                "TYPE" | "PHRASE" => {}
                                 _ => warning = Some(unknown_tag_warning(line_no, &line)),
                             },
                         }
                     }
                 } else if let Some(slot) = event_slot {
-                    fill_event(
-                        &mut rec.events,
-                        *slot,
-                        line,
-                        line_no,
-                        event_media,
-                        event_association,
-                        &mut warning,
-                    );
+                    fill_event(&mut rec.events, *slot, line, line_no, event, &mut warning);
                 }
             }
             Some(Current::Fam {
@@ -1631,15 +1913,13 @@ impl<R: BufRead> RecordReader<R> {
                 event_slot,
                 note_slot,
                 media,
-                event_media,
-                event_association,
+                event,
             }) => {
                 if line.level == 1 {
                     *event_slot = None;
                     *note_slot = None;
                     *media = MediaParseState::default();
-                    *event_media = MediaParseState::default();
-                    *event_association = None;
+                    *event = EventParseState::default();
                     match line.tag {
                         "HUSB" => {
                             rec.husband = optional_pointer(line, "HUSB", line_no, &mut warning)
@@ -1699,15 +1979,7 @@ impl<R: BufRead> RecordReader<R> {
                     // Children of an unknown level-1 tag (REFN/TYPE…).
                     warning = Some(unknown_tag_warning(line_no, &line));
                 } else if let Some(slot) = event_slot {
-                    fill_event(
-                        &mut rec.events,
-                        *slot,
-                        line,
-                        line_no,
-                        event_media,
-                        event_association,
-                        &mut warning,
-                    );
+                    fill_event(&mut rec.events, *slot, line, line_no, event, &mut warning);
                 }
             }
         }
@@ -1791,13 +2063,27 @@ fn fill_event(
     slot: usize,
     line: Line<'_>,
     line_no: usize,
-    media: &mut MediaParseState,
-    association: &mut Option<usize>,
+    state: &mut EventParseState,
     warning: &mut Option<String>,
 ) {
+    let EventParseState {
+        media,
+        association,
+        date_phrase,
+    } = state;
     let Some(event) = events.get_mut(slot) else {
         return;
     };
+    if *date_phrase {
+        if line.level == 3 && line.tag == "PHRASE" {
+            if event.date.is_none() {
+                event.date = Some(format!("({})", line.payload.trim()));
+            }
+            *date_phrase = false;
+            return;
+        }
+        *date_phrase = false;
+    }
     if line.level == 2 && line.tag == "ASSO" {
         if is_pointer(line.payload) {
             event.associations.push(ParsedAssociation {
@@ -1820,7 +2106,16 @@ fn fill_event(
             return;
         };
         match (line.level, line.tag) {
-            (3, "RELA") => assoc.relationship = line.payload.trim().to_string(),
+            (3, "RELA" | "ROLE") => {
+                assoc.relationship = if line.tag == "ROLE" {
+                    association_role_label(line.payload)
+                } else {
+                    line.payload.trim().to_string()
+                };
+            }
+            (4, "PHRASE") => {
+                assoc.relationship = line.payload.trim().to_string();
+            }
             (4, "CONT") => append_text(&mut assoc.relationship, line.payload, true),
             (4, "CONC") => append_text(&mut assoc.relationship, line.payload, false),
             _ => {
@@ -1846,7 +2141,11 @@ fn fill_event(
     }
     match line.level {
         2 => match line.tag {
-            "DATE" => event.date = optional_payload(line.payload),
+            "DATE" => {
+                event.date =
+                    optional_payload(line.payload).map(|value| normalize_date_text(&value));
+                *date_phrase = true;
+            }
             "PLAC" => event.place = optional_payload(line.payload),
             "TEMP" => {
                 if LdsOrdinanceKind::from_event_type(&event.event_type).is_some() {
@@ -1972,13 +2271,13 @@ fn fill_event(
                     ));
                 }
             }
-            "PAGE" | "QUAY" | "NOTE" | "MEDI" => {
+            "PAGE" | "QUAY" | "NOTE" | "MEDI" | "_MEDI" => {
                 if let Some(source) = event.source_refs.last_mut() {
                     match line.tag {
                         "PAGE" => source.page = optional_payload(line.payload),
                         "QUAY" => source.quality = optional_payload(line.payload),
                         "NOTE" => source.notes.push(line.payload.to_string()),
-                        _ => source.media_type = optional_payload(line.payload),
+                        _ => source.media_type = normalize_media_enum(line.payload),
                     }
                 } else {
                     *warning = Some(format!(
@@ -2015,7 +2314,8 @@ fn fill_event(
             "DATE" | "TEXT" => {
                 if let Some(source) = event.source_refs.last_mut() {
                     if line.tag == "DATE" {
-                        source.data_date = optional_payload(line.payload);
+                        source.data_date =
+                            optional_payload(line.payload).map(|value| normalize_date_text(&value));
                     } else {
                         source.data_text = optional_payload(line.payload);
                     }
@@ -2023,6 +2323,20 @@ fn fill_event(
                     *warning = Some(format!(
                         "line {line_no}: {} without a preceding SOUR ignored",
                         line.tag
+                    ));
+                }
+            }
+            "PHRASE" => {
+                if let Some(source) = event.source_refs.last_mut()
+                    && source
+                        .media_type
+                        .as_deref()
+                        .is_some_and(|value| value.eq_ignore_ascii_case("other"))
+                {
+                    source.media_type = Some(line.payload.trim().to_string());
+                } else {
+                    *warning = Some(format!(
+                        "line {line_no}: PHRASE without a preceding MEDI ignored"
                     ));
                 }
             }
@@ -2041,6 +2355,16 @@ fn fill_event(
                     ));
                 }
             },
+            _ => *warning = Some(unknown_tag_warning(line_no, &line)),
+        },
+        5 => match line.tag {
+            "PHRASE" => {
+                if let Some(source) = event.source_refs.last_mut()
+                    && source.data_date.is_none()
+                {
+                    source.data_date = Some(format!("({})", line.payload.trim()));
+                }
+            }
             _ => *warning = Some(unknown_tag_warning(line_no, &line)),
         },
         _ => *warning = Some(unknown_tag_warning(line_no, &line)),
@@ -2621,6 +2945,7 @@ impl<'conn> ImportSession<'conn> {
         while let Some(record) = reader.next_record()? {
             self.write_record(record, base_dir, tree_base)?;
         }
+        self.report.source_version = reader.source_version();
         self.report.warnings.extend(reader.into_warnings());
         Ok(())
     }

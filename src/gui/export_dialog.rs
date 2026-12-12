@@ -2,7 +2,7 @@
 
 use egui::{Context, RichText, Window};
 
-use crate::gedcom::ExportOptions;
+use crate::gedcom::{ExportOptions, GedcomVersion};
 use crate::i18n::tr;
 
 /// Renders the export dialog. Returns `Some(true)` for Export, `Some(false)`
@@ -19,6 +19,21 @@ pub fn show(ctx: &Context, options: &mut ExportOptions, open: &mut bool) -> Opti
         .resizable(false)
         .open(&mut visible)
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(tr("export.version"));
+                ui.radio_value(
+                    &mut options.version,
+                    GedcomVersion::V551,
+                    tr("export.version_551"),
+                );
+                ui.radio_value(
+                    &mut options.version,
+                    GedcomVersion::V70,
+                    tr("export.version_70"),
+                );
+            });
+            ui.label(RichText::new(tr("export.version_hint")).weak().small());
+            ui.separator();
             ui.label(RichText::new(tr("export.privacy_hint")).weak().small());
             ui.separator();
             ui.checkbox(&mut options.include_living, tr("export.include_living"));
@@ -74,5 +89,6 @@ mod tests {
         assert!(!options.include_living);
         assert!(!options.include_private);
         assert_eq!(options.living_age, 110);
+        assert_eq!(options.version, GedcomVersion::V551);
     }
 }

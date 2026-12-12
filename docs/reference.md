@@ -164,7 +164,14 @@ stored calendars before entering them in a tree field.
   and cycles so the family graph stays acyclic.
 - Traversals: `get_parents`, `get_children`, `get_spouses`, `get_ancestors`.
 
-## GEDCOM 5.5.1
+## GEDCOM import and export
+
+GEDCOM 5.5.1 remains the default and reference dialect. Import detects the
+dialect from `HEAD.GEDC.VERS`: `7.x` uses 7.0 interpretations, while a
+missing, `5.5`, or `5.5.1` header stays on the 5.5.1 path. The reader is a
+tolerant superset, so 7.0 structures are accepted without a second parser,
+and the detected version is shown in the **Import Report**. Export is
+explicit: the export dialog offers 5.5.1 (the default) or 7.0.
 
 `src/gedcom` streams GEDCOM files in and out of the database:
 
@@ -219,7 +226,13 @@ stored calendars before entering them in a tree field.
   any warnings also opens the **Import Report** window
   (`gui::import_report`) — a virtualized one-row-per-message list with the
   full text on hover, sized for the thousands of warnings a large
-  WikiTree export produces.
+  WikiTree export produces. The report also shows the detected dialect.
+- GEDCOM 7.0 input accepts `SNOTE` shared notes, `ASSO` `ROLE`/`PHRASE`,
+  uppercase `PEDI` plus `PEDI OTHER`/`PHRASE`, `NAME.TYPE` enums,
+  `BCE` epochs and `PHRASE` date notes, `SOUR.TEXT`/`_DATA_DATE`,
+  `CALN.MEDI`/`_MEDI`, and media-type `FORM` values. `SEX X` maps to the
+  database's `U` value. Unknown 7.0 metadata tags still become non-fatal
+  warnings; `CHAN`, `UID`, and similar blocks are not modelled.
 - `gedcom::export_to_gedcom(&conn)` serialises `people`, `families`,
   `family_children`, `events`, `sources`, `citations` and linked media back
   into a deterministic GEDCOM 5.5.1 document. Every citation is written for each
@@ -258,6 +271,13 @@ stored calendars before entering them in a tree field.
   (`12 jan 1850` → `12 JAN 1850`), and stored text that does not parse is
   written as a single-line `(date phrase)` instead, so a dirty date can
   never corrupt a record.
+- The **7.0 export profile** is opt-in. It writes `GEDC.VERS 7.0` without
+  `GEDC.FORM` or `CHAR`, uses `ROLE OTHER` + `PHRASE` for associations,
+  uppercase `PRIVACY` and `PEDI`, `DNS_CAN`/`PRE_1970`, media-type `FORM`
+  with `TITL` under `FILE`, `BCE` and `PHRASE` date forms, and
+  `TEXT`/`_DATA_DATE` source data. Dual years use the later year for full
+  dates and `BET … AND …` when only the year is known, with the original
+  notation kept in `PHRASE`. 5.5.1 output stays byte-identical.
 - Family links are recovered from `HUSB`/`WIFE`/`CHIL`, backfilled from
   `FAMC`, and `FAMS` fills empty spouse slots when `SEX` makes it unambiguous.
 - `SOUR` records become `sources`; repeated `2 SOUR @S@` pointers share one

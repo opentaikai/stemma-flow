@@ -7,9 +7,9 @@
 **A local-first desktop genealogy application for large family trees.**
 
 Stemma Flow keeps each tree in a single SQLite file, using an event-centric,
-Gramps-style model tuned for 10,000+ individuals. Import and export GEDCOM
-5.5.1, edit on an interactive graph, and produce charts, reports and a static
-website — all offline.
+Gramps-style model tuned for 10,000+ individuals. Import GEDCOM and export
+GEDCOM 5.5.1 or 7.0, edit on an interactive graph, and produce charts, reports
+and a static website — all offline.
 
 Runs on Linux (X11 and Wayland), macOS, and Windows.
 
@@ -21,8 +21,9 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
 
 - **Single-file trees:** one SQLite database per tree, with transactional
   saves, backups and share bundles. No account, no cloud.
-- **GEDCOM 5.5.1:** tolerant import with recoverable warnings and encoding
-  fallbacks, plus deterministic byte-identical export.
+- **GEDCOM 5.5.1 and 7.0:** tolerant import with automatic version detection,
+  recoverable warnings and encoding fallbacks; deterministic 5.5.1 export
+  remains the default, with an opt-in 7.0 export profile.
 - **Multiple parentage:** birth, adoptive, foster, step and sealing child
   links, editable in the inspector and round-tripped through GEDCOM `PEDI`.
 - **Graph-first editing:** pan and zoom the canvas, switch between All,
@@ -282,7 +283,7 @@ On the graph:
   native desktop interface.
 - SQLite through [rusqlite](https://github.com/rusqlite/rusqlite), with the
   database bundled into the binary.
-- A custom GEDCOM 5.5.1 parser and serializer.
+- A custom GEDCOM 5.5.1/7.0 parser and serializer.
 - Optional online features use OpenStreetMap Nominatim for geocoding and
   OpenStreetMap raster tiles for the map.
 
