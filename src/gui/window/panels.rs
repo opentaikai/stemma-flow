@@ -112,6 +112,13 @@ impl TreeWindow {
                     ui.close();
                     self.open_relationship_calculator();
                 }
+                if self.app.active_db().is_some()
+                    && !self.app.is_busy()
+                    && ui.button(tr("tools.event_comparison")).clicked()
+                {
+                    ui.close();
+                    self.open_event_comparison();
+                }
                 if ui.button(tr("tools.date_calculator")).clicked() {
                     ui.close();
                     self.date_calculator.open = true;

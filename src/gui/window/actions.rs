@@ -21,6 +21,7 @@ use crate::gui::database_tools::{self as database_tools_ui, DatabaseToolsEvent};
 use crate::gui::dataclean::{self as dataclean_ui, DataCleanEvent};
 use crate::gui::date_calculator;
 use crate::gui::dialogs;
+use crate::gui::event_comparison;
 use crate::gui::event_editor::{self, EventEditorOutcome};
 use crate::gui::export_dialog;
 use crate::gui::fact_types::{self, FactTypesEvent};
@@ -2054,6 +2055,68 @@ impl TreeWindow {
                 Err(error) => self.app.set_status(super::error_status(error)),
             }
         }
+    }
+
+    pub(super) fn open_event_comparison(&mut self) {
+        let root = self.session.tree_settings.root_person_id.as_deref();
+        let selected = self.app.selected_person_id();
+        self.event_comparison.open_prefilled(root, selected);
+    }
+
+    /// Loads the two event lists when the selected pair changes.
+    pub(super) fn sync_event_comparison(&mut self) {
+        if !self.event_comparison.open {
+            return;
+        }
+        let left = self.event_comparison.left.clone();
+        let right = self.event_comparison.right.clone();
+        let (Some(left), Some(right)) = (left, right) else {
+            self.event_comparison.left_events.clear();
+            self.event_comparison.right_events.clear();
+            self.event_comparison.loaded_pair = None;
+            self.event_comparison.error = None;
+            return;
+        };
+        if left == right {
+            self.event_comparison.left_events.clear();
+            self.event_comparison.right_events.clear();
+            self.event_comparison.loaded_pair = None;
+            self.event_comparison.error = None;
+            return;
+        }
+        if self.event_comparison.loaded_pair.as_ref() == Some(&(left.clone(), right.clone())) {
+            return;
+        }
+        match (
+            self.app.load_person_events(&left),
+            self.app.load_person_events(&right),
+        ) {
+            (Ok(left_events), Ok(right_events)) => {
+                self.event_comparison.left_events = left_events;
+                self.event_comparison.right_events = right_events;
+                self.event_comparison.loaded_pair = Some((left, right));
+                self.event_comparison.error = None;
+            }
+            (Err(error), _) | (_, Err(error)) => {
+                self.event_comparison.left_events.clear();
+                self.event_comparison.right_events.clear();
+                self.event_comparison.loaded_pair = None;
+                self.event_comparison.error = Some(super::error_text(&error));
+            }
+        }
+    }
+
+    pub(super) fn show_event_comparison(&mut self, ctx: &egui::Context) {
+        if !self.event_comparison.open {
+            return;
+        }
+        self.sync_event_comparison();
+        event_comparison::show(
+            ctx,
+            &mut self.event_comparison,
+            &self.session.tree,
+            self.session.tree_settings.surname_first,
+        );
     }
 
     pub(super) fn open_media(&mut self, owner: MediaOwner, title: String) {
