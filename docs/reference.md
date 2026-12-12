@@ -46,7 +46,7 @@ exempt so a failing test still fails loudly.
   own connections for the paths they work on. Profile saves are disabled
   while a job owns the tree.
 - `db::init_db(&conn)` creates or upgrades the schema (36 tables, 50
-  indexes) and records its version in `PRAGMA user_version` (currently 26):
+  indexes) and records its version in `PRAGMA user_version` (currently 27):
   `people`, `alternate_names`, `tree_settings`, `notes`, `associations`, `families`, `family_children`, `repositories`, `sources`,
   `source_fields`, `source_repositories`, `source_templates`,
   `source_template_fields`, `places`, `geocode_cache`, `fact_types`, `fact_type_roles`,
@@ -67,7 +67,8 @@ exempt so a failing test still fails loudly.
   rules, v19 group colours and person labels, v20 persistent bookmarks,
   v21 the tree-local geocoding cache, v22 media albums, v23 primary
   person portraits, v24 audit logs and draft snapshots, v25 hierarchical
-  place metadata, and v26 repository type, email and website fields.
+  place metadata, v26 repository type, email and website fields, and v27
+  LDS ordinance temple, status and sealing-family fields.
   Databases from a newer build are rejected. The upgrade runs on every open (the `gui::window` loader
   validates and migrates before loading), so existing trees keep opening.
 - `db::{Person, Family, Event, Citation}` are the serde-enabled entity
@@ -549,6 +550,35 @@ people, and **same details** when a separate event records the same fact
 type, date and place. Events with no date and no place are never treated as
 matching details. Private events remain visible in this internal research
 view with a **private** marker. The tool never writes to the tree.
+
+## LDS ordinances
+
+The five LDS ordinances are modelled as events:
+
+- **LDS Baptism** — GEDCOM `BAPL`
+- **LDS Confirmation** — `CONL`
+- **LDS Endowment** — `ENDL`
+- **LDS Sealing to Parents** — `SLGC`
+- **LDS Sealing to Spouse** — `SLGS`
+
+Each ordinance stores its date, place and event privacy flag plus the GEDCOM
+`TEMP` temple code and `STAT` ordinance status. `SLGC` also stores the
+family it seals the child to through `FAMC`; `SLGS` belongs to the spouse
+family through the event's `family_id`. Temple codes and statuses are free
+text with standard suggestions, so vendor-specific or legacy values survive
+import and export unchanged.
+
+The inspector shows the temple and status on LDS facts. **LDS ordinances…**
+opens a person-centred editor listing the person's own ordinances and the
+sealing-to-spouse ordinances for their families. Ordinances can be added,
+edited and deleted there; the editor offers the type-specific status values
+and the relevant parent or spouse family. Deleting an ordinance also removes
+its citations, notes, media and task links through the normal cascade.
+
+LDS ordinances follow the same report, timeline, event comparison and
+privacy rules as other facts. They are omitted with living or private people
+during export, and `SLGC` writes its `FAMC` pointer only when the sealing
+family is visible.
 
 ## Native file dialogs & background jobs
 
