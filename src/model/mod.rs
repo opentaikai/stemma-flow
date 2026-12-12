@@ -20,6 +20,7 @@ pub mod fan_chart;
 pub mod geocode;
 pub mod graph;
 pub mod hourglass;
+pub mod lds;
 pub mod map;
 pub mod media_repair;
 pub mod name;

@@ -8,7 +8,7 @@
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Current schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 /// Tables shared by fresh databases and migrations.
 pub(super) const CORE_TABLES_SQL: &str = r#"
@@ -616,7 +616,8 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v22_to_v23(conn)?;
         super::migrations::migrate_v23_to_v24(conn)?;
         super::migrations::migrate_v24_to_v25(conn)?;
-        return super::migrations::migrate_v25_to_v26(conn);
+        super::migrations::migrate_v25_to_v26(conn)?;
+        return super::migrations::migrate_v26_to_v27(conn);
     }
     if version < SCHEMA_VERSION {
         if version < 2 {
@@ -675,7 +676,8 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v22_to_v23(conn)?;
         super::migrations::migrate_v23_to_v24(conn)?;
         super::migrations::migrate_v24_to_v25(conn)?;
-        return super::migrations::migrate_v25_to_v26(conn);
+        super::migrations::migrate_v25_to_v26(conn)?;
+        return super::migrations::migrate_v26_to_v27(conn);
     }
     ensure_v16(conn)
 }
@@ -783,6 +785,14 @@ fn ensure_v16(conn: &Connection) -> rusqlite::Result<()> {
     ensure_column(conn, "repositories", "repository_type", "TEXT")?;
     ensure_column(conn, "repositories", "email", "TEXT")?;
     ensure_column(conn, "repositories", "web", "TEXT")?;
+    ensure_column(conn, "events", "temple", "TEXT")?;
+    ensure_column(conn, "events", "lds_status", "TEXT")?;
+    ensure_column(
+        conn,
+        "events",
+        "sealing_family_id",
+        "TEXT REFERENCES families(id) ON DELETE SET NULL",
+    )?;
     conn.execute_batch(PLACE_NAMES_TABLE_SQL)?;
     conn.execute_batch(PLACE_NAMES_INDEX_SQL)?;
     conn.execute_batch(PLACES_PARENT_INDEX_SQL)?;

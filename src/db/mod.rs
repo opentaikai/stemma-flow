@@ -14,6 +14,7 @@ pub mod find;
 pub mod geocode_cache;
 pub mod groups;
 pub mod labels;
+pub mod lds;
 pub mod maintenance;
 pub mod media;
 pub mod merge;
