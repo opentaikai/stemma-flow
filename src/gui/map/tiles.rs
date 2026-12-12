@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn decodes_png_tiles() {
         let image = decode(&png()).expect("png decodes");
-        assert_eq!(image.size, [2, 2]);
+        assert_eq!(image.resolution(), [2, 2]);
         assert!(decode(b"not a png").is_err());
     }
 }

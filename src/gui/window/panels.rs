@@ -10,9 +10,9 @@ use crate::model::print_profile::ReportKind;
 use eframe::Frame;
 use egui::Color32;
 use egui::Ui;
-use egui_material_icons::icons::{ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_STAR};
 
 use super::TreeWindow;
+use crate::gui::symbols::{NAV_BACK, NAV_FORWARD, STAR};
 
 impl TreeWindow {
     pub(super) fn top_panel(&mut self, ui: &mut Ui, frame: &mut Frame) {
@@ -341,7 +341,7 @@ impl TreeWindow {
             let back = ui
                 .add_enabled(
                     self.session.history.can_back(),
-                    egui::Button::new(ICON_CHEVRON_LEFT.rich_text().size(18.0)),
+                    egui::Button::new(egui::RichText::new(NAV_BACK).size(18.0)),
                 )
                 .on_hover_text(tr("nav.back"));
             if back.clicked() {
@@ -350,7 +350,7 @@ impl TreeWindow {
             let forward = ui
                 .add_enabled(
                     self.session.history.can_forward(),
-                    egui::Button::new(ICON_CHEVRON_RIGHT.rich_text().size(18.0)),
+                    egui::Button::new(egui::RichText::new(NAV_FORWARD).size(18.0)),
                 )
                 .on_hover_text(tr("nav.forward"));
             if forward.clicked() {
@@ -358,13 +358,11 @@ impl TreeWindow {
             }
             let selected = self.app.selected_person_id().is_some();
             let bookmarked = self.selected_is_bookmarked();
+            let mark = egui::RichText::new(STAR).size(18.0);
             let mark = if bookmarked {
-                ICON_STAR
-                    .rich_text()
-                    .size(18.0)
-                    .color(Color32::from_rgb(245, 158, 11))
+                mark.color(Color32::from_rgb(245, 158, 11))
             } else {
-                ICON_STAR.rich_text().size(18.0)
+                mark
             };
             let tooltip = if bookmarked {
                 tr("bookmarks.remove_current")
