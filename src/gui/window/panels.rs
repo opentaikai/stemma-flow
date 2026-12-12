@@ -2,9 +2,8 @@
 
 use crate::app::{JobOutcome, RunningJob, StatusMessage, UiStatus};
 use crate::db::maintenance::MaintenanceKind;
-use crate::gui::tabs;
-use crate::gui::welcome;
 use crate::gui::welcome::WelcomeAction;
+use crate::gui::{icons, tabs, welcome};
 use crate::i18n::{tr, tr_args, trn_args};
 use crate::model::print_profile::ReportKind;
 use eframe::Frame;
@@ -12,7 +11,6 @@ use egui::Color32;
 use egui::Ui;
 
 use super::TreeWindow;
-use crate::gui::symbols::{NAV_BACK, NAV_FORWARD, STAR};
 
 impl TreeWindow {
     pub(super) fn top_panel(&mut self, ui: &mut Ui, frame: &mut Frame) {
@@ -338,19 +336,39 @@ impl TreeWindow {
 
     pub(super) fn workspace_toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            let can_back = self.session.history.can_back();
+            let back_tint = if can_back {
+                ui.visuals().text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
             let back = ui
                 .add_enabled(
-                    self.session.history.can_back(),
-                    egui::Button::new(egui::RichText::new(NAV_BACK).size(18.0)),
+                    can_back,
+                    egui::Button::new(
+                        icons::chevron_left()
+                            .fit_to_exact_size(egui::vec2(18.0, 18.0))
+                            .tint(back_tint),
+                    ),
                 )
                 .on_hover_text(tr("nav.back"));
             if back.clicked() {
                 self.navigate_back();
             }
+            let can_forward = self.session.history.can_forward();
+            let forward_tint = if can_forward {
+                ui.visuals().text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
             let forward = ui
                 .add_enabled(
-                    self.session.history.can_forward(),
-                    egui::Button::new(egui::RichText::new(NAV_FORWARD).size(18.0)),
+                    can_forward,
+                    egui::Button::new(
+                        icons::chevron_right()
+                            .fit_to_exact_size(egui::vec2(18.0, 18.0))
+                            .tint(forward_tint),
+                    ),
                 )
                 .on_hover_text(tr("nav.forward"));
             if forward.clicked() {
@@ -358,12 +376,20 @@ impl TreeWindow {
             }
             let selected = self.app.selected_person_id().is_some();
             let bookmarked = self.selected_is_bookmarked();
-            let mark = egui::RichText::new(STAR).size(18.0);
-            let mark = if bookmarked {
-                mark.color(Color32::from_rgb(245, 158, 11))
+            let mark_tint = if !selected {
+                ui.visuals().weak_text_color()
+            } else if bookmarked {
+                Color32::from_rgb(245, 158, 11)
             } else {
-                mark
+                ui.visuals().text_color()
             };
+            let mark = (if bookmarked {
+                icons::star_filled()
+            } else {
+                icons::star_outline()
+            })
+            .fit_to_exact_size(egui::vec2(18.0, 18.0))
+            .tint(mark_tint);
             let tooltip = if bookmarked {
                 tr("bookmarks.remove_current")
             } else {
@@ -640,6 +666,18 @@ fn job_outcome_text(outcome: &JobOutcome) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_icons_render_headless() {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let mut window = super::TreeWindow::new(crate::app::StemmaApp::new(), None);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            window.workspace_toolbar(ui);
+        });
+        output.textures_delta.clear();
+        assert!(!output.shapes.is_empty(), "the toolbar paints");
+    }
 
     #[test]
     fn job_outcomes_substitute_all_placeholders() {
