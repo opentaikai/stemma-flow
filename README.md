@@ -280,13 +280,16 @@ On the graph:
 
 ## Built with
 
-- Rust 2024 and [egui/eframe](https://github.com/emilk/egui) 0.37 for the
+- Rust 2024 and [egui/eframe](https://github.com/emilk/egui) 0.38 for the
   native desktop interface.
 - SQLite through [rusqlite](https://github.com/rusqlite/rusqlite), with the
   database bundled into the binary.
 - A custom GEDCOM 5.5.1/7.0 parser and serializer.
 - Optional online features use OpenStreetMap Nominatim for geocoding and
   OpenStreetMap raster tiles for the map.
+- Toolbar icons are from [Google Material Symbols](https://fonts.google.com/icons),
+  licensed under the Apache License 2.0; see
+  [assets/icons/README.md](assets/icons/README.md) for sources and regeneration notes.
 
 ## Documentation
 

@@ -34,6 +34,7 @@ pub mod gazetteer;
 pub mod geocode;
 pub mod groups;
 pub mod hourglass_chart;
+pub(crate) mod icons;
 pub mod import_report;
 pub mod individual_list;
 pub mod individual_summary;
