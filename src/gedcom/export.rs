@@ -10,6 +10,7 @@ use crate::db::Pedigree;
 use crate::db::facts::FactLookup;
 use crate::gedcom::GedcomError;
 use crate::model::date;
+use crate::model::lds::LdsOrdinanceKind;
 
 struct PersonRow {
     id: String,
@@ -52,6 +53,9 @@ struct EventRow {
     private: bool,
     person_id: Option<String>,
     family_id: Option<String>,
+    temple: Option<String>,
+    lds_status: Option<String>,
+    sealing_family_id: Option<String>,
 }
 
 /// Options controlling privacy filtering and GEDCOM privacy markers.
@@ -269,6 +273,7 @@ struct EventWriter<'a, 'b> {
     facts: &'a FactLookup,
     citations: &'a CitationsByEvent<'b>,
     source_xrefs: &'a HashMap<&'b str, String>,
+    family_xref: &'a HashMap<&'b str, String>,
     participants: &'a HashMap<&'b str, Vec<(&'b str, &'b str)>>,
     notes: &'a HashMap<String, Vec<String>>,
     citation_notes: &'a HashMap<String, Vec<String>>,
@@ -286,6 +291,7 @@ impl EventWriter<'_, '_> {
             .facts
             .tag_for(&event.event_type)
             .unwrap_or(&event.event_type);
+        let ordinance = LdsOrdinanceKind::from_event_type(&event.event_type);
         match event
             .description
             .as_deref()
@@ -304,6 +310,11 @@ impl EventWriter<'_, '_> {
         {
             let _ = writeln!(out, "2 DATE {payload}");
         }
+        if ordinance.is_some()
+            && let Some(temple) = &event.temple
+        {
+            let _ = writeln!(out, "2 TEMP {temple}");
+        }
         if let Some(place) = &event.place {
             let _ = writeln!(out, "2 PLAC {place}");
             if event.latitude.is_some() || event.longitude.is_some() {
@@ -315,6 +326,17 @@ impl EventWriter<'_, '_> {
                     let _ = writeln!(out, "4 LONG {}", format_longitude(longitude));
                 }
             }
+        }
+        if ordinance.is_some()
+            && let Some(status) = &event.lds_status
+        {
+            let _ = writeln!(out, "2 STAT {status}");
+        }
+        if ordinance == Some(LdsOrdinanceKind::SealingChild)
+            && let Some(family_id) = &event.sealing_family_id
+            && let Some(xref) = self.family_xref.get(family_id.as_str())
+        {
+            let _ = writeln!(out, "2 FAMC {xref}");
         }
         if let Some(cited) = self.citations.get(event.id.as_str()) {
             for citation in cited {
@@ -552,7 +574,8 @@ pub fn export_to_gedcom_with_bases(
     let mut events = Vec::new();
     let mut stmt = conn.prepare(
         "SELECT e.id, e.event_type, e.date, p.name, p.latitude, p.longitude,
-                e.description, e.private, e.person_id, e.family_id
+                e.description, e.private, e.person_id, e.family_id,
+                e.temple, e.lds_status, e.sealing_family_id
          FROM events e
          LEFT JOIN places p ON p.id = e.place_id
          ORDER BY e.rowid",
@@ -569,6 +592,9 @@ pub fn export_to_gedcom_with_bases(
             private: row.get::<_, i64>(7)? != 0,
             person_id: row.get(8)?,
             family_id: row.get(9)?,
+            temple: row.get(10)?,
+            lds_status: row.get(11)?,
+            sealing_family_id: row.get(12)?,
         })
     })?;
     for row in rows {
@@ -1151,6 +1177,7 @@ pub fn export_to_gedcom_with_bases(
         facts: &facts,
         citations: &citations_by_event,
         source_xrefs: &source_xref,
+        family_xref: &family_xref,
         participants: &participants_by_event,
         notes: &event_notes,
         citation_notes: &citation_notes,

@@ -79,7 +79,7 @@ places, facts, alternate names and notes as first-class records.
 
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
-| Schema v2-v26: sources, repositories, places, media, albums, portraits, fact catalogue, tasks, groups, labels, bookmarks, geocode cache | done | P0 | v3 metadata, v4 templates, v5 outputs, v6 links, v8 roles, v9 participants, v10 privacy, v11 names, v12 display settings, v13 notes, v14 associations, v15 event associations, v16 parentage, v17 dismissals, v18 group rules, v19 group colours and labels, v20 bookmarks, v21 geocode cache, v22 media albums, v23 portraits, v24 audit logs and drafts, v25 place hierarchy, v26 repository contacts |
+| Schema v2-v27: sources, repositories, places, media, albums, portraits, fact catalogue, tasks, groups, labels, bookmarks, geocode cache | done | P0 | v3 metadata, v4 templates, v5 outputs, v6 links, v8 roles, v9 participants, v10 privacy, v11 names, v12 display settings, v13 notes, v14 associations, v15 event associations, v16 parentage, v17 dismissals, v18 group rules, v19 group colours and labels, v20 bookmarks, v21 geocode cache, v22 media albums, v23 portraits, v24 audit logs and drafts, v25 place hierarchy, v26 repository contacts, v27 LDS ordinance details |
 | Adoptive, foster and step parentage | done | P1 | Child rows carry a pedigree, editable in the inspector and round-tripped through GEDCOM PEDI |
 | Citations linked to sources instead of embedded source titles | done | P0 | Full import/export fidelity; inspector editor |
 | Source templates (Evidence Explained style, start with a small set) | done | P0 | Five built-in templates, DB-backed catalogue, live preview |
@@ -100,6 +100,7 @@ places, facts, alternate names and notes as first-class records.
 | Surname-first display option | done | P2 | Per-tree View toggle across composed names |
 | Notes on person, family, fact, citation and place | done | P0 | First-class notes table; legacy person, citation and place notes migrate |
 | Associations (friends, associates, neighbours) | done | P2 | Directed links, relationship labels and person ASSO/RELA GEDCOM |
+| LDS ordinances | done | P1 | Five event types with temple, status and sealing-family fields; GEDCOM round-trip and person-centred editor |
 | Media records and links to people, families, facts, sources and places | done | P1 | Media tab, external paths, thumbnails, attachment dialog and OBJE round-trip |
 | Task and group tables | done | P1 | Tables, link tables and Research UI |
 | Migrations and GEDCOM mapping for every new entity | done | P0 | Migration matrix, kitchen-sink fidelity harness and custom research tags |
@@ -202,7 +203,6 @@ features are opt-in and can be disabled.
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
 | GEDCOM 7.0 round-trip | deferred | P2 | Keep 5.5.1 support |
-| LDS ordinance support | deferred | P2 | Import, export and UI |
 | Direct importers: Family Tree Maker, Legacy, PAF, TMG, Family Origins | deferred | P2 | Format-specific parsers |
 | FamilySearch Family Tree sync | deferred | P2 | OAuth, review before write |
 | Ancestry TreeShare (upload and download) | deferred | P2 | Credentials and conflict review |

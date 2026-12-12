@@ -40,6 +40,7 @@ pub mod inspector;
 pub mod kinship_report;
 pub mod labels;
 pub mod layout;
+pub mod lds;
 pub mod map;
 pub mod media;
 pub mod media_exif;

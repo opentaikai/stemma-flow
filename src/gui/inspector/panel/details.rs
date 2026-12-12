@@ -25,6 +25,9 @@ pub(super) fn facts_card(
         for fact in facts {
             action = action.take().or(fact_row(ui, fact, birth));
         }
+        if ui.button(tr("lds.open")).clicked() {
+            action = Some(InspectorAction::OpenLdsOrdinances);
+        }
     });
     action
 }
@@ -56,7 +59,7 @@ pub(super) fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<In
                 }
             }
         });
-        let details = [
+        let mut details = [
             fact.date.as_deref(),
             fact.place.as_deref(),
             fact.value.as_deref(),
@@ -64,8 +67,25 @@ pub(super) fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<In
         .into_iter()
         .flatten()
         .filter(|detail| !detail.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(" \u{00b7} ");
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+        if let Some(temple) = fact
+            .temple
+            .as_deref()
+            .map(str::trim)
+            .filter(|temple| !temple.is_empty())
+        {
+            details.push(tr_args("lds.temple_label", &[("temple", temple)]));
+        }
+        if let Some(status) = fact
+            .lds_status
+            .as_deref()
+            .map(str::trim)
+            .filter(|status| !status.is_empty())
+        {
+            details.push(tr_args("lds.status_label", &[("status", status)]));
+        }
+        let details = details.join(" \u{00b7} ");
         if details.is_empty() {
             ui.label(RichText::new("\u{2014}").weak().small());
         } else {

@@ -97,6 +97,8 @@ pub struct PersonFact {
     pub date: Option<String>,
     pub place: Option<String>,
     pub value: Option<String>,
+    pub temple: Option<String>,
+    pub lds_status: Option<String>,
     /// Set when the person is a participant rather than the event principal.
     pub role: Option<String>,
     /// Principal person or couple for a shared event.
@@ -632,7 +634,8 @@ pub fn load_person_facts(
 
     let mut stmt = conn.prepare(
         "SELECT e.person_id, e.id, e.event_type,
-                    COALESCE(f.label, e.event_type), e.date, p.name, e.description
+                    COALESCE(f.label, e.event_type), e.date, p.name, e.description,
+                    e.temple, e.lds_status
              FROM events e
              LEFT JOIN fact_types f ON f.key = e.event_type
              LEFT JOIN places p ON p.id = e.place_id
@@ -652,6 +655,8 @@ pub fn load_person_facts(
                 date: row.get(4)?,
                 place: row.get(5)?,
                 value: row.get(6)?,
+                temple: row.get(7)?,
+                lds_status: row.get(8)?,
                 role: None,
                 principal: None,
                 principal_id: None,
@@ -677,7 +682,8 @@ pub fn load_person_facts(
                     fam.husband_id, h.name_prefix, h.given_name, h.middle_name,
                     h.surname, h.name_suffix,
                     fam.wife_id, w.name_prefix, w.given_name, w.middle_name,
-                    w.surname, w.name_suffix
+                    w.surname, w.name_suffix,
+                    e.temple, e.lds_status
              FROM event_participants ep
              JOIN events e ON e.id = ep.event_id
              LEFT JOIN fact_types f ON f.key = e.event_type
@@ -735,6 +741,8 @@ pub fn load_person_facts(
                 date: row.get(4)?,
                 place: row.get(5)?,
                 value: row.get(6)?,
+                temple: row.get(27)?,
+                lds_status: row.get(28)?,
                 role: row.get(7)?,
                 principal,
                 principal_id: row.get(8)?,

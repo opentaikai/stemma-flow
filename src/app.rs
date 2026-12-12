@@ -11,6 +11,7 @@ mod import_export;
 mod job_runner;
 mod job_steps;
 mod jobs;
+mod lds;
 mod media;
 mod persons;
 mod records;

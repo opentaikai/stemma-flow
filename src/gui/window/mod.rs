@@ -28,6 +28,7 @@ use super::find_everywhere;
 use super::gazetteer;
 use super::geocode;
 use super::import_report;
+use super::lds;
 use super::map;
 use super::media;
 use super::media_repair;
@@ -120,6 +121,7 @@ pub struct TreeWindow {
     pub(super) reports: reports::ReportCenter,
     pub(super) print_settings: print_settings::PrintSettingsState,
     pub(super) event_editor: Option<event_editor::EventEditor>,
+    pub(super) lds: Option<lds::LdsOrdinanceState>,
     pub(super) pedigree: pedigree::PedigreeState,
     pub(super) fact_types: fact_types::FactTypesState,
     pub(super) sources: sources::SourcesState,
@@ -182,6 +184,7 @@ impl TreeWindow {
             reports: reports::ReportCenter::default(),
             print_settings: print_settings::PrintSettingsState::default(),
             event_editor: None,
+            lds: None,
             pedigree: pedigree::PedigreeState::default(),
             fact_types: fact_types::FactTypesState::default(),
             sources: sources::SourcesState::default(),
@@ -250,6 +253,7 @@ impl TreeWindow {
             self.show_wall_chart_window(ctx);
             self.show_print_settings_window(ctx);
             self.show_event_editor(ctx);
+            self.show_lds_ordinances(ctx);
             self.show_relationship_calculator(ctx);
             self.show_event_comparison(ctx);
             self.show_merge_window(ctx);

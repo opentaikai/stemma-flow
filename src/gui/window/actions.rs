@@ -35,6 +35,7 @@ use crate::gui::inspector;
 use crate::gui::inspector::NewPersonOutcome;
 use crate::gui::inspector::NewPersonState;
 use crate::gui::labels::{self as label_ui, LabelEvent};
+use crate::gui::lds as lds_ui;
 use crate::gui::map as map_ui;
 use crate::gui::media::{self as media_ui, MediaAttachOutcome, MediaAttachState, MediaEvent};
 use crate::gui::media_repair::{self as media_repair_ui, MediaRepairEvent};
@@ -829,6 +830,85 @@ impl TreeWindow {
                 self.places.error = Some(format!("Event {event_id} no longer exists"));
             }
             Err(error) => self.places.error = Some(super::error_text(&error)),
+        }
+    }
+
+    pub(super) fn open_lds_ordinances(&mut self, person_id: &str) {
+        let title = self
+            .session
+            .tree
+            .people
+            .iter()
+            .find(|person| person.id == person_id)
+            .map(|person| {
+                crate::gui::inspector::person_label(
+                    person,
+                    self.session.tree_settings.surname_first,
+                )
+            })
+            .unwrap_or_else(|| person_id.to_string());
+        match self.app.load_lds_ordinances(person_id) {
+            Ok(ordinances) => {
+                let (parents, spouses) = lds_ui::family_choices(
+                    &self.session.tree,
+                    person_id,
+                    self.session.tree_settings.surname_first,
+                );
+                self.lds = Some(lds_ui::LdsOrdinanceState::open(
+                    person_id.to_string(),
+                    title,
+                    ordinances,
+                    parents,
+                    spouses,
+                ));
+            }
+            Err(error) => self.app.set_status(super::error_status(error)),
+        }
+    }
+
+    pub(super) fn show_lds_ordinances(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.lds.take() else {
+            return;
+        };
+        let event = lds_ui::show(
+            ctx,
+            &mut state,
+            &self.session.tree,
+            self.session.tree_settings.surname_first,
+        );
+        let mut keep = true;
+        match event {
+            Some(lds_ui::LdsEvent::Save(draft)) => {
+                match self.app.save_lds_ordinance(&state.person_id, &draft) {
+                    Ok(_) => self.reload_lds_ordinances(&mut state),
+                    Err(error) => state.error = Some(super::error_text(&error)),
+                }
+            }
+            Some(lds_ui::LdsEvent::Delete(id)) => {
+                match self.app.delete_lds_ordinance(&state.person_id, &id) {
+                    Ok(()) => self.reload_lds_ordinances(&mut state),
+                    Err(error) => state.error = Some(super::error_text(&error)),
+                }
+            }
+            Some(lds_ui::LdsEvent::Close) => keep = false,
+            None => {}
+        }
+        if keep {
+            self.lds = Some(state);
+        }
+    }
+
+    fn reload_lds_ordinances(&self, state: &mut lds_ui::LdsOrdinanceState) {
+        match self.app.load_lds_ordinances(&state.person_id) {
+            Ok(ordinances) => {
+                let (parents, spouses) = lds_ui::family_choices(
+                    &self.session.tree,
+                    &state.person_id,
+                    self.session.tree_settings.surname_first,
+                );
+                state.set_data(ordinances, parents, spouses);
+            }
+            Err(error) => state.error = Some(super::error_text(&error)),
         }
     }
 

@@ -312,6 +312,7 @@ impl TreeWindow {
             InspectorAction::ManageMedia { owner, title } => self.open_media(owner, title),
             InspectorAction::ManageTasks { owner, title } => self.open_tasks(owner, title),
             InspectorAction::OpenNotes { owner, title } => self.open_notes(owner, title),
+            InspectorAction::OpenLdsOrdinances => self.open_lds_ordinances(&person_id),
             InspectorAction::SaveCitations(edits) => {
                 let mut failure = None;
                 for edit in edits.iter() {
@@ -779,6 +780,7 @@ impl TreeWindow {
             InspectorAction::ManageMedia { owner, title } => self.open_media(owner, title),
             InspectorAction::ManageTasks { owner, title } => self.open_tasks(owner, title),
             InspectorAction::OpenNotes { owner, title } => self.open_notes(owner, title),
+            InspectorAction::OpenLdsOrdinances => self.open_lds_ordinances(person_id),
             InspectorAction::SaveAlternateName(draft) => {
                 match self.app.save_alternate_name(person_id, &draft) {
                     Ok(_) => {

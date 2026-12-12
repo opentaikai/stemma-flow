@@ -341,6 +341,21 @@ pub(super) fn migrate_v25_to_v26(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Adds LDS ordinance detail columns to events.
+pub(super) fn migrate_v26_to_v27(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    ensure_column(&tx, "events", "temple", "TEXT")?;
+    ensure_column(&tx, "events", "lds_status", "TEXT")?;
+    ensure_column(
+        &tx,
+        "events",
+        "sealing_family_id",
+        "TEXT REFERENCES families(id) ON DELETE SET NULL",
+    )?;
+    tx.pragma_update(None, "user_version", 27)?;
+    tx.commit()
+}
+
 /// Copies distinct event places into `places` and links the events.
 fn migrate_places(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(

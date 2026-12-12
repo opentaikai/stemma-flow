@@ -20,6 +20,7 @@ use crate::db::media::MediaOwner;
 use crate::db::tasks::TaskOwner;
 use crate::gedcom::{GedcomError, ImportReport};
 use crate::model::fact::FactScope;
+use crate::model::lds::LdsOrdinanceKind;
 
 /// A parsed GEDCOM line: `[level] [@XREF@] tag [payload]`.
 #[derive(Debug, Clone, Copy)]
@@ -63,6 +64,10 @@ pub(crate) struct ParsedEvent {
     /// Attribute value, such as `OCCU Teacher`.
     pub description: Option<String>,
     pub private: bool,
+    pub temple: Option<String>,
+    pub lds_status: Option<String>,
+    /// GEDCOM `FAMC` pointer on an LDS sealing-to-parents event.
+    pub sealing_family_xref: Option<String>,
     pub participants: Vec<ParsedParticipant>,
     pub source_refs: Vec<SourceRef>,
     pub notes: Vec<String>,
@@ -1507,6 +1512,9 @@ impl<R: BufRead> RecordReader<R> {
                                     longitude: None,
                                     description: optional_payload(line.payload),
                                     private: false,
+                                    temple: None,
+                                    lds_status: None,
+                                    sealing_family_xref: None,
                                     participants: Vec::new(),
                                     source_refs: Vec::new(),
                                     notes: Vec::new(),
@@ -1662,6 +1670,9 @@ impl<R: BufRead> RecordReader<R> {
                                     longitude: None,
                                     description: optional_payload(line.payload),
                                     private: false,
+                                    temple: None,
+                                    lds_status: None,
+                                    sealing_family_xref: None,
                                     participants: Vec::new(),
                                     source_refs: Vec::new(),
                                     notes: Vec::new(),
@@ -1837,6 +1848,31 @@ fn fill_event(
         2 => match line.tag {
             "DATE" => event.date = optional_payload(line.payload),
             "PLAC" => event.place = optional_payload(line.payload),
+            "TEMP" => {
+                if LdsOrdinanceKind::from_event_type(&event.event_type).is_some() {
+                    event.temple = optional_payload(line.payload.trim());
+                } else {
+                    *warning = Some(unknown_tag_warning(line_no, &line));
+                }
+            }
+            "STAT" => {
+                if LdsOrdinanceKind::from_event_type(&event.event_type).is_some() {
+                    event.lds_status = optional_payload(line.payload.trim());
+                } else {
+                    *warning = Some(unknown_tag_warning(line_no, &line));
+                }
+            }
+            "FAMC" => {
+                if event.event_type == LdsOrdinanceKind::SealingChild.event_type() {
+                    if is_pointer(line.payload) {
+                        event.sealing_family_xref = Some(line.payload.trim().to_string());
+                    } else {
+                        *warning = Some(format!("line {line_no}: FAMC without pointer ignored"));
+                    }
+                } else {
+                    *warning = Some(unknown_tag_warning(line_no, &line));
+                }
+            }
             "NOTE" => event.notes.push(line.payload.to_string()),
             "_PRIV" => {
                 event.private = !matches!(
@@ -2156,11 +2192,17 @@ struct ImportSession<'conn> {
     place_cache: HashMap<String, String>,
     place_xrefs: HashMap<String, String>,
     pending_place_parents: Vec<PendingPlaceParent>,
+    pending_sealing_families: Vec<PendingSealingFamily>,
 }
 
 struct PendingPlaceParent {
     place_id: String,
     parent_xref: String,
+}
+
+struct PendingSealingFamily {
+    event_id: String,
+    xref: String,
 }
 
 impl<'conn> ImportSession<'conn> {
@@ -2189,6 +2231,7 @@ impl<'conn> ImportSession<'conn> {
             place_cache: HashMap::new(),
             place_xrefs: HashMap::new(),
             pending_place_parents: Vec::new(),
+            pending_sealing_families: Vec::new(),
         }
     }
 
@@ -2309,6 +2352,30 @@ impl<'conn> ImportSession<'conn> {
                     .report
                     .warnings
                     .push(format!("dangling _MEMBER pointer {}", member.xref)),
+            }
+        }
+
+        for pending in &self.pending_sealing_families {
+            let family_id = self.id_map.get(&pending.xref).cloned();
+            let is_family = match family_id.as_deref() {
+                Some(id) => self
+                    .tx
+                    .query_row("SELECT 1 FROM families WHERE id = ?1", params![id], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .optional()?
+                    .is_some(),
+                None => false,
+            };
+            if let Some(family_id) = family_id.filter(|_| is_family) {
+                self.tx.execute(
+                    "UPDATE events SET sealing_family_id = ?1 WHERE id = ?2",
+                    params![family_id, pending.event_id],
+                )?;
+            } else {
+                self.report
+                    .warnings
+                    .push(format!("dangling SLGC FAMC pointer {}", pending.xref));
             }
         }
 
@@ -3207,8 +3274,9 @@ impl ImportSession<'_> {
         )?;
         self.tx.execute(
             "INSERT INTO events
-             (id, event_type, date, place_id, person_id, family_id, description, private)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (id, event_type, date, place_id, person_id, family_id, description,
+              private, temple, lds_status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 id,
                 event.event_type,
@@ -3217,9 +3285,17 @@ impl ImportSession<'_> {
                 person_id,
                 family_id,
                 event.description,
-                event.private as i64
+                event.private as i64,
+                event.temple,
+                event.lds_status
             ],
         )?;
+        if let Some(xref) = &event.sealing_family_xref {
+            self.pending_sealing_families.push(PendingSealingFamily {
+                event_id: id.clone(),
+                xref: xref.clone(),
+            });
+        }
         insert_notes(
             &self.tx,
             "event_id",

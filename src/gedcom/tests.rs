@@ -3070,6 +3070,145 @@ fn repository_contacts_round_trip() -> Result<(), GedcomError> {
 }
 
 #[test]
+fn lds_ordinances_round_trip() -> Result<(), GedcomError> {
+    let sample = "\
+0 @I1@ INDI
+1 NAME Ada /King/
+1 BAPL
+2 DATE 1900
+2 TEMP SLAKE
+2 PLAC Salt Lake City
+2 STAT COMPLETED
+1 CONL
+2 DATE 1901
+2 TEMP SLAKE
+2 STAT COMPLETED
+1 ENDL
+2 DATE 1902
+2 TEMP LOGAN
+2 STAT COMPLETED
+1 SLGC
+2 DATE 1910
+2 TEMP MANTI
+2 STAT COMPLETED
+2 FAMC @F1@
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME Otto /King/
+1 FAMS @F1@
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+1 SLGS
+2 DATE 1920
+2 TEMP SLAKE
+2 STAT COMPLETED
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(sample))?;
+    assert!(
+        report.warnings.is_empty(),
+        "LDS ordinances must import without warnings: {:?}",
+        report.warnings
+    );
+
+    let (baptism, temple, status, place): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = conn
+        .query_row(
+            "SELECT e.date, e.temple, e.lds_status, p.name
+             FROM events e LEFT JOIN places p ON p.id = e.place_id
+             WHERE e.event_type = 'BAPTISM_LDS'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .map_err(GedcomError::Db)?;
+    assert_eq!(baptism.as_deref(), Some("1900"));
+    assert_eq!(temple.as_deref(), Some("SLAKE"));
+    assert_eq!(status.as_deref(), Some("COMPLETED"));
+    assert_eq!(place.as_deref(), Some("Salt Lake City"));
+
+    let sealing_family: Option<String> = conn
+        .query_row(
+            "SELECT sealing_family_id FROM events WHERE event_type = 'SEALING_CHILD'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(GedcomError::Db)?;
+    assert!(sealing_family.is_some(), "SLGC FAMC resolves to a family");
+    let spouse_family: Option<String> = conn
+        .query_row(
+            "SELECT family_id FROM events WHERE event_type = 'SEALING_SPOUSE'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(GedcomError::Db)?;
+    assert!(spouse_family.is_some(), "SLGS belongs to its family");
+
+    let exported = export_to_gedcom(&conn)?;
+    for expected in [
+        "1 BAPL",
+        "2 DATE 1900",
+        "2 TEMP SLAKE",
+        "2 PLAC Salt Lake City",
+        "2 STAT COMPLETED",
+        "1 CONL",
+        "1 ENDL",
+        "1 SLGC",
+        "2 FAMC @F1@",
+        "1 SLGS",
+        "2 DATE 1920",
+        "2 TEMP SLAKE",
+        "2 STAT COMPLETED",
+    ] {
+        assert!(
+            exported.contains(expected),
+            "export must contain {expected:?}: {exported:?}"
+        );
+    }
+
+    let mut fresh = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut fresh, Cursor::new(exported.clone()))?;
+    assert!(
+        report.warnings.is_empty(),
+        "LDS ordinances must re-import cleanly: {:?}",
+        report.warnings
+    );
+    assert_eq!(
+        export_to_gedcom(&fresh)?,
+        exported,
+        "LDS ordinances must round-trip byte for byte"
+    );
+    Ok(())
+}
+
+#[test]
+fn dangling_lds_sealing_family_warns() -> Result<(), GedcomError> {
+    let sample = "\
+0 @I1@ INDI
+1 NAME Ada /King/
+1 SLGC
+2 FAMC @F9@
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(sample))?;
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("dangling SLGC FAMC pointer")),
+        "missing sealing family must warn: {:?}",
+        report.warnings
+    );
+    Ok(())
+}
+
+#[test]
 fn import_warns_on_dangling_repository_pointer() -> Result<(), GedcomError> {
     let sample = "\
 0 @I1@ INDI
