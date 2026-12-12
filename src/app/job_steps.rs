@@ -1,5 +1,6 @@
 //! Individual background job steps.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 use crate::backup;
 use crate::db;
 use crate::db::maintenance::{self as maintenance_store, MaintenanceKind};
+use crate::db::semantic::{self as semantic_store, SemanticCategory};
 use crate::gedcom::ExportOptions;
 use crate::geocode;
 use crate::gui::dialogs;
@@ -248,18 +250,14 @@ pub(super) fn run_maintenance(
     let Some(db_path) = db_path else {
         return JobEvent::Failed("No tree is open".to_string());
     };
-    let mut backup_path = None;
-    if backup_first {
-        let timestamp = backup::timestamp_suffix();
-        let default_name = backup::backup_file_name(&db_path, &timestamp);
-        let Some(dest) = dialogs::prompt_backup_path(&default_name, db_path.parent()) else {
-            return JobEvent::Cancelled;
-        };
-        if let Err(error) = backup::backup_tree(&db_path, &dest) {
-            return JobEvent::Failed(error.to_string());
+    let backup_path = if backup_first {
+        match prompt_and_backup(&db_path) {
+            Ok(path) => Some(path),
+            Err(event) => return event,
         }
-        backup_path = Some(dest);
-    }
+    } else {
+        None
+    };
     match maintenance_store::run(&db_path, kind) {
         Ok(report) => JobEvent::Maintenance {
             report,
@@ -267,6 +265,62 @@ pub(super) fn run_maintenance(
         },
         Err(error) => JobEvent::Failed(error.to_string()),
     }
+}
+
+pub(super) fn run_semantic_check(db_path: Option<PathBuf>) -> JobEvent {
+    let Some(db_path) = db_path else {
+        return JobEvent::Failed("No tree is open".to_string());
+    };
+    let conn = match db::open_connection(&db_path) {
+        Ok(conn) => conn,
+        Err(error) => return JobEvent::Failed(error.to_string()),
+    };
+    match semantic_store::scan(&conn) {
+        Ok(report) => JobEvent::SemanticChecked(Box::new(report)),
+        Err(error) => JobEvent::Failed(error.to_string()),
+    }
+}
+
+pub(super) fn run_semantic_repair(
+    db_path: Option<PathBuf>,
+    selection: Vec<SemanticCategory>,
+    backup_first: bool,
+) -> JobEvent {
+    let Some(db_path) = db_path else {
+        return JobEvent::Failed("No tree is open".to_string());
+    };
+    let backup_path = if backup_first {
+        match prompt_and_backup(&db_path) {
+            Ok(path) => Some(path),
+            Err(event) => return event,
+        }
+    } else {
+        None
+    };
+    let mut conn = match db::open_connection(&db_path) {
+        Ok(conn) => conn,
+        Err(error) => return JobEvent::Failed(error.to_string()),
+    };
+    let selection: HashSet<SemanticCategory> = selection.into_iter().collect();
+    match semantic_store::repair(&mut conn, &selection) {
+        Ok(result) => JobEvent::SemanticRepaired {
+            result: Box::new(result),
+            backup_path,
+        },
+        Err(error) => JobEvent::Failed(error.to_string()),
+    }
+}
+
+fn prompt_and_backup(db_path: &Path) -> Result<PathBuf, JobEvent> {
+    let timestamp = backup::timestamp_suffix();
+    let default_name = backup::backup_file_name(db_path, &timestamp);
+    let Some(dest) = dialogs::prompt_backup_path(&default_name, db_path.parent()) else {
+        return Err(JobEvent::Cancelled);
+    };
+    if let Err(error) = backup::backup_tree(db_path, &dest) {
+        return Err(JobEvent::Failed(error.to_string()));
+    }
+    Ok(dest)
 }
 
 pub(super) fn run_report(

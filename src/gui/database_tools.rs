@@ -37,6 +37,7 @@ pub enum DatabaseToolsEvent {
         kind: MaintenanceKind,
         backup_first: bool,
     },
+    OpenSemantic,
 }
 
 /// Draws the window; the caller starts the worker job.
@@ -78,6 +79,18 @@ pub(crate) fn show(
                         kind: MaintenanceKind::Integrity,
                         backup_first: false,
                     });
+                },
+            );
+
+            ui.separator();
+            tool_section(
+                ui,
+                "db_tools.semantic_title",
+                "db_tools.semantic_hint",
+                "db_tools.semantic_action",
+                busy || db_path.is_none(),
+                || {
+                    event = Some(DatabaseToolsEvent::OpenSemantic);
                 },
             );
 

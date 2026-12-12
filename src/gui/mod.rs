@@ -62,6 +62,7 @@ pub mod repositories;
 pub mod research;
 pub mod scrapbook;
 pub mod search_replace;
+pub mod semantic_check;
 pub mod settings;
 pub mod share_bundle;
 pub mod soundex;

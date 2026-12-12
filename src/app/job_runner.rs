@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
+use crate::db::semantic::{SemanticRepairResult, SemanticReport};
 use crate::model::geocode::GeocodeReport;
 use crate::model::print_profile::PrintProfiles;
 use crate::model::report_format::ReportFormat;
@@ -20,6 +21,10 @@ pub(super) struct JobRunner {
     pub(super) maintenance: bool,
     pub(super) maintenance_result: Option<MaintenanceResult>,
     pub(super) maintenance_error: Option<String>,
+    pub(super) semantic: bool,
+    pub(super) semantic_report: Option<SemanticReport>,
+    pub(super) semantic_repair: Option<(SemanticRepairResult, Option<PathBuf>)>,
+    pub(super) semantic_error: Option<String>,
     pub(super) geocode_progress: Option<(usize, usize)>,
     pub(super) geocode_cancel: Option<Arc<AtomicBool>>,
     pub(super) geocode_report: Option<GeocodeReport>,
@@ -36,6 +41,10 @@ impl Default for JobRunner {
             maintenance: false,
             maintenance_result: None,
             maintenance_error: None,
+            semantic: false,
+            semantic_report: None,
+            semantic_repair: None,
+            semantic_error: None,
             geocode_progress: None,
             geocode_cancel: None,
             geocode_report: None,
@@ -51,12 +60,19 @@ impl JobRunner {
             return;
         }
         self.busy = true;
+        let semantic = matches!(&job, Job::SemanticCheck | Job::SemanticRepair { .. });
+        if semantic {
+            self.semantic = true;
+            self.maintenance = true;
+        }
         self.status = UiStatus::Running(match job {
             Job::Import { .. } | Job::ImportNew { .. } => RunningJob::Importing,
             Job::Export { .. } => RunningJob::Exporting,
             Job::Backup => RunningJob::ChoosingBackupDestination,
             Job::Restore => RunningJob::ChoosingRestoreSource,
             Job::Maintenance { .. } => RunningJob::RunningMaintenance,
+            Job::SemanticCheck => RunningJob::CheckingSemantics,
+            Job::SemanticRepair { .. } => RunningJob::RepairingSemantics,
             Job::Report { .. } | Job::AuditLog { .. } => RunningJob::ChoosingReportDestination,
             Job::Svg { .. } => RunningJob::ChoosingSvgDestination,
             Job::Website(_) => RunningJob::ChoosingWebsiteDestination,

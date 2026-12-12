@@ -40,6 +40,7 @@ use super::relationship_calculator;
 use super::repositories;
 use super::research;
 use super::search_replace;
+use super::semantic_check;
 use super::settings;
 use super::soundex;
 use super::sources;
@@ -102,6 +103,7 @@ pub struct TreeWindow {
     pub(super) event_comparison: event_comparison::EventComparisonState,
     pub(super) merge: merge_dialog::MergeState,
     pub(super) db_tools: database_tools::DatabaseToolsState,
+    pub(super) semantic_check: semantic_check::SemanticCheckState,
     pub(super) data_clean: dataclean_ui::DataCleanState,
     pub(super) place_clean: place_clean::PlaceCleanState,
     pub(super) geocode: geocode::GeocodeState,
@@ -163,6 +165,7 @@ impl TreeWindow {
             event_comparison: event_comparison::EventComparisonState::default(),
             merge: merge_dialog::MergeState::default(),
             db_tools: database_tools::DatabaseToolsState::default(),
+            semantic_check: semantic_check::SemanticCheckState::default(),
             data_clean: dataclean_ui::DataCleanState::default(),
             place_clean: place_clean::PlaceCleanState::default(),
             geocode: geocode::GeocodeState::default(),
@@ -251,6 +254,7 @@ impl TreeWindow {
             self.show_event_comparison(ctx);
             self.show_merge_window(ctx);
             self.show_database_tools(ctx);
+            self.show_semantic_check(ctx);
             self.show_data_clean_window(ctx);
             self.show_place_clean_window(ctx);
             self.show_geocode_window(ctx);
