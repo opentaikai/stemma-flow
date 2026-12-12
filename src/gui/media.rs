@@ -1208,7 +1208,7 @@ mod tests {
 
         let thumbnail = load_thumbnail(&path).expect("oriented image decodes");
         assert!(
-            thumbnail.size[1] > thumbnail.size[0],
+            thumbnail.resolution()[1] > thumbnail.resolution()[0],
             "orientation 6 swaps the displayed dimensions"
         );
 

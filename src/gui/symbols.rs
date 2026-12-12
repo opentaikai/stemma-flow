@@ -12,6 +12,12 @@ pub const SORT_UP: &str = "^";
 pub const SORT_DOWN: &str = "v";
 /// Plain text replacement for an unavailable arrow glyph.
 pub const ARROW_RIGHT: &str = " -> ";
+/// Navigation toolbar back symbol.
+pub const NAV_BACK: &str = "<";
+/// Navigation toolbar forward symbol.
+pub const NAV_FORWARD: &str = ">";
+/// Bookmark toolbar symbol.
+pub const STAR: &str = "*";
 
 /// Paints a small filled colour swatch.
 pub fn color_swatch(ui: &mut Ui, color: Color32) {
@@ -32,7 +38,16 @@ mod tests {
 
     #[test]
     fn symbols_are_font_safe_ascii() {
-        for value in [SORT_ASC, SORT_DESC, SORT_UP, SORT_DOWN, ARROW_RIGHT] {
+        for value in [
+            SORT_ASC,
+            SORT_DESC,
+            SORT_UP,
+            SORT_DOWN,
+            ARROW_RIGHT,
+            NAV_BACK,
+            NAV_FORWARD,
+            STAR,
+        ] {
             assert!(value.is_ascii(), "{value:?} must stay ASCII");
         }
     }
