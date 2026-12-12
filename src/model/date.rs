@@ -420,7 +420,7 @@ fn parse_year(token: &str) -> Result<Year, DateError> {
         }
         let value = parse_numeric(first, 1, 4, "year")?;
         let second_ok =
-            (1..=4).contains(&second.len()) && second.chars().all(|c| c.is_ascii_digit());
+            matches!(second.len(), 1 | 2 | 4) && second.chars().all(|c| c.is_ascii_digit());
         if !second_ok {
             return Err(DateError::new(format!("invalid dual year \"{token}\"")));
         }
@@ -650,6 +650,7 @@ mod tests {
             "1850-13-01",
             "1850-01-32",
             "12/01/1850",
+            "1903/123",
             "0000",
             "BET 1850",
             "BET 1850 AND",
