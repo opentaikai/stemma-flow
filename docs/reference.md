@@ -300,6 +300,10 @@ active tree:
 - **Compress database** checkpoints the WAL and runs `VACUUM` to reclaim free
   pages. Compression needs temporary disk space roughly the size of the
   database and can take time on a large tree.
+- **Semantic data check** scans for structural problems SQLite cannot see:
+  dangling links and optional references, missing fact or role definitions,
+  invalid child pedigree values, a dangling root person, place hierarchy
+  cycles, invalid coordinates and self-parent child links.
 
 Rebuild and compress ask for confirmation and default to creating a
 timestamped backup first. While maintenance runs the editing UI is replaced
@@ -307,6 +311,17 @@ by a blocking progress panel, so no other writes can race with SQLite. The
 dialog reports index counts, page/free-page details, before/after sizes and
 elapsed time, and lists foreign-key or integrity problems when a check
 fails.
+
+Semantic repairs use a separate preview window. Only the unambiguous
+categories listed above can be selected for automatic repair; the window
+shows a sample of exactly what will be deleted, cleared, normalized or
+created. The repair always creates a full tree backup first, applies every
+selected category in one transaction and re-scans afterwards. Ambiguous
+issues — event owner problems, orphan notes/citations/names/drafts,
+duplicate events, same-person spouse families and unclassified foreign
+keys — remain review-only. Missing or contradictory facts stay in
+**Research > Problems**; name and place normalization stays in DataClean and
+PlaceClean.
 
 ## DataClean
 

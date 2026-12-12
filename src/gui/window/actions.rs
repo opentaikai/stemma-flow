@@ -47,6 +47,7 @@ use crate::gui::problems::ProblemsEvent;
 use crate::gui::repositories::{self, RepositoriesEvent};
 use crate::gui::research::{self as research_ui, ResearchEvent};
 use crate::gui::search_replace::{self as search_replace_ui, SearchReplaceEvent};
+use crate::gui::semantic_check::{self as semantic_check_ui, SemanticCheckEvent};
 use crate::gui::soundex;
 use crate::gui::sources::{self, SourcesEvent};
 use crate::gui::tabs;
@@ -2472,6 +2473,58 @@ impl TreeWindow {
                     self.db_tools.result = None;
                     self.db_tools.error = None;
                     self.app.begin_maintenance(kind, backup_first);
+                }
+                DatabaseToolsEvent::OpenSemantic => self.open_semantic_check(),
+            }
+        }
+    }
+
+    pub(super) fn open_semantic_check(&mut self) {
+        self.semantic_check.open();
+        self.app.begin_semantic_check();
+    }
+
+    pub(super) fn show_semantic_check(&mut self, ctx: &egui::Context) {
+        if !self.semantic_check.open {
+            return;
+        }
+        if let Some(report) = self.app.take_semantic_report() {
+            self.semantic_check.report = Some(report);
+            self.semantic_check.scanning = false;
+            self.semantic_check.repairing = false;
+            self.semantic_check.error = None;
+        }
+        if let Some((result, backup)) = self.app.take_semantic_repair() {
+            self.semantic_check.report = Some(result.report_after.clone());
+            self.semantic_check.result = Some((result, backup));
+            self.semantic_check.scanning = false;
+            self.semantic_check.repairing = false;
+            self.semantic_check.error = None;
+        }
+        if let Some(error) = self.app.take_semantic_error() {
+            self.semantic_check.error = Some(error);
+            self.semantic_check.scanning = false;
+            self.semantic_check.repairing = false;
+        }
+        if !self.app.is_busy() {
+            self.semantic_check.scanning = false;
+            self.semantic_check.repairing = false;
+        }
+        if let Some(event) = semantic_check_ui::show(ctx, &mut self.semantic_check) {
+            match event {
+                SemanticCheckEvent::Scan => {
+                    self.semantic_check.report = None;
+                    self.semantic_check.result = None;
+                    self.semantic_check.selection.clear();
+                    self.semantic_check.scanning = true;
+                    self.semantic_check.error = None;
+                    self.app.begin_semantic_check();
+                }
+                SemanticCheckEvent::Repair(categories) => {
+                    self.semantic_check.repairing = true;
+                    self.semantic_check.result = None;
+                    self.semantic_check.error = None;
+                    self.app.begin_semantic_repair(categories);
                 }
             }
         }

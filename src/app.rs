@@ -30,6 +30,7 @@ use rusqlite::Connection;
 
 use crate::backup::{BackupReport, RestoreReport};
 use crate::db::maintenance::{MaintenanceKind, MaintenanceReport};
+use crate::db::semantic::{SemanticCategory, SemanticRepairResult, SemanticReport};
 use crate::error::AppError;
 use crate::gedcom::{ExportOptions, ImportReport};
 use crate::model::audit::{AuditExportFormat, AuditFilter};
@@ -97,6 +98,11 @@ pub(crate) enum JobEvent {
         total: usize,
     },
     Geocoded(Box<GeocodeReport>),
+    SemanticChecked(Box<SemanticReport>),
+    SemanticRepaired {
+        result: Box<SemanticRepairResult>,
+        backup_path: Option<PathBuf>,
+    },
     Failed(String),
 }
 
@@ -189,6 +195,8 @@ pub(crate) enum RunningJob {
     ChoosingBackupDestination,
     ChoosingRestoreSource,
     RunningMaintenance,
+    CheckingSemantics,
+    RepairingSemantics,
     ChoosingReportDestination,
     ChoosingSvgDestination,
     ChoosingWebsiteDestination,
@@ -259,6 +267,11 @@ enum Job {
     Restore,
     Maintenance {
         kind: MaintenanceKind,
+        backup_first: bool,
+    },
+    SemanticCheck,
+    SemanticRepair {
+        selection: Vec<SemanticCategory>,
         backup_first: bool,
     },
     Report {
@@ -946,6 +959,45 @@ mod tests {
 
         app.begin_maintenance(MaintenanceKind::Integrity, false);
         assert!(!app.is_maintenance(), "maintenance needs an open tree");
+    }
+
+    #[test]
+    fn semantic_events_store_results_and_clear_the_block() {
+        let mut app = StemmaApp::new();
+        app.jobs.semantic = true;
+        app.jobs.maintenance = true;
+        app.jobs.busy = true;
+        app.apply_event(JobEvent::SemanticChecked(Box::default()));
+        assert!(!app.is_busy());
+        assert!(!app.is_maintenance());
+        assert!(app.take_semantic_report().is_some());
+
+        app.jobs.semantic = true;
+        app.jobs.maintenance = true;
+        app.jobs.busy = true;
+        app.apply_event(JobEvent::SemanticRepaired {
+            result: Box::new(crate::db::semantic::SemanticRepairResult {
+                fixed: 2,
+                skipped: 1,
+                report_after: crate::db::semantic::SemanticReport::default(),
+                duration_ms: 3,
+            }),
+            backup_path: Some(PathBuf::from("/tmp/tree-backup.zip")),
+        });
+        assert!(!app.is_busy());
+        let (result, backup) = app.take_semantic_repair().expect("result");
+        assert_eq!(result.fixed, 2);
+        assert_eq!(result.skipped, 1);
+        assert_eq!(backup, Some(PathBuf::from("/tmp/tree-backup.zip")));
+
+        app.jobs.semantic = true;
+        app.jobs.maintenance = true;
+        app.jobs.busy = true;
+        app.apply_event(JobEvent::Failed("database is locked".to_string()));
+        assert_eq!(
+            app.take_semantic_error().as_deref(),
+            Some("database is locked")
+        );
     }
 
     #[test]

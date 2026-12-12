@@ -460,6 +460,8 @@ fn running_text(job: RunningJob) -> &'static str {
         RunningJob::ChoosingBackupDestination => "running.choosing_backup_destination",
         RunningJob::ChoosingRestoreSource => "running.choosing_restore_source",
         RunningJob::RunningMaintenance => "running.running_maintenance",
+        RunningJob::CheckingSemantics => "running.checking_semantics",
+        RunningJob::RepairingSemantics => "running.repairing_semantics",
         RunningJob::ChoosingReportDestination => "running.choosing_report_destination",
         RunningJob::ChoosingSvgDestination => "running.choosing_svg_destination",
         RunningJob::ChoosingWebsiteDestination => "running.choosing_website_destination",

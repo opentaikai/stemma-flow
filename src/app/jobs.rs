@@ -8,6 +8,7 @@ use std::sync::mpsc::{Sender, TryRecvError};
 use crate::backup::{BackupReport, RestoreReport};
 use crate::db;
 use crate::db::maintenance::{MaintenanceKind, MaintenanceReport};
+use crate::db::semantic::{SemanticCategory, SemanticRepairResult, SemanticReport};
 use crate::gedcom::{ExportOptions, ImportReport};
 use crate::model::geocode::{GeocodeReport, GeocodeRequest, GeocodeResult};
 use crate::model::print_profile::{PrintProfiles, ReportKind};
@@ -58,6 +59,51 @@ impl StemmaApp {
     /// Returns a maintenance failure exactly once for the tools dialog.
     pub(crate) fn take_maintenance_error(&mut self) -> Option<String> {
         self.jobs.maintenance_error.take()
+    }
+
+    /// Starts a read-only semantic database scan on a worker thread.
+    pub(crate) fn begin_semantic_check(&mut self) {
+        if self.tree.active_db.is_none() || self.jobs.busy {
+            return;
+        }
+        self.jobs.semantic_report = None;
+        self.jobs.semantic_repair = None;
+        self.jobs.semantic_error = None;
+        self.jobs
+            .begin(Job::SemanticCheck, self.tree.active_db.clone());
+    }
+
+    /// Applies selected semantic repairs after creating a mandatory backup.
+    pub(crate) fn begin_semantic_repair(&mut self, selection: Vec<SemanticCategory>) {
+        if self.tree.active_db.is_none() || self.jobs.busy {
+            return;
+        }
+        self.jobs.semantic_repair = None;
+        self.jobs.semantic_error = None;
+        self.jobs.begin(
+            Job::SemanticRepair {
+                selection,
+                backup_first: true,
+            },
+            self.tree.active_db.clone(),
+        );
+    }
+
+    /// Returns the latest semantic scan exactly once.
+    pub(crate) fn take_semantic_report(&mut self) -> Option<SemanticReport> {
+        self.jobs.semantic_report.take()
+    }
+
+    /// Returns the latest semantic repair result and its backup path once.
+    pub(crate) fn take_semantic_repair(
+        &mut self,
+    ) -> Option<(SemanticRepairResult, Option<PathBuf>)> {
+        self.jobs.semantic_repair.take()
+    }
+
+    /// Returns a semantic job failure exactly once.
+    pub(crate) fn take_semantic_error(&mut self) -> Option<String> {
+        self.jobs.semantic_error.take()
     }
 
     /// Starts a cache-first place geocoding batch.
@@ -192,8 +238,10 @@ impl StemmaApp {
         }
         let was_maintenance = self.jobs.maintenance;
         let was_geocoding = self.jobs.geocode_cancel.is_some();
+        let was_semantic = self.jobs.semantic;
         self.jobs.busy = false;
         self.jobs.maintenance = false;
+        self.jobs.semantic = false;
         self.jobs.status = match event {
             JobEvent::Imported(report) => self.apply_imported(report),
             JobEvent::TreeReady { report, path } => self.apply_tree_ready(report, path),
@@ -206,6 +254,38 @@ impl StemmaApp {
                 report,
                 backup_path,
             } => self.apply_maintenance(report, backup_path),
+            JobEvent::SemanticChecked(report) => {
+                let total = report.total;
+                let repairable = report.repairable;
+                self.jobs.semantic_report = Some(*report);
+                self.jobs.semantic_error = None;
+                UiStatus::success_args(
+                    "status.semantic_checked",
+                    &[
+                        ("issues", total.to_string()),
+                        ("repairable", repairable.to_string()),
+                    ],
+                )
+            }
+            JobEvent::SemanticRepaired {
+                result,
+                backup_path,
+            } => {
+                let fixed = result.fixed;
+                let skipped = result.skipped;
+                let remaining = result.report_after.total;
+                self.jobs.semantic_repair = Some((*result, backup_path));
+                self.jobs.semantic_error = None;
+                self.tree.mark_tree_changed();
+                UiStatus::success_args(
+                    "status.semantic_repaired",
+                    &[
+                        ("fixed", fixed.to_string()),
+                        ("skipped", skipped.to_string()),
+                        ("remaining", remaining.to_string()),
+                    ],
+                )
+            }
             JobEvent::ReportExported {
                 kind,
                 path,
@@ -256,8 +336,11 @@ impl StemmaApp {
                 UiStatus::Cancelled
             }
             JobEvent::Failed(message) => {
-                if was_maintenance {
+                if was_maintenance && !was_semantic {
                     self.jobs.maintenance_error = Some(message.clone());
+                }
+                if was_semantic {
+                    self.jobs.semantic_error = Some(message.clone());
                 }
                 if was_geocoding {
                     self.jobs.geocode_progress = None;
@@ -422,6 +505,11 @@ impl Job {
             Job::Maintenance { kind, backup_first } => {
                 job_steps::run_maintenance(db_path, kind, backup_first)
             }
+            Job::SemanticCheck => job_steps::run_semantic_check(db_path),
+            Job::SemanticRepair {
+                selection,
+                backup_first,
+            } => job_steps::run_semantic_repair(db_path, selection, backup_first),
         }
     }
 }
