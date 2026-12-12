@@ -10,6 +10,7 @@ pub mod cleanup;
 pub mod descendant_list;
 pub mod family_group;
 pub mod fan_chart;
+mod format;
 pub mod group_roster;
 pub mod hourglass;
 pub mod html;
