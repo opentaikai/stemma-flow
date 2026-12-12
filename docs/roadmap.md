@@ -119,6 +119,7 @@ places, facts, alternate names and notes as first-class records.
 | People list view with configurable columns | done | P1 | Visibility, order, widths and extra columns |
 | Couple list view | done | P2 | Sortable/filterable pairs with Family graph navigation |
 | Association view | done | P2 | Directed sortable/filterable list with edit/delete |
+| Global Events category view | done | P1 | Filterable, sortable all-events table with category filter, owner and place navigation |
 | Root person and relationship-to-root display | done | P1 | Per-tree root; People column and inspector label |
 | Relationship calculator between any two people | done | P1 | Tools dialog with label, path and common ancestor |
 | Duplicate check while adding a person | done | P1 | Scored suggestions in the New Person and relation dialogs |

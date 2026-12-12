@@ -3,7 +3,9 @@
 //! Every successful write marks the scene data it invalidates. The UI drains
 //! these through `take_changes` instead of reloading the scene itself.
 
-use crate::db::events::{self as event_store, PersonEventRow, PlaceEventDraft, PlaceEventRecord};
+use crate::db::events::{
+    self as event_store, EventListRow, PersonEventRow, PlaceEventDraft, PlaceEventRecord,
+};
 use crate::db::facts::{
     self as fact_store, FactRoleDraft, FactTypeDraft, FactTypeRecord, FactTypeSummary,
 };
@@ -136,6 +138,12 @@ impl StemmaApp {
     ) -> Result<Vec<PersonEventRow>, AppError> {
         let conn = self.tree.conn()?;
         Ok(event_store::list_person_events(&conn, person_id)?)
+    }
+
+    /// Loads every event in the tree for the global Events view.
+    pub(crate) fn list_events(&self) -> Result<Vec<EventListRow>, AppError> {
+        let conn = self.tree.conn()?;
+        Ok(event_store::list_events(&conn)?)
     }
 
     /// Updates an event's date, description and privacy.

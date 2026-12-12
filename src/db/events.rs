@@ -33,6 +33,26 @@ pub struct PersonEventRow {
     pub private: bool,
 }
 
+/// One event row for the global Events view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventListRow {
+    pub event_id: String,
+    pub event_type: String,
+    pub label: String,
+    pub category: Option<String>,
+    pub date: Option<String>,
+    pub place_id: Option<String>,
+    pub place: Option<String>,
+    pub value: Option<String>,
+    pub private: bool,
+    pub person_id: Option<String>,
+    pub family_id: Option<String>,
+    pub husband_id: Option<String>,
+    pub wife_id: Option<String>,
+    pub temple: Option<String>,
+    pub lds_status: Option<String>,
+}
+
 /// The editable fields of a place event.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlaceEventDraft {
@@ -107,6 +127,43 @@ pub fn list_person_events(conn: &Connection, person_id: &str) -> DbResult<Vec<Pe
                 value: row.get(5)?,
                 role: row.get(6)?,
                 private: row.get::<_, i64>(7)? != 0,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Lists every event in the tree for the global Events view.
+pub fn list_events(conn: &Connection) -> DbResult<Vec<EventListRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT e.id, e.event_type, COALESCE(ft.label, e.event_type), ft.category,
+                e.date, e.place_id, pl.name, e.description, e.private,
+                e.person_id, e.family_id, f.husband_id, f.wife_id,
+                e.temple, e.lds_status
+         FROM events e
+         LEFT JOIN fact_types ft ON ft.key = e.event_type
+         LEFT JOIN places pl ON pl.id = e.place_id
+         LEFT JOIN families f ON f.id = e.family_id
+         ORDER BY e.rowid",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(EventListRow {
+                event_id: row.get(0)?,
+                event_type: row.get(1)?,
+                label: row.get(2)?,
+                category: row.get(3)?,
+                date: row.get(4)?,
+                place_id: row.get(5)?,
+                place: row.get(6)?,
+                value: row.get(7)?,
+                private: row.get::<_, i64>(8)? != 0,
+                person_id: row.get(9)?,
+                family_id: row.get(10)?,
+                husband_id: row.get(11)?,
+                wife_id: row.get(12)?,
+                temple: row.get(13)?,
+                lds_status: row.get(14)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -219,6 +276,48 @@ mod tests {
                 .expect("empty")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn lists_all_events_for_the_global_view() {
+        let conn = connection();
+        conn.execute_batch(
+            "INSERT INTO people (id, given_name, surname, gender)
+             VALUES ('p2', 'Otto', 'King', 'M');
+             INSERT INTO families (id, husband_id, wife_id)
+             VALUES ('f1', 'p2', 'p1');
+             INSERT INTO events
+                (id, event_type, date, place_id, description, private, person_id, family_id)
+             VALUES ('e2', 'MARRIAGE', '1850', 'pl1', 'Wedding', 0, NULL, 'f1'),
+                    ('e3', 'BAPTISM_LDS', '1900', 'pl1', NULL, 0, 'p1', NULL);
+             UPDATE events SET temple = 'SLAKE', lds_status = 'COMPLETED' WHERE id = 'e3';",
+        )
+        .expect("global event fixtures");
+
+        let events = list_events(&conn).expect("events list");
+        assert_eq!(events.len(), 3);
+        let census = events
+            .iter()
+            .find(|event| event.event_id == "e1")
+            .expect("census event");
+        assert_eq!(census.category.as_deref(), Some("Census"));
+        assert_eq!(census.place.as_deref(), Some("Uppsala, Sweden"));
+        assert!(census.private);
+        let marriage = events
+            .iter()
+            .find(|event| event.event_id == "e2")
+            .expect("marriage event");
+        assert_eq!(marriage.category.as_deref(), Some("Family"));
+        assert_eq!(marriage.family_id.as_deref(), Some("f1"));
+        assert_eq!(marriage.husband_id.as_deref(), Some("p2"));
+        assert_eq!(marriage.wife_id.as_deref(), Some("p1"));
+        let baptism = events
+            .iter()
+            .find(|event| event.event_id == "e3")
+            .expect("baptism event");
+        assert_eq!(baptism.category.as_deref(), Some("LDS"));
+        assert_eq!(baptism.temple.as_deref(), Some("SLAKE"));
+        assert_eq!(baptism.lds_status.as_deref(), Some("COMPLETED"));
     }
 
     #[test]

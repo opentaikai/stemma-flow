@@ -498,6 +498,25 @@ same star is available in the person inspector and pinned editor.
   **Ctrl+Shift+D** toggles the selected person's bookmark.
 - Both controls use the current surname-first display setting.
 
+## Events view
+
+The **Events** tab lists every event in the tree in a virtualized, filterable
+table. Its category column comes from the fact type catalogue, so the same
+view covers vital events, censuses, baptisms, family events, LDS ordinances
+and custom facts.
+
+- The category combo filters by the categories present in the tree; events
+  without a category appear under **Other**.
+- The text filter searches the category, event label and type, date, place,
+  owner names, description, temple and ordinance status.
+- Category, event, date, owner and place columns are sortable. Dates use the
+  GEDCOM-aware timeline ordering, and undated events stay at the end.
+- Person events link to the person. Family events show both spouses and link
+  to each one. Place names open the Places tab with that place selected.
+- Private events are marked and can be hidden with **Show private**.
+- The view is read-only. Editing remains in the person/family editors and the
+  place-usage event editor; this tab does not create or delete events.
+
 ## Date calculator and calendar
 
 **Tools > Date Calculator…** opens a modeless date tool with two modes:
