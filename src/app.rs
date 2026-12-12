@@ -552,6 +552,7 @@ mod tests {
             events: 0,
             citations: 0,
             participants: 0,
+            source_version: None,
             warnings: Vec::new(),
         }));
         assert!(app.poll(), "queued events must be applied");
@@ -681,6 +682,7 @@ mod tests {
                 events: 0,
                 citations: 0,
                 participants: 0,
+                source_version: None,
                 warnings: Vec::new(),
             },
             path: PathBuf::from("/tmp/fresh.db"),
@@ -750,6 +752,7 @@ mod tests {
             events: 0,
             citations: 0,
             participants: 0,
+            source_version: None,
             warnings: Vec::new(),
         }));
         assert!(!app.is_busy());
@@ -1127,6 +1130,7 @@ mod tests {
             events: 3,
             citations: 1,
             participants: 0,
+            source_version: None,
             warnings: vec!["Line 6: ignored".to_string(), "Line 9: ignored".to_string()],
         }));
 

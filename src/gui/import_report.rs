@@ -28,6 +28,12 @@ pub fn show(ctx: &Context, report: &ImportReport, open: &mut bool) {
                     ("warnings", report.warnings.len().to_string()),
                 ],
             ));
+            if let Some(version) = report.source_version {
+                ui.label(tr_args(
+                    "import_report.version",
+                    &[("version", version.label().to_string())],
+                ));
+            }
             ui.separator();
             let row_height = ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y;
             ScrollArea::vertical()
@@ -78,6 +84,21 @@ mod tests {
 
         assert!(!output.shapes.is_empty(), "the window paints");
         assert!(open, "the window stays open");
+    }
+
+    #[test]
+    fn paints_the_detected_version() {
+        let ctx = Context::default();
+        let mut report = report_with(0);
+        report.source_version = Some(crate::gedcom::GedcomVersion::V70);
+        let mut open = true;
+
+        let mut output = ctx.run_ui(RawInput::default(), |_ui| {
+            show(&ctx, &report, &mut open);
+        });
+        output.textures_delta.clear();
+
+        assert!(!output.shapes.is_empty(), "the version line paints");
     }
 
     #[test]

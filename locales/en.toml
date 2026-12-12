@@ -368,6 +368,10 @@ no_recent = "No recent trees yet"
 
 [export]
 title = "Export GEDCOM"
+version = "GEDCOM version:"
+version_551 = "5.5.1 (recommended)"
+version_70 = "7.0"
+version_hint = "5.5.1 is the most widely supported format. GEDCOM 7.0 uses UTF-8 and newer structures."
 privacy_hint = "Living people and private people/facts are excluded by default."
 include_living = "Include living people"
 include_private = "Include private people and facts"
@@ -379,6 +383,7 @@ export = "Export"
 [import_report]
 title = "Import Report"
 summary = "{people} people, {families} families, {events} events, {citations} citations — {warnings} warnings"
+version = "Detected format: {version}"
 
 [facts]
 ADOPTION = "Adoption"
