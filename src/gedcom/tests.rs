@@ -7,7 +7,7 @@ use rusqlite::{Connection, params};
 
 use super::import::parse_name;
 use super::{
-    ExportOptions, GedcomError, export_to_gedcom, export_to_gedcom_with_bases,
+    ExportOptions, GedcomError, GedcomVersion, export_to_gedcom, export_to_gedcom_with_bases,
     export_to_gedcom_with_options, import_gedcom, import_gedcom_with_base,
     import_gedcom_with_bases,
 };
@@ -132,6 +132,7 @@ fn import_populates_all_tables_with_uuid_keys() -> Result<(), GedcomError> {
         (3, 1, 1, 4),
         "import counters must match the sample"
     );
+    assert_eq!(report.source_version, Some(GedcomVersion::V551));
     assert!(
         report.warnings.is_empty(),
         "clean sample must import without warnings: {:?}",
@@ -952,6 +953,7 @@ fn privacy_options_filter_people_and_facts() -> Result<(), GedcomError> {
         living_age: 110,
         current_year: 2026,
         write_markers: true,
+        ..ExportOptions::default()
     };
     let filtered = export_to_gedcom_with_options(&conn, &options)?;
     assert!(!filtered.contains("Living /Person/"), "{filtered}");
@@ -992,6 +994,7 @@ fn privacy_filtering_keeps_visible_family_links() -> Result<(), GedcomError> {
         living_age: 110,
         current_year: 2026,
         write_markers: true,
+        ..ExportOptions::default()
     };
     let exported = export_to_gedcom_with_options(&conn, &options)?;
     assert!(!exported.contains("Hidden /Person/"), "{exported}");
@@ -1032,6 +1035,7 @@ fn privacy_flags_round_trip_with_markers() -> Result<(), GedcomError> {
         living_age: 110,
         current_year: 2026,
         write_markers: true,
+        ..ExportOptions::default()
     };
     let exported = export_to_gedcom_with_options(&conn, &options)?;
     assert!(exported.contains("1 RESN privacy"));
@@ -3312,5 +3316,297 @@ fn source_and_citation_metadata_round_trip() -> Result<(), GedcomError> {
         exported,
         "source and citation metadata must round-trip byte for byte"
     );
+    Ok(())
+}
+
+fn gedcom7_options() -> ExportOptions {
+    ExportOptions {
+        include_living: true,
+        include_private: true,
+        version: GedcomVersion::V70,
+        ..ExportOptions::default()
+    }
+}
+
+#[test]
+fn gedcom_7_export_has_a_7_header_and_round_trips() -> Result<(), GedcomError> {
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    import_gedcom(&mut conn, Cursor::new(SAMPLE))?;
+    let exported = export_to_gedcom_with_options(&conn, &gedcom7_options())?;
+
+    assert!(
+        exported.starts_with("0 HEAD\n1 GEDC\n2 VERS 7.0\n1 SOUR STEMMA_FLOW\n"),
+        "{exported}"
+    );
+    assert!(!exported.contains("1 CHAR"), "{exported}");
+    assert!(!exported.contains("2 FORM LINEAGE-LINKED"), "{exported}");
+    assert_eq!(
+        exported,
+        export_to_gedcom_with_options(&conn, &gedcom7_options())?,
+        "7.0 export must be deterministic"
+    );
+
+    let mut fresh = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut fresh, Cursor::new(exported.as_str()))?;
+    assert_eq!(report.source_version, Some(GedcomVersion::V70));
+    assert_eq!(
+        (
+            report.people,
+            report.families,
+            report.child_links,
+            report.events
+        ),
+        (3, 1, 1, 4)
+    );
+    assert!(
+        report.warnings.is_empty(),
+        "7.0 export must re-import cleanly: {:?}",
+        report.warnings
+    );
+    Ok(())
+}
+
+#[test]
+fn gedcom_7_export_uses_modern_enums_and_dates() -> Result<(), GedcomError> {
+    let conn = setup_test_db().map_err(GedcomError::Db)?;
+    conn.execute_batch(
+        "INSERT INTO people (id, given_name, surname, gender, private) VALUES
+            ('p1', 'Ada', 'King', 'F', 1),
+            ('p2', 'Charles', 'Babbage', 'M', 0),
+            ('p3', 'Child', 'King', 'U', 0);
+         INSERT INTO families (id, husband_id, wife_id) VALUES ('f1', 'p2', 'p1');
+         INSERT INTO family_children (family_id, child_id, pedigree)
+            VALUES ('f1', 'p3', 'step');
+         INSERT INTO alternate_names (id, person_id, name_type, given_name, surname)
+            VALUES ('n1', 'p1', 'married', 'Ada', 'Lovelace');
+         INSERT INTO associations (id, person_id, associate_id, relationship)
+            VALUES ('a1', 'p1', 'p2', 'Friend');
+         INSERT INTO places (id, name, date) VALUES ('pl1', 'London', '1903/4');
+         INSERT INTO events
+            (id, event_type, date, person_id, place_id, temple, lds_status)
+            VALUES ('e1', 'BAPTISM_LDS', '44 BC', 'p1', 'pl1', 'SLAKE', 'DNS/CAN');
+         INSERT INTO media (id, file_path, format, caption)
+            VALUES ('m1', 'photos/ada.jpg', 'jpg', 'Ada');
+         INSERT INTO media_links (media_id, person_id) VALUES ('m1', 'p1');
+         INSERT INTO sources (id, title, data_date, data_text)
+            VALUES ('s1', 'Book', '1648/49', 'Source text');
+         INSERT INTO repositories (id, name) VALUES ('r1', 'Archive'), ('r2', 'Photos');
+         INSERT INTO source_repositories
+            (source_id, repository_id, call_number, media_type)
+            VALUES ('s1', 'r1', '12/34', 'film'), ('s1', 'r2', NULL, 'photo');
+         INSERT INTO citations (id, source_id, media_type, data_date)
+            VALUES ('c1', 's1', 'film', '1648/49');
+         INSERT INTO citation_links (citation_id, event_id) VALUES ('c1', 'e1');",
+    )
+    .map_err(GedcomError::Db)?;
+
+    let exported = export_to_gedcom_with_options(&conn, &gedcom7_options())?;
+    for expected in [
+        "1 RESN PRIVACY",
+        "1 ASSO @I2@\n2 ROLE OTHER\n3 PHRASE Friend",
+        "2 PEDI OTHER\n3 PHRASE Step",
+        "2 TYPE OTHER\n3 PHRASE married",
+        "2 STAT DNS_CAN",
+        "2 DATE 44 BCE",
+        "1 _DATE BET 1903 AND 1904\n2 PHRASE 1903/4",
+        "2 FORM image/jpeg",
+        "2 TITL Ada",
+        "1 TEXT Source text",
+        "1 _DATA_DATE BET 1648 AND 1649\n2 PHRASE 1648/49",
+        "3 _MEDI FILM",
+        "1 REPO @R1@\n2 CALN 12/34\n3 MEDI FILM",
+        "1 REPO @R2@\n2 _MEDI PHOTO",
+        "3 DATA\n4 DATE BET 1648 AND 1649\n5 PHRASE 1648/49",
+    ] {
+        assert!(
+            exported.contains(expected),
+            "7.0 export must contain {expected:?}: {exported}"
+        );
+    }
+    assert!(!exported.contains("2 RELA"), "{exported}");
+    assert!(!exported.contains("1 RESN privacy"), "{exported}");
+
+    let mut fresh = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut fresh, Cursor::new(exported.as_str()))?;
+    assert_eq!(report.source_version, Some(GedcomVersion::V70));
+    assert!(
+        report.warnings.is_empty(),
+        "7.0 structures must re-import cleanly: {:?}",
+        report.warnings
+    );
+    let (relationship, pedigree): (String, String) = fresh
+        .query_row(
+            "SELECT a.relationship, fc.pedigree
+             FROM associations a, family_children fc
+             LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(GedcomError::Db)?;
+    assert_eq!(relationship, "Friend");
+    assert_eq!(pedigree, "step");
+    let (name_type, event_date, source_text, source_date, media_type): (
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = fresh
+        .query_row(
+            "SELECT n.name_type, e.date, s.data_text, s.data_date, m.format
+             FROM alternate_names n, events e, sources s, media m
+             LIMIT 1",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .map_err(GedcomError::Db)?;
+    assert_eq!(name_type, "married");
+    assert_eq!(event_date, "44 BC");
+    assert_eq!(source_text, "Source text");
+    assert_eq!(source_date, "BET 1648 AND 1649");
+    assert_eq!(media_type, "image/jpeg");
+    let repo_media: Vec<String> = fresh
+        .prepare(
+            "SELECT sr.media_type
+             FROM source_repositories sr
+             JOIN repositories r ON r.id = sr.repository_id
+             ORDER BY r.name",
+        )
+        .map_err(GedcomError::Db)?
+        .query_map([], |row| row.get(0))
+        .map_err(GedcomError::Db)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(GedcomError::Db)?;
+    assert_eq!(repo_media, ["film", "photo"]);
+    Ok(())
+}
+
+#[test]
+fn gedcom_7_import_accepts_snote_role_and_phrases() -> Result<(), GedcomError> {
+    let sample = "\
+0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME Ada /King/
+1 SEX X
+1 NOTE @N1@
+1 ASSO @I2@
+2 ROLE FRIEND
+0 @I2@ INDI
+1 NAME Charles /Babbage/
+0 @N1@ SNOTE A shared note
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(sample))?;
+    assert_eq!(report.source_version, Some(GedcomVersion::V70));
+    assert!(
+        report.warnings.is_empty(),
+        "SNOTE and ROLE must import cleanly: {:?}",
+        report.warnings
+    );
+    let (gender, note): (String, String) = conn
+        .query_row(
+            "SELECT p.gender, n.body FROM people p
+             JOIN notes n ON n.person_id = p.id
+             WHERE p.surname = 'King'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(GedcomError::Db)?;
+    assert_eq!(gender, "U");
+    assert_eq!(note, "A shared note");
+    let relationship: String = conn
+        .query_row("SELECT relationship FROM associations", [], |row| {
+            row.get(0)
+        })
+        .map_err(GedcomError::Db)?;
+    assert_eq!(relationship, "Friend");
+    Ok(())
+}
+
+#[test]
+fn gedcom_7_export_respects_privacy_filters() -> Result<(), GedcomError> {
+    let sample = "\
+0 HEAD
+0 @I1@ INDI
+1 NAME Living /Person/
+1 BIRT
+2 DATE 2000
+0 @I2@ INDI
+1 NAME Deceased /Person/
+1 BIRT
+2 DATE 1900
+1 OCCU Teacher
+2 _PRIV Y
+0 @I3@ INDI
+1 NAME Private /Person/
+1 RESN privacy
+1 BIRT
+2 DATE 1890
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    import_gedcom(&mut conn, Cursor::new(sample))?;
+    let options = ExportOptions {
+        include_living: false,
+        include_private: false,
+        living_age: 110,
+        current_year: 2026,
+        write_markers: true,
+        version: GedcomVersion::V70,
+    };
+    let filtered = export_to_gedcom_with_options(&conn, &options)?;
+    assert!(!filtered.contains("Living /Person/"), "{filtered}");
+    assert!(filtered.contains("Deceased /Person/"));
+    assert!(!filtered.contains("Private /Person/"));
+    assert!(!filtered.contains("1 OCCU Teacher"), "private fact hidden");
+
+    let included = ExportOptions {
+        include_living: true,
+        include_private: true,
+        ..options
+    };
+    let included = export_to_gedcom_with_options(&conn, &included)?;
+    assert_eq!(included.matches("1 RESN PRIVACY").count(), 2);
+    assert!(included.contains("1 OCCU Teacher"));
+    assert!(included.contains("2 _PRIV Y"));
+    Ok(())
+}
+
+#[test]
+fn gedcom_7_import_reads_date_phrases() -> Result<(), GedcomError> {
+    let sample = "\
+0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME Ada /King/
+1 BIRT
+2 DATE
+3 PHRASE spring 1850
+0 TRLR
+";
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let report = import_gedcom(&mut conn, Cursor::new(sample))?;
+    assert_eq!(report.source_version, Some(GedcomVersion::V70));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let date: String = conn
+        .query_row(
+            "SELECT date FROM events WHERE event_type = 'BIRTH'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(GedcomError::Db)?;
+    assert_eq!(date, "(spring 1850)");
     Ok(())
 }

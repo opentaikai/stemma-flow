@@ -420,7 +420,7 @@ fn parse_year(token: &str) -> Result<Year, DateError> {
         }
         let value = parse_numeric(first, 1, 4, "year")?;
         let second_ok =
-            (second.len() == 2 || second.len() == 4) && second.chars().all(|c| c.is_ascii_digit());
+            (1..=4).contains(&second.len()) && second.chars().all(|c| c.is_ascii_digit());
         if !second_ok {
             return Err(DateError::new(format!("invalid dual year \"{token}\"")));
         }
@@ -594,6 +594,7 @@ mod tests {
         assert_eq!(canonical("44 bc"), "44 BC");
         assert_eq!(canonical("1699/1700"), "1699/1700");
         assert_eq!(canonical("1699/99"), "1699/99");
+        assert_eq!(canonical("1903/4"), "1903/4");
     }
 
     #[test]
