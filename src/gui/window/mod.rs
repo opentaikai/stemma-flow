@@ -22,6 +22,7 @@ use super::dataclean as dataclean_ui;
 use super::date_calculator;
 use super::event_comparison;
 use super::event_editor;
+use super::events;
 use super::fact_types;
 use super::file_prompt;
 use super::find_everywhere;
@@ -114,6 +115,7 @@ pub struct TreeWindow {
     pub(super) places: places::PlacesState,
     pub(super) map: map::MapState,
     pub(super) media: media::MediaState,
+    pub(super) events: events::EventsState,
     pub(super) media_repair: media_repair::MediaRepairState,
     pub(super) media_attach: Option<media::MediaAttachState>,
     pub(super) research: research::ResearchState,
@@ -177,6 +179,7 @@ impl TreeWindow {
             places: places::PlacesState::default(),
             map: map::MapState::default(),
             media: media::MediaState::default(),
+            events: events::EventsState::default(),
             media_repair: media_repair::MediaRepairState::default(),
             media_attach: None,
             research: research::ResearchState::default(),
@@ -373,6 +376,7 @@ impl App for TreeWindow {
                 tabs::AppTab::Places => self.places_tab(ui),
                 tabs::AppTab::Map => self.map_tab(ui),
                 tabs::AppTab::Media => self.media_tab(ui),
+                tabs::AppTab::Events => self.events_tab(ui),
                 tabs::AppTab::Research => self.research_tab(ui),
                 tabs::AppTab::FactTypes => self.fact_types_tab(ui),
                 tabs::AppTab::Sources => self.sources_tab(ui),

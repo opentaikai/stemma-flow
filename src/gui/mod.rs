@@ -22,6 +22,7 @@ pub mod descendant_list;
 pub mod dialogs;
 pub mod event_comparison;
 pub mod event_editor;
+pub mod events;
 pub mod export_dialog;
 pub mod fact_types;
 pub mod family_book;

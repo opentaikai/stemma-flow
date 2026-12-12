@@ -23,6 +23,7 @@ use crate::gui::date_calculator;
 use crate::gui::dialogs;
 use crate::gui::event_comparison;
 use crate::gui::event_editor::{self, EventEditorOutcome};
+use crate::gui::events::{self as events_ui, EventsEvent};
 use crate::gui::export_dialog;
 use crate::gui::fact_types::{self, FactTypesEvent};
 use crate::gui::file_prompt::{
@@ -634,6 +635,47 @@ impl TreeWindow {
                 map_ui::MapEvent::SelectGroup(id) => self.select_map_group(id),
                 map_ui::MapEvent::OpenSettings => self.show_settings = true,
                 map_ui::MapEvent::OpenGeocode => self.open_geocode(),
+            }
+        }
+    }
+
+    pub(super) fn events_tab(&mut self, ui: &mut Ui) {
+        if !self.events.loaded {
+            self.reload_events();
+        }
+        if let Some(event) = events_ui::show(
+            ui,
+            &mut self.events,
+            &self.session.tree,
+            self.session.tree_settings.surname_first,
+        ) {
+            self.apply_events_event(event);
+        }
+    }
+
+    pub(super) fn reload_events(&mut self) {
+        match self.app.list_events() {
+            Ok(events) => {
+                self.events.events = events;
+                self.events.loaded = true;
+                self.events.error = None;
+            }
+            Err(error) => {
+                self.events.error = Some(super::error_text(&error));
+                self.events.loaded = true;
+            }
+        }
+    }
+
+    pub(super) fn apply_events_event(&mut self, event: EventsEvent) {
+        match event {
+            EventsEvent::SelectPerson(person_id) => {
+                self.app.set_selected_person(Some(person_id));
+            }
+            EventsEvent::SelectPlace(place_id) => {
+                self.places.selected = Some(place_id);
+                self.places.loaded = false;
+                self.tab = tabs::AppTab::Places;
             }
         }
     }

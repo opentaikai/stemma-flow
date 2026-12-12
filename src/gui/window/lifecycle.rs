@@ -318,6 +318,7 @@ impl TreeWindow {
         self.couple_rows_stale = false;
         self.couples.mark_dirty();
         self.map.loaded = false;
+        self.events.loaded = false;
         self.media.albums_loaded = false;
         self.refresh_person_badges();
         self.reload_bookmarks();
