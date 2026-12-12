@@ -944,6 +944,8 @@ mod tests {
                 date: Some("1834".to_string()),
                 place: Some("Cambridge".to_string()),
                 value: Some("Teacher".to_string()),
+                temple: None,
+                lds_status: None,
                 role: None,
                 principal: None,
                 principal_id: None,

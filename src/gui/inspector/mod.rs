@@ -99,6 +99,8 @@ pub enum InspectorAction {
         event_id: String,
         private: bool,
     },
+    /// Open the LDS ordinances window for this person.
+    OpenLdsOrdinances,
     /// Open the new-association dialog.
     AddAssociation,
     /// Edit the label of an existing association.
@@ -337,6 +339,8 @@ mod tests {
             date: Some("1870".to_string()),
             place: Some("Uppsala".to_string()),
             value: Some("Teacher".to_string()),
+            temple: None,
+            lds_status: None,
             role: None,
             principal: None,
             principal_id: None,
