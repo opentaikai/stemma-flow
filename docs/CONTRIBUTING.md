@@ -72,12 +72,17 @@ Useful environment variables:
 | `STEMMA_BENCH_REGENERATE` | Regenerate the GEDCOM before importing |
 | `STEMMA_BENCH_SCENE_LIMIT` | Skip the full All scene above this size (default `250000`) |
 | `STEMMA_BENCH_FULL_SCENE` | Force the full All scene at any size |
+| `STEMMA_BENCH_RELATIONSHIP_LIMIT` | Build the relationship-to-root column only up to this size (default `100000`) |
+| `STEMMA_BENCH_RELATIONSHIPS` | Force the relationship column on (`1`) or off (`0`) |
 
 The harness reports wall time and peak resident memory for import, open and
 validation, the full in-memory data load, People rows and filter/sort, Find
 Everywhere, the All scene, focused pedigree/descendant scenes, and export. It
-is a baseline, not a performance gate: record results in the roadmap issue
-before changing a public claim.
+skips the relationship-to-root column above
+`STEMMA_BENCH_RELATIONSHIP_LIMIT`, because walking every person's ancestors is
+the most expensive part of a full row build on deep synthetic trees. It is a
+baseline, not a performance gate: record results in the roadmap issue before
+changing a public claim.
 
 ## Branches and commits
 

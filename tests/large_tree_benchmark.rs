@@ -23,6 +23,10 @@
 //! - `STEMMA_BENCH_SCENE_LIMIT`: skip the full All scene above this size
 //!   (default `250000`)
 //! - `STEMMA_BENCH_FULL_SCENE`: force the full All scene at any size
+//! - `STEMMA_BENCH_RELATIONSHIP_LIMIT`: build the relationship-to-root column
+//!   only up to this size (default `100000`)
+//! - `STEMMA_BENCH_RELATIONSHIPS`: force the relationship column on (`1`) or
+//!   off (`0`)
 //! - `STEMMA_PYTHON`: Python interpreter (default `python3`)
 
 #![allow(
@@ -118,6 +122,14 @@ fn env_u64(name: &str, default: u64) -> u64 {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(default)
+}
+
+fn env_bool(name: &str, default: bool) -> bool {
+    match env::var(name).ok().as_deref() {
+        Some("1") | Some("true") | Some("yes") => true,
+        Some("0") | Some("false") | Some("no") => false,
+        _ => default,
+    }
 }
 
 fn time<T>(label: &str, work: impl FnOnce() -> T) -> T {
@@ -310,6 +322,19 @@ fn benchmark_large_tree() {
     print_memory("after full data load");
 
     let root_id = tree.people.first().map(|person| person.id.clone());
+    let relationship_limit = env_usize("STEMMA_BENCH_RELATIONSHIP_LIMIT", 100_000);
+    let include_relationships = env_bool(
+        "STEMMA_BENCH_RELATIONSHIPS",
+        tree.people.len() <= relationship_limit,
+    );
+    if !include_relationships {
+        println!(
+            "build people rows: relationship column skipped ({} people > {}); \
+             set STEMMA_BENCH_RELATIONSHIPS=1 to force",
+            tree.people.len(),
+            relationship_limit
+        );
+    }
     let rows = time("build people rows", || {
         watchlist::rows(
             &tree,
@@ -318,7 +343,7 @@ fn benchmark_large_tree() {
             &facts,
             root_id.as_deref(),
             false,
-            true,
+            include_relationships,
         )
     });
     println!("  rows={}", rows.len());
