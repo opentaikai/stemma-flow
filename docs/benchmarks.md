@@ -81,8 +81,10 @@ full in-memory tree. Phase 1 adds a search-first landing view above 50,000
 people so the full path is not entered by accident. Phase 2 adds a
 keyset-paginated People list that loads 100 rows at a time; unfiltered pages
 take about 0.1 s at 1.4M people, while a name filter scans the name columns and
-took 3.6 s. The public "10,000+" claim stays unchanged until the remaining
-work lands.
+took 3.6 s. Phase 3 adds focused ancestor, family and descendant neighborhoods
+with an on-demand relative inspector, so large trees no longer need the All
+graph. The public "10,000+" claim stays unchanged until the remaining work
+lands.
 
 ## Reproduction
 
