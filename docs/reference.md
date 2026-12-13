@@ -1212,6 +1212,27 @@ default is off, in which case the bundled database has `audit_logs` and
   the tree. **Allow online map tiles** opts in to the Map tab's
   OpenStreetMap raster basemap; tiles are cached in the OS cache directory.
 
+## Unicode text and fonts
+
+The interface starts with egui's bundled Latin fonts. eframe's
+`system_fonts` fallback discovers the operating system's installed fonts for
+characters the bundled fonts lack, so CJK, Arabic, Hebrew, Devanagari, emoji
+and other scripts render when the OS provides a suitable font.
+
+- No large CJK/Arabic/Hebrew font bundle is shipped with the app.
+- The provider memory-maps system fonts and enumerates them on a background
+  thread; the first request for a missing glyph may wait briefly for that
+  enumeration to finish.
+- Linux uses fontconfig through `fontconfig-dlopen`. If non-Latin text shows
+  boxes, install `fontconfig` and the relevant Noto script fonts.
+- Windows and macOS normally include the needed script fonts.
+
+egui 0.38 provides glyph coverage and HarfRust shaping, but it does not yet
+implement full bidirectional (RTL/BiDi) text layout or RTL cursor/selection
+behaviour. Pure Arabic or Hebrew labels may display correctly, but
+mixed-direction text and RTL editing are not guaranteed. Full BiDi support
+depends on upstream egui work.
+
 ## Translations
 
 Interface strings live in external `locales/*.toml` catalogs. `build.rs`

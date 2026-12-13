@@ -229,6 +229,8 @@ long research sessions.
 | Internationalisation | partial | P2 | External TOML catalogs, English/German core UI; remaining editor strings pending |
 | Accessibility and keyboard navigation | deferred | P2 | Focus order, labels, KeyTips |
 | High-contrast themes and text scaling | partial | P2 | Font scaling exists, themes extend |
+| Unicode system-font fallback | done | P1 | CJK, Arabic, Hebrew, emoji and other scripts when the OS provides fonts |
+| Full BiDi and RTL text layout/editing | deferred | P2 | Upstream egui limitation; glyph coverage is in place |
 | WebTag and URL links on records | deferred | P2 | External references |
 | Rich-text notes and live spell check | deferred | P2 | After notes are first-class |
 
