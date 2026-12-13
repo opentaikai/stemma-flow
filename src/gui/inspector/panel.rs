@@ -77,8 +77,8 @@ pub fn show(
     if !ctx.editor_mode {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // U+00D7 is in Ubuntu-Light; U+2715 (✕) is missing from the
-                // bundled fonts and would render as a replacement box.
+                // U+00D7 is guaranteed by the bundled Latin font. System
+                // font fallback may also cover U+2715 (✕) when available.
                 if ui
                     .small_button("×")
                     .on_hover_text(tr("inspector.close_hint"))
