@@ -807,7 +807,18 @@ search_hint = "Search for a person…"
 people_only = "Only matching people are shown in large-tree mode."
 no_person_matches = "No matching people for “{query}”."
 open_root = "Open root person"
+browse_people = "Browse people"
 preview_hint = "Read-only preview. Paged browsing, editing and focused graphs are planned next."
+
+[paged_people]
+title = "People"
+back = "Back to overview"
+previous = "Previous"
+next = "Next"
+showing = "{start}–{end} of {total}"
+showing_empty = "0 of {total}"
+filter_hint = "Filter by name…"
+empty = "No people match this filter."
 
 [event_compare]
 title = "Event Comparison"

@@ -7,10 +7,20 @@ use crate::db::people::PersonDetails;
 use crate::i18n::{tr, tr_args};
 use crate::model::tree_scale::TreeScale;
 
+use super::paged_people::PagedPeopleState;
+
+/// Which large-tree view is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::gui) enum LargeTreeView {
+    Overview,
+    People,
+}
+
 /// What the landing view asks the shell to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LargeTreeAction {
     Search,
+    BrowsePeople,
     OpenPerson(String),
 }
 
@@ -23,6 +33,7 @@ pub(in crate::gui) struct LargeTreePreview {
 
 /// Persistent state for the large-tree landing view.
 pub(in crate::gui) struct LargeTreeState {
+    pub view: LargeTreeView,
     pub scale: TreeScale,
     pub root_person_id: Option<String>,
     pub query: String,
@@ -31,11 +42,13 @@ pub(in crate::gui) struct LargeTreeState {
     pub searched: bool,
     pub error: Option<String>,
     pub preview: Option<LargeTreePreview>,
+    pub people: PagedPeopleState,
 }
 
 impl LargeTreeState {
     pub(super) fn new(scale: TreeScale, root_person_id: Option<String>) -> Self {
         Self {
+            view: LargeTreeView::Overview,
             scale,
             root_person_id,
             query: String::new(),
@@ -44,6 +57,7 @@ impl LargeTreeState {
             searched: false,
             error: None,
             preview: None,
+            people: PagedPeopleState::default(),
         }
     }
 }
@@ -79,11 +93,16 @@ pub(super) fn show(ui: &mut Ui, state: &mut LargeTreeState) -> Option<LargeTreeA
     ui.label(RichText::new(tr("large_tree.explanation")).weak());
 
     ui.add_space(12.0);
-    if let Some(root) = state.root_person_id.clone()
-        && ui.button(tr("large_tree.open_root")).clicked()
-    {
-        action = Some(LargeTreeAction::OpenPerson(root));
-    }
+    ui.horizontal(|ui| {
+        if let Some(root) = state.root_person_id.clone()
+            && ui.button(tr("large_tree.open_root")).clicked()
+        {
+            action = Some(LargeTreeAction::OpenPerson(root));
+        }
+        if ui.button(tr("large_tree.browse_people")).clicked() {
+            action = Some(LargeTreeAction::BrowsePeople);
+        }
+    });
 
     ui.separator();
     ui.horizontal(|ui| {
