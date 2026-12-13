@@ -389,6 +389,10 @@ impl TreeWindow {
             .app
             .with_conn(db::settings::load_tree_settings)
             .unwrap_or_default();
+        let bookmarks = self
+            .app
+            .with_conn(|conn| db::bookmarks::list_bookmarks(conn, settings.surname_first))
+            .unwrap_or_default();
         self.session.tree_settings = settings;
         self.session.tree_revision = self.session.tree_revision.wrapping_add(1);
         self.session.seen_db = active;
@@ -398,15 +402,19 @@ impl TreeWindow {
             if let Some(state) = self.large_tree.as_mut() {
                 state.scale = scale;
                 state.root_person_id = root_person_id;
+                state.bookmarks = bookmarks;
                 state.people.dirty = true;
+                if let Some(graph) = state.graph.as_mut() {
+                    graph.dirty = true;
+                    graph.context_dirty = true;
+                }
             }
             return;
         }
 
-        self.large_tree = Some(super::large_tree::LargeTreeState::new(
-            scale,
-            root_person_id,
-        ));
+        let mut large_tree = super::large_tree::LargeTreeState::new(scale, root_person_id);
+        large_tree.bookmarks = bookmarks;
+        self.large_tree = Some(large_tree);
         self.app.set_selected_person(None);
         self.session.tree = FamilyTree::default();
         self.session.child_pedigrees.clear();

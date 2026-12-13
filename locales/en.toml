@@ -808,7 +808,9 @@ people_only = "Only matching people are shown in large-tree mode."
 no_person_matches = "No matching people for “{query}”."
 open_root = "Open root person"
 browse_people = "Browse people"
-preview_hint = "Read-only preview. Paged browsing, editing and focused graphs are planned next."
+open_graph = "Open focused graph"
+bookmarks = "Bookmarks"
+preview_hint = "Read-only preview. Open a focused graph to see nearby relatives."
 
 [paged_people]
 title = "People"
@@ -819,6 +821,14 @@ showing = "{start}–{end} of {total}"
 showing_empty = "0 of {total}"
 filter_hint = "Filter by name…"
 empty = "No people match this filter."
+
+[focused_graph]
+title = "Focused graph"
+back = "Back to overview"
+inspector = "Person"
+center = "Center graph on this person"
+no_person = "Select a person to inspect."
+empty = "No relatives to draw for this person."
 
 [event_compare]
 title = "Event Comparison"

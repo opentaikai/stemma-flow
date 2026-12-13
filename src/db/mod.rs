@@ -11,6 +11,7 @@ mod error;
 pub mod events;
 pub mod facts;
 pub mod find;
+pub mod focused;
 pub mod geocode_cache;
 pub mod groups;
 pub mod labels;
