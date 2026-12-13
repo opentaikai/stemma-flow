@@ -21,6 +21,10 @@ pub enum DbError {
     #[error("{0}")]
     Conflict(String),
 
+    /// The user cancelled a long-running operation.
+    #[error("operation cancelled")]
+    Cancelled,
+
     /// SQLite rejected the statement.
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),

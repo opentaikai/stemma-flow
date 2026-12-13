@@ -46,6 +46,48 @@ impl FindKind {
     }
 }
 
+/// One sequential phase of a Find Everywhere search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindPhase {
+    People,
+    Families,
+    Places,
+    Sources,
+    Repositories,
+    Tasks,
+    Groups,
+    Media,
+    FactTypes,
+}
+
+impl FindPhase {
+    pub const ALL: [Self; 9] = [
+        Self::People,
+        Self::Families,
+        Self::Places,
+        Self::Sources,
+        Self::Repositories,
+        Self::Tasks,
+        Self::Groups,
+        Self::Media,
+        Self::FactTypes,
+    ];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::People => "find.kind_person",
+            Self::Families => "find.kind_family",
+            Self::Places => "find.kind_place",
+            Self::Sources => "find.kind_source",
+            Self::Repositories => "find.kind_repository",
+            Self::Tasks => "find.kind_task",
+            Self::Groups => "find.kind_group",
+            Self::Media => "find.kind_media",
+            Self::FactTypes => "find.kind_fact_type",
+        }
+    }
+}
+
 /// The record to open when a result is clicked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FindTarget {
@@ -99,26 +141,65 @@ pub fn find_everywhere(
     surname_first: bool,
     limit: usize,
 ) -> DbResult<FindResults> {
+    find_everywhere_with_progress(conn, query, surname_first, limit, |_, _, _| true)
+}
+
+/// Searches every supported record type while reporting each phase.
+///
+/// `progress` returns `false` to cancel before the next record kind starts.
+pub fn find_everywhere_with_progress(
+    conn: &Connection,
+    query: &str,
+    surname_first: bool,
+    limit: usize,
+    mut progress: impl FnMut(FindPhase, usize, usize) -> bool,
+) -> DbResult<FindResults> {
     let needle = fold_text(query);
     if needle.is_empty() {
         return Ok(FindResults::default());
     }
     register_fold(conn)?;
     let limit = limit.max(1);
-    let groups = [
-        search_people(conn, &needle, surname_first, limit)?,
-        search_families(conn, &needle, surname_first, limit)?,
-        search_places(conn, &needle, limit)?,
-        search_sources(conn, &needle, limit)?,
-        search_repositories(conn, &needle, limit)?,
-        search_tasks(conn, &needle, limit)?,
-        search_groups(conn, &needle, limit)?,
-        search_media(conn, &needle, limit)?,
-        search_fact_types(conn, &needle, limit)?,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let total = FindPhase::ALL.len();
+    let mut groups = Vec::new();
+
+    macro_rules! search {
+        ($index:expr, $phase:expr, $call:expr) => {{
+            if !progress($phase, $index, total) {
+                return Err(DbError::Cancelled);
+            }
+            if let Some(group) = $call? {
+                groups.push(group);
+            }
+        }};
+    }
+
+    search!(
+        0,
+        FindPhase::People,
+        search_people(conn, &needle, surname_first, limit)
+    );
+    search!(
+        1,
+        FindPhase::Families,
+        search_families(conn, &needle, surname_first, limit)
+    );
+    search!(2, FindPhase::Places, search_places(conn, &needle, limit));
+    search!(3, FindPhase::Sources, search_sources(conn, &needle, limit));
+    search!(
+        4,
+        FindPhase::Repositories,
+        search_repositories(conn, &needle, limit)
+    );
+    search!(5, FindPhase::Tasks, search_tasks(conn, &needle, limit));
+    search!(6, FindPhase::Groups, search_groups(conn, &needle, limit));
+    search!(7, FindPhase::Media, search_media(conn, &needle, limit));
+    search!(
+        8,
+        FindPhase::FactTypes,
+        search_fact_types(conn, &needle, limit)
+    );
+
     Ok(FindResults { groups })
 }
 
@@ -718,6 +799,14 @@ mod tests {
         let results = find_everywhere(&conn, "   ", false, 25).expect("search");
         assert!(results.is_empty());
         assert_eq!(results.total(), 0);
+    }
+
+    #[test]
+    fn progress_can_cancel_a_search() {
+        let conn = connection();
+        let error = find_everywhere_with_progress(&conn, "London", false, 25, |_, _, _| false)
+            .expect_err("progress callback cancels");
+        assert!(matches!(error, DbError::Cancelled));
     }
 
     #[test]
