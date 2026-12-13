@@ -42,6 +42,50 @@ python3 scripts/i18n_audit.py --strict
 CI runs the same checks through `.github/workflows/ci.yml`. The i18n audit
 also runs as a separate blocking workflow.
 
+## Large-tree benchmarks
+
+Published results live in [benchmarks.md](benchmarks.md).
+
+`scripts/generate_large_tree.py` writes a deterministic GEDCOM forest and
+`tests/large_tree_benchmark.rs` contains the harness. The normal `cargo test`
+run only executes a small generator/import smoke test; the full benchmark is
+ignored so it never runs in CI.
+
+Generate the default 1.4 million-person dataset and run every baseline
+measurement:
+
+```bash
+cargo test --release --test large_tree_benchmark -- --ignored --nocapture
+```
+
+The first run generates `test_data/large_tree_bench/tree_*.ged`, imports it
+through the real importer and keeps the database for later runs. The generator
+uses only the Python standard library; install `python3` or set
+`STEMMA_PYTHON` to a compatible interpreter.
+
+Useful environment variables:
+
+| Variable | Purpose |
+|---|---|
+| `STEMMA_BENCH_DIR` | Dataset directory (default `test_data/large_tree_bench`) |
+| `STEMMA_BENCH_PEOPLE` | Generated people (default `1400000`) |
+| `STEMMA_BENCH_SEED` | Generator seed (default `20240101`) |
+| `STEMMA_BENCH_REUSE` | Reuse the existing database without re-importing |
+| `STEMMA_BENCH_REGENERATE` | Regenerate the GEDCOM before importing |
+| `STEMMA_BENCH_SCENE_LIMIT` | Skip the full All scene above this size (default `250000`) |
+| `STEMMA_BENCH_FULL_SCENE` | Force the full All scene at any size |
+| `STEMMA_BENCH_RELATIONSHIP_LIMIT` | Build the relationship-to-root column only up to this size (default `100000`) |
+| `STEMMA_BENCH_RELATIONSHIPS` | Force the relationship column on (`1`) or off (`0`) |
+
+The harness reports wall time and peak resident memory for import, open and
+validation, the full in-memory data load, People rows and filter/sort, Find
+Everywhere, the All scene, focused pedigree/descendant scenes, and export. It
+skips the relationship-to-root column above
+`STEMMA_BENCH_RELATIONSHIP_LIMIT`, because walking every person's ancestors is
+the most expensive part of a full row build on deep synthetic trees. It is a
+baseline, not a performance gate: record new results in
+[benchmarks.md](benchmarks.md) before changing a public claim.
+
 ## Branches and commits
 
 - Branch from an up-to-date `main`; never commit directly to `main`.

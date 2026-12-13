@@ -224,7 +224,8 @@ long research sessions.
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
 | Multiple tree windows | deferred | P2 | Up to four, multi-monitor |
-| Large-tree performance (10,000+ people) | partial | P1 | Cached connectors, overlap-based trunk lanes and crossing breaks, allocation-free People filter/sort with borrowed search documents, one UI-thread connection and per-person refresh without re-layout; layout/node budgets pending |
+| Large-tree performance (10,000+ people) | partial | P1 | Cached connectors, overlap-based trunk lanes and crossing breaks, allocation-free People filter/sort with borrowed search documents, one UI-thread connection and per-person refresh without re-layout; benchmark baseline and large-tree mode pending |
+| Large-tree benchmark harness | done | P1 | Deterministic 1.4M-person GEDCOM generator and ignored baseline harness for import, full load, People rows, search, scene and export; no 1.4M claim until measurements exist |
 | Virtualized lists and charts | planned | P1 | Avoid rendering off-screen rows and nodes |
 | Internationalisation | partial | P2 | External TOML catalogs, English/German core UI; remaining editor strings pending |
 | Accessibility and keyboard navigation | deferred | P2 | Focus order, labels, KeyTips |
@@ -233,6 +234,13 @@ long research sessions.
 | Full BiDi and RTL text layout/editing | deferred | P2 | Upstream egui limitation; glyph coverage is in place |
 | WebTag and URL links on records | deferred | P2 | External references |
 | Rich-text notes and live spell check | deferred | P2 | After notes are first-class |
+
+### Large-tree baseline
+
+The Phase 0 1.4M-person baseline is recorded in
+[benchmarks.md](benchmarks.md). It shows that the current full-tree load path
+is not viable at that scale; paged People rows, indexed search and focused
+graphs remain pending, and no public 1.4M claim is made yet.
 
 ## Cross-cutting work
 
@@ -245,6 +253,9 @@ long research sessions.
 - No network access unless a feature is explicitly enabled.
 - Performance budgets for 10,000+ person trees in layout, search and
   rendering.
+- Reproducible large-tree baselines through
+  `scripts/generate_large_tree.py` and the ignored
+  `tests/large_tree_benchmark.rs` harness.
 - Data safety: transactions, backups and recoverable failures throughout.
 - Compile-enforced safety invariants: `unsafe` is forbidden, and production
   code denies panicking primitives (`unwrap`, `expect`, `panic!`); test code
