@@ -42,6 +42,43 @@ python3 scripts/i18n_audit.py --strict
 CI runs the same checks through `.github/workflows/ci.yml`. The i18n audit
 also runs as a separate blocking workflow.
 
+## Large-tree benchmarks
+
+`scripts/generate_large_tree.py` writes a deterministic GEDCOM forest and
+`tests/large_tree_benchmark.rs` contains the harness. The normal `cargo test`
+run only executes a small generator/import smoke test; the full benchmark is
+ignored so it never runs in CI.
+
+Generate the default 1.4 million-person dataset and run every baseline
+measurement:
+
+```bash
+cargo test --release --test large_tree_benchmark -- --ignored --nocapture
+```
+
+The first run generates `test_data/large_tree_bench/tree_*.ged`, imports it
+through the real importer and keeps the database for later runs. The generator
+uses only the Python standard library; install `python3` or set
+`STEMMA_PYTHON` to a compatible interpreter.
+
+Useful environment variables:
+
+| Variable | Purpose |
+|---|---|
+| `STEMMA_BENCH_DIR` | Dataset directory (default `test_data/large_tree_bench`) |
+| `STEMMA_BENCH_PEOPLE` | Generated people (default `1400000`) |
+| `STEMMA_BENCH_SEED` | Generator seed (default `20240101`) |
+| `STEMMA_BENCH_REUSE` | Reuse the existing database without re-importing |
+| `STEMMA_BENCH_REGENERATE` | Regenerate the GEDCOM before importing |
+| `STEMMA_BENCH_SCENE_LIMIT` | Skip the full All scene above this size (default `250000`) |
+| `STEMMA_BENCH_FULL_SCENE` | Force the full All scene at any size |
+
+The harness reports wall time and peak resident memory for import, open and
+validation, the full in-memory data load, People rows and filter/sort, Find
+Everywhere, the All scene, focused pedigree/descendant scenes, and export. It
+is a baseline, not a performance gate: record results in the roadmap issue
+before changing a public claim.
+
 ## Branches and commits
 
 - Branch from an up-to-date `main`; never commit directly to `main`.

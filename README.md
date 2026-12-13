@@ -336,7 +336,8 @@ cargo test
 python3 scripts/i18n_audit.py --strict
 ```
 
-See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the full workflow.
+See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the full workflow,
+including the reproducible large-tree benchmark harness.
 
 ## License
 
