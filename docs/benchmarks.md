@@ -48,6 +48,9 @@ high-water mark, not an isolated measurement of one phase.
 | Build People rows (no relationship column) | 12.0 s, 3.70 GiB peak RSS |
 | Filter People rows | 0.46 s |
 | Sort People rows | 1.1-1.8 s |
+| Paged People, first 100 by surname | 0.11 s |
+| Paged People, next 100 | 0.10 s |
+| Paged People, filter `Smith` | 3.6 s |
 | Find Everywhere (full scan) | 86.4 s |
 | Pedigree scene, 6 generations | 5.8 s |
 | Extract descendant subtree, 6 generations | 7.2 s |
@@ -75,8 +78,11 @@ the UI thread. At 1.4M people that already costs several gigabytes before the
 canvas is built, while search takes over a minute. Large-tree support needs
 paged People rows, indexed search and focused graph neighborhoods instead of a
 full in-memory tree. Phase 1 adds a search-first landing view above 50,000
-people so the full path is not entered by accident. The public "10,000+" claim
-stays unchanged until the remaining work lands.
+people so the full path is not entered by accident. Phase 2 adds a
+keyset-paginated People list that loads 100 rows at a time; unfiltered pages
+take about 0.1 s at 1.4M people, while a name filter scans the name columns and
+took 3.6 s. The public "10,000+" claim stays unchanged until the remaining
+work lands.
 
 ## Reproduction
 
