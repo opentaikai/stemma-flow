@@ -285,6 +285,10 @@ impl TreeWindow {
     fn reload_data(&mut self, layout_changed: bool) {
         let active = self.app.active_db().map(Path::to_path_buf);
         let switched = self.session.seen_db != active;
+        if switched || layout_changed {
+            self.large_jobs.cancel_all();
+            self.clear_large_job_tokens();
+        }
         if let Some(path) = active.as_deref() {
             let scale = match self.app.with_conn(|conn| Ok(db::tree_scale(conn)?)) {
                 Ok(scale) => scale,
@@ -378,6 +382,23 @@ impl TreeWindow {
                 &self.session.tree,
                 self.session.tree_settings.surname_first,
             );
+        }
+    }
+
+    /// Clears loading flags after worker cancellation.
+    fn clear_large_job_tokens(&mut self) {
+        if let Some(state) = self.large_tree.as_mut() {
+            state.search_token = None;
+            state.search_phase = None;
+            state.search_progress = None;
+            state.people.token = None;
+            state.people.loading = false;
+            if let Some(graph) = state.graph.as_mut() {
+                graph.tree_token = None;
+                graph.context_token = None;
+                graph.loading = false;
+                graph.context_loading = false;
+            }
         }
     }
 

@@ -6,6 +6,7 @@ mod canvas_state;
 mod focused_graph;
 mod inspector_actions;
 mod inspector_state;
+mod large_jobs;
 mod large_tree;
 mod lifecycle;
 mod loading;
@@ -134,6 +135,7 @@ pub struct TreeWindow {
     pub(super) repositories: repositories::RepositoriesState,
     pub(super) session: tree_session::TreeSession,
     pub(super) inspector: inspector_state::InspectorState,
+    pub(super) large_jobs: large_jobs::LargeTreeJobs,
     pub(super) large_tree: Option<large_tree::LargeTreeState>,
     pub(super) large_tree_policy: crate::model::tree_scale::LargeTreePolicy,
     pub(super) config: AppConfig,
@@ -200,6 +202,7 @@ impl TreeWindow {
             repositories: repositories::RepositoriesState::default(),
             session: tree_session::TreeSession::default(),
             inspector: inspector_state::InspectorState::default(),
+            large_jobs: large_jobs::LargeTreeJobs::default(),
             large_tree: None,
             large_tree_policy: crate::model::tree_scale::LargeTreePolicy::default(),
             config: config_load.config,
@@ -317,6 +320,7 @@ impl App for TreeWindow {
             self.find.open = true;
         }
         self.sync_scene();
+        self.poll_large_tree_jobs();
         if self.app.active_db().is_some() && self.large_tree.is_none() && !self.app.is_busy() {
             if ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)) {
                 self.navigate_back();
@@ -487,6 +491,24 @@ mod tests {
         std::fs::write(&ged_file, ged).expect("temp gedcom must be writable");
         crate::app::perform_import(db_file, &ged_file).expect("import must succeed");
         let _ = std::fs::remove_file(&ged_file);
+    }
+
+    fn wait_for_large_jobs(window: &mut TreeWindow) {
+        for _ in 0..500 {
+            window.poll_large_tree_jobs();
+            let busy = window.large_tree.as_ref().is_some_and(|state| {
+                state.search_token.is_some()
+                    || state.people.token.is_some()
+                    || state.graph.as_ref().is_some_and(|graph| {
+                        graph.tree_token.is_some() || graph.context_token.is_some()
+                    })
+            });
+            if !busy {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("large-tree jobs did not finish");
     }
 
     #[derive(Default)]
@@ -711,6 +733,7 @@ mod tests {
             state.view = super::large_tree::LargeTreeView::People;
         }
         window.ensure_paged_people();
+        wait_for_large_jobs(&mut window);
         let state = window.large_tree.as_ref().expect("large-tree mode");
         assert_eq!(state.people.rows.len(), 3);
         assert_eq!(state.people.total, 3);
@@ -731,6 +754,7 @@ mod tests {
             state.people.dirty = true;
         }
         window.ensure_paged_people();
+        wait_for_large_jobs(&mut window);
         let state = window.large_tree.as_ref().expect("large-tree mode");
         assert_eq!(state.people.total, 1);
         assert_eq!(state.people.rows.len(), 1);
@@ -747,6 +771,7 @@ mod tests {
             state.query = "Johan".to_string();
         }
         window.run_large_tree_search();
+        wait_for_large_jobs(&mut window);
         let state = window.large_tree.as_ref().expect("large-tree mode");
         assert!(state.searched);
         assert!(
@@ -771,6 +796,7 @@ mod tests {
         }
         window.ensure_focused_graph();
         window.ensure_focused_context();
+        wait_for_large_jobs(&mut window);
         let state = window.large_tree.as_ref().expect("large-tree mode");
         assert_eq!(state.view, super::large_tree::LargeTreeView::Graph);
         let graph = state.graph.as_ref().expect("focused graph");
@@ -843,6 +869,7 @@ mod tests {
             state.view = super::large_tree::LargeTreeView::People;
         }
         window.ensure_paged_people();
+        wait_for_large_jobs(&mut window);
         let state = window.large_tree.as_ref().expect("large-tree mode");
         assert_eq!(state.people.rows.len(), 100);
         assert_eq!(state.people.total, 50_001);
@@ -856,6 +883,7 @@ mod tests {
             state.people.dirty = true;
         }
         window.ensure_paged_people();
+        wait_for_large_jobs(&mut window);
         let state = window.large_tree.as_ref().expect("large-tree mode");
         assert_eq!(state.people.page, 1);
         assert_eq!(state.people.rows.len(), 100);

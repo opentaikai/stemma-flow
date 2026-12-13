@@ -20,6 +20,7 @@ const DESCENDANT_GENERATIONS: [usize; 6] = [2, 3, 4, 5, 6, 7];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FocusedGraphAction {
     Back,
+    Cancel,
     SelectPerson(String),
     SetRoot { person_id: String, name: String },
 }
@@ -36,6 +37,10 @@ pub(in crate::gui) struct FocusedGraphState {
     pub context: Option<PersonContext>,
     pub dirty: bool,
     pub context_dirty: bool,
+    pub tree_token: Option<u64>,
+    pub context_token: Option<u64>,
+    pub loading: bool,
+    pub context_loading: bool,
     pub error: Option<String>,
 }
 
@@ -52,6 +57,10 @@ impl FocusedGraphState {
             context: None,
             dirty: true,
             context_dirty: true,
+            tree_token: None,
+            context_token: None,
+            loading: true,
+            context_loading: true,
             error: None,
         }
     }
@@ -90,6 +99,12 @@ pub(super) fn show(
             state.root_name.as_str()
         };
         ui.heading(title);
+        if state.loading || state.context_loading {
+            ui.spinner();
+            if ui.button(tr("common.cancel")).clicked() {
+                action = Some(FocusedGraphAction::Cancel);
+            }
+        }
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             let mut mode = state.mode;
             ui.selectable_value(
@@ -221,7 +236,7 @@ pub(super) fn show(
         state.selected.as_deref(),
         &badges,
     );
-    if state.canvas.scene.nodes.is_empty() {
+    if state.canvas.scene.nodes.is_empty() && !state.loading {
         painter.text(
             viewport_rect.center(),
             Align2::CENTER_CENTER,
@@ -241,7 +256,12 @@ fn inspector(
 ) {
     ui.heading(tr("focused_graph.inspector"));
     let Some(context) = state.context.as_ref() else {
-        ui.label(RichText::new(tr("focused_graph.no_person")).weak());
+        if state.context_loading {
+            ui.spinner();
+            ui.label(RichText::new(tr("focused_graph.loading")).weak());
+        } else {
+            ui.label(RichText::new(tr("focused_graph.no_person")).weak());
+        }
         return;
     };
     let name = crate::model::name::format_name(
