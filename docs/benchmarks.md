@@ -74,8 +74,9 @@ The current path loads every person, vital, fact, row and scene into memory on
 the UI thread. At 1.4M people that already costs several gigabytes before the
 canvas is built, while search takes over a minute. Large-tree support needs
 paged People rows, indexed search and focused graph neighborhoods instead of a
-full in-memory tree. The public "10,000+" claim stays unchanged until that work
-lands.
+full in-memory tree. Phase 1 adds a search-first landing view above 50,000
+people so the full path is not entered by accident. The public "10,000+" claim
+stays unchanged until the remaining work lands.
 
 ## Reproduction
 
