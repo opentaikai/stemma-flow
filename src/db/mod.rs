@@ -46,6 +46,8 @@ use std::time::Duration;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
+use crate::model::tree_scale::TreeScale;
+
 /// How long a connection waits for another writer before reporting
 /// `database is locked`. rusqlite installs this timeout itself today, but
 /// the default is documented as subject to change, so pin it.
@@ -153,6 +155,35 @@ pub fn load_family_tree(conn: &Connection) -> rusqlite::Result<FamilyTree> {
         people,
         families,
         child_links,
+    })
+}
+
+/// Checks that the core tree tables and columns are queryable without
+/// materialising any rows.
+///
+/// Opening a tree uses this instead of [`load_family_tree`] so a very large
+/// database is validated in constant time.
+pub fn validate_tree(conn: &Connection) -> rusqlite::Result<()> {
+    let people = format!("SELECT {PERSON_COLUMNS} FROM people LIMIT 0");
+    conn.prepare(&people)?;
+    conn.prepare("SELECT id, husband_id, wife_id, created_at FROM families LIMIT 0")?;
+    conn.prepare("SELECT family_id, child_id FROM family_children LIMIT 0")?;
+    conn.prepare("SELECT id, event_type, person_id, family_id FROM events LIMIT 0")?;
+    Ok(())
+}
+
+/// Counts the records shown on the large-tree landing view.
+///
+/// These aggregate queries are cheap compared with loading the rows and are
+/// also used by the scale policy before any full-tree work starts.
+pub fn tree_scale(conn: &Connection) -> rusqlite::Result<TreeScale> {
+    let people = conn.query_row("SELECT COUNT(*) FROM people", [], |row| row.get(0))?;
+    let families = conn.query_row("SELECT COUNT(*) FROM families", [], |row| row.get(0))?;
+    let events = conn.query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))?;
+    Ok(TreeScale {
+        people,
+        families,
+        events,
     })
 }
 

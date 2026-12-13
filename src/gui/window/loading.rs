@@ -22,6 +22,9 @@ pub(super) fn empty_scene() -> TreeScene {
 /// read-only file. Only files that already carry a `people` table are
 /// considered — an unrelated SQLite file must neither open nor get our
 /// schema created inside it.
+///
+/// Validation prepares the core queries without reading any rows, so
+/// opening a multi-million-person tree does not load it into memory.
 pub(super) fn load_error(path: &Path) -> Option<String> {
     let conn = match db::open_connection(path) {
         Ok(conn) => conn,
@@ -38,7 +41,7 @@ pub(super) fn load_error(path: &Path) -> Option<String> {
         return Some("it has no people table".to_string());
     }
     let _ = db::init_db(&conn);
-    db::load_family_tree(&conn)
+    db::validate_tree(&conn)
         .err()
         .map(|error| error.to_string())
 }
