@@ -317,6 +317,8 @@ On the graph:
 - [Reference manual](docs/reference.md) — storage and graph internals, every
   tab, reports, GEDCOM behavior and localization.
 - [Roadmap](docs/roadmap.md) — current baseline and planned milestones.
+- [Benchmarks](docs/benchmarks.md) — large-tree baseline results and
+  reproduction.
 - [Changelog](CHANGELOG.md) — release notes.
 - [Contributing](docs/CONTRIBUTING.md) — development setup, quality gates and
   commit conventions.

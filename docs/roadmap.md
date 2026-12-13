@@ -235,32 +235,12 @@ long research sessions.
 | WebTag and URL links on records | deferred | P2 | External references |
 | Rich-text notes and live spell check | deferred | P2 | After notes are first-class |
 
-### Large-tree baseline (Phase 0)
+### Large-tree baseline
 
-The Phase 0 harness measures the current full-tree load path on a synthetic
-dataset with 1,400,000 people, 524,284 families, 1,399,992 child links and
-2,460,606 events (311 MiB GEDCOM). Results below are from an Intel i5-8350U,
-Linux, a release build and a tmpfs dataset; they are a baseline, not a target.
-
-| Measurement | Result |
-|---|---|
-| Import GEDCOM | 437 s, 1.27 GiB peak RSS, 1.63 GiB database |
-| Open, migrate and count people | 0.08 s |
-| Full in-memory load (tree, vitals, extras, facts) | 44 s total, 2.19 GiB RSS |
-| Build People rows (no relationship column) | 12.0 s, 3.70 GiB peak RSS |
-| Filter People rows | 0.46 s |
-| Sort People rows | 1.1-1.8 s |
-| Find Everywhere (full scan) | 86.4 s |
-| Pedigree scene, 6 generations | 5.8 s |
-| Extract descendant subtree, 6 generations | 7.2 s |
-| Export GEDCOM | 28.4 s, 291 MiB |
-
-The full All-tree scene is skipped above 250,000 people by the harness. The
-relationship-to-root column was excluded from the 1.4M run: a full row build
-with it was stopped after 25 minutes because ancestor walks dominate on this
-deep synthetic tree. These numbers explain why large-tree mode needs paging,
-indexed search and focused graphs instead of loading everything on the UI
-thread. Do not change the public "10,000+" claim until that work lands.
+The Phase 0 1.4M-person baseline is recorded in
+[benchmarks.md](benchmarks.md). It shows that the current full-tree load path
+is not viable at that scale; paged People rows, indexed search and focused
+graphs remain pending, and no public 1.4M claim is made yet.
 
 ## Cross-cutting work
 

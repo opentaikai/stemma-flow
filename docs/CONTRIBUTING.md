@@ -44,6 +44,8 @@ also runs as a separate blocking workflow.
 
 ## Large-tree benchmarks
 
+Published results live in [benchmarks.md](benchmarks.md).
+
 `scripts/generate_large_tree.py` writes a deterministic GEDCOM forest and
 `tests/large_tree_benchmark.rs` contains the harness. The normal `cargo test`
 run only executes a small generator/import smoke test; the full benchmark is
@@ -81,8 +83,8 @@ Everywhere, the All scene, focused pedigree/descendant scenes, and export. It
 skips the relationship-to-root column above
 `STEMMA_BENCH_RELATIONSHIP_LIMIT`, because walking every person's ancestors is
 the most expensive part of a full row build on deep synthetic trees. It is a
-baseline, not a performance gate: record results in the roadmap issue before
-changing a public claim.
+baseline, not a performance gate: record new results in
+[benchmarks.md](benchmarks.md) before changing a public claim.
 
 ## Branches and commits
 
