@@ -5,6 +5,7 @@ mod actions;
 mod canvas_state;
 mod inspector_actions;
 mod inspector_state;
+mod large_tree;
 mod lifecycle;
 mod loading;
 mod panels;
@@ -131,6 +132,8 @@ pub struct TreeWindow {
     pub(super) repositories: repositories::RepositoriesState,
     pub(super) session: tree_session::TreeSession,
     pub(super) inspector: inspector_state::InspectorState,
+    pub(super) large_tree: Option<large_tree::LargeTreeState>,
+    pub(super) large_tree_policy: crate::model::tree_scale::LargeTreePolicy,
     pub(super) config: AppConfig,
     pub(super) show_settings: bool,
     pub(super) show_about: bool,
@@ -195,6 +198,8 @@ impl TreeWindow {
             repositories: repositories::RepositoriesState::default(),
             session: tree_session::TreeSession::default(),
             inspector: inspector_state::InspectorState::default(),
+            large_tree: None,
+            large_tree_policy: crate::model::tree_scale::LargeTreePolicy::default(),
             config: config_load.config,
             show_settings: false,
             show_about: false,
@@ -298,6 +303,7 @@ impl App for TreeWindow {
             return;
         }
         if self.app.active_db().is_some()
+            && self.large_tree.is_none()
             && !self.app.is_busy()
             && ui.input_mut(|input| {
                 input.consume_key(
@@ -309,7 +315,7 @@ impl App for TreeWindow {
             self.find.open = true;
         }
         self.sync_scene();
-        if self.app.active_db().is_some() && !self.app.is_busy() {
+        if self.app.active_db().is_some() && self.large_tree.is_none() && !self.app.is_busy() {
             if ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)) {
                 self.navigate_back();
             }
@@ -357,30 +363,39 @@ impl App for TreeWindow {
                     }),
             )
             .show(ui, |ui| self.top_panel(ui, frame));
-        if self.app.active_db().is_some() {
+        if self.app.active_db().is_some() && self.large_tree.is_none() {
             egui::Panel::top("tab_bar").show(ui, |ui| self.workspace_toolbar(ui));
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        if self.app.active_db().is_some() && self.app.selected_person_id().is_some() {
+        if self.app.active_db().is_some()
+            && self.large_tree.is_none()
+            && self.app.selected_person_id().is_some()
+        {
             egui::Panel::right("person_inspector")
                 .min_size(260.0)
                 .default_size(300.0)
                 .show(ui, |ui| self.person_inspector(ui));
         }
         if self.app.active_db().is_some() {
-            egui::CentralPanel::default().show(ui, |ui| match self.tab {
-                tabs::AppTab::Graph => self.canvas(ui),
-                tabs::AppTab::WatchList => self.watch_list(ui),
-                tabs::AppTab::Couples => self.couples_tab(ui),
-                tabs::AppTab::Associations => self.associations_tab(ui),
-                tabs::AppTab::Places => self.places_tab(ui),
-                tabs::AppTab::Map => self.map_tab(ui),
-                tabs::AppTab::Media => self.media_tab(ui),
-                tabs::AppTab::Events => self.events_tab(ui),
-                tabs::AppTab::Research => self.research_tab(ui),
-                tabs::AppTab::FactTypes => self.fact_types_tab(ui),
-                tabs::AppTab::Sources => self.sources_tab(ui),
-                tabs::AppTab::Repositories => self.repositories_tab(ui),
+            egui::CentralPanel::default().show(ui, |ui| {
+                if self.large_tree.is_some() {
+                    self.large_tree_landing(ui);
+                } else {
+                    match self.tab {
+                        tabs::AppTab::Graph => self.canvas(ui),
+                        tabs::AppTab::WatchList => self.watch_list(ui),
+                        tabs::AppTab::Couples => self.couples_tab(ui),
+                        tabs::AppTab::Associations => self.associations_tab(ui),
+                        tabs::AppTab::Places => self.places_tab(ui),
+                        tabs::AppTab::Map => self.map_tab(ui),
+                        tabs::AppTab::Media => self.media_tab(ui),
+                        tabs::AppTab::Events => self.events_tab(ui),
+                        tabs::AppTab::Research => self.research_tab(ui),
+                        tabs::AppTab::FactTypes => self.fact_types_tab(ui),
+                        tabs::AppTab::Sources => self.sources_tab(ui),
+                        tabs::AppTab::Repositories => self.repositories_tab(ui),
+                    }
+                }
             });
         } else {
             self.welcome(ui, frame);
@@ -631,6 +646,135 @@ mod tests {
 
         let _ = std::fs::remove_file(&db_one);
         let _ = std::fs::remove_file(&db_two);
+    }
+
+    #[test]
+    fn large_tree_mode_skips_the_full_load_and_scene() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Johan /Ahlberg/\n0 @I2@ INDI\n1 NAME Maria /Ekdahl/\n\
+             0 @I3@ INDI\n1 NAME Elsa /Ahlberg/\n0 TRLR\n",
+        );
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        assert_eq!(
+            window.canvas.scene.nodes.len(),
+            3,
+            "the small tree loads normally first"
+        );
+
+        window.large_tree_policy.people_threshold = 2;
+        window.reload_scene();
+
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert_eq!(state.scale.people, 3);
+        assert_eq!(state.scale.families, 0);
+        assert_eq!(state.scale.events, 0);
+        assert!(
+            window.session.tree.people.is_empty(),
+            "large mode must not materialise the family tree"
+        );
+        assert!(
+            window.session.rows.is_empty(),
+            "large mode must not build People rows"
+        );
+        assert!(
+            window.canvas.scene.nodes.is_empty(),
+            "large mode must not build the All graph scene"
+        );
+        assert!(!window.canvas.pending_framing, "there is no scene to frame");
+        assert_eq!(window.app.selected_person_id(), None);
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            window.large_tree_landing(ui);
+        });
+        output.textures_delta.clear();
+        assert!(!output.shapes.is_empty(), "the landing view paints");
+
+        let conn = db::open_connection(&db_file).expect("benchmark tree opens");
+        let person_id: String = conn
+            .query_row(
+                "SELECT id FROM people WHERE given_name = 'Johan'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("fixture person");
+        drop(conn);
+
+        if let Some(state) = window.large_tree.as_mut() {
+            state.query = "Johan".to_string();
+        }
+        window.run_large_tree_search();
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert!(state.searched);
+        assert!(
+            state.results.total() > 0,
+            "search returns the fixture person"
+        );
+
+        window.open_large_tree_person(&person_id);
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        let preview = state.preview.as_ref().expect("person preview");
+        assert!(preview.name.contains("Johan"));
+        assert_eq!(preview.details.given_name, "Johan");
+
+        window.large_tree_policy.people_threshold = 50_000;
+        window.reload_scene();
+        assert!(
+            window.large_tree.is_none(),
+            "a smaller threshold returns to the full view"
+        );
+        assert_eq!(
+            window.canvas.scene.nodes.len(),
+            3,
+            "the full tree loads again"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn default_threshold_enters_large_mode_on_open() {
+        let db_file = temp_path("db");
+        {
+            let mut conn = db::open_connection(&db_file).expect("database opens");
+            db::init_db(&conn).expect("schema initialises");
+            let tx = conn.transaction().expect("write transaction");
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "INSERT INTO people (id, given_name, surname, gender)
+                         VALUES (?1, 'Given', 'Surname', 'U')",
+                    )
+                    .expect("insert statement");
+                for index in 0..=50_000 {
+                    stmt.execute([format!("p{index}")])
+                        .expect("fixture person inserts");
+                }
+            }
+            tx.commit().expect("fixture commits");
+        }
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let window = TreeWindow::new(app, None);
+
+        let state = window
+            .large_tree
+            .as_ref()
+            .expect("the default threshold selects large-tree mode");
+        assert_eq!(state.scale.people, 50_001);
+        assert!(
+            window.session.tree.people.is_empty(),
+            "opening a large tree must not load every person"
+        );
+        assert!(window.canvas.scene.nodes.is_empty());
+
+        let _ = std::fs::remove_file(&db_file);
     }
 
     #[test]

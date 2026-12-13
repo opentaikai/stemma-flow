@@ -180,6 +180,9 @@ Stemma Flow has no command-line flags. Start the binary (or use
 - On first launch you get the welcome dashboard: create a new tree, open an
   existing `.db` file, or import a GEDCOM file.
 - After that, the most recently opened tree is reopened automatically.
+- Trees above 50,000 people open in large-tree mode: a search-first landing
+  view that keeps the full graph out of memory. Paged browsing, editing and
+  focused graphs are in development.
 - Family data stays on your machine. Online place lookups and map tiles are
   off until you enable them in **Settings**.
 

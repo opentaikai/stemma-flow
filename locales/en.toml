@@ -797,6 +797,18 @@ kind_task = "Tasks"
 kind_group = "Groups"
 kind_media = "Media"
 kind_fact_type = "Fact Types"
+
+[large_tree]
+banner = "Large tree mode: focused views only."
+title = "Large tree opened without the full graph"
+summary = "{people} people · {families} families · {events} events"
+explanation = "This tree is too large to load entirely. Search for a person or open the configured root person. The full People list, All graph and focused views are disabled in this mode. Search may take a moment on very large trees."
+search_hint = "Search for a person…"
+people_only = "Only matching people are shown in large-tree mode."
+no_person_matches = "No matching people for “{query}”."
+open_root = "Open root person"
+preview_hint = "Read-only preview. Paged browsing, editing and focused graphs are planned next."
+
 [event_compare]
 title = "Event Comparison"
 description = "Compare the events of two people. Shared events and matching date/place details are marked."

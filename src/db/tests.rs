@@ -726,6 +726,39 @@ fn writers_wait_for_a_concurrent_lock() -> rusqlite::Result<()> {
 }
 
 #[test]
+fn tree_scale_counts_core_tables() -> rusqlite::Result<()> {
+    let conn = setup_test_db()?;
+    let empty = super::tree_scale(&conn)?;
+    assert_eq!(empty.people, 0);
+    assert_eq!(empty.families, 0);
+    assert_eq!(empty.events, 0);
+
+    let fixture = family_tree(&conn)?;
+    conn.execute(
+        "INSERT INTO events (id, event_type, person_id) VALUES ('e1', 'BIRTH', ?1)",
+        [&fixture.child.id],
+    )?;
+    let scale = super::tree_scale(&conn)?;
+    assert_eq!(scale.people, 3);
+    assert_eq!(scale.families, 1);
+    assert_eq!(scale.events, 1);
+    Ok(())
+}
+
+#[test]
+fn validate_tree_compiles_the_core_queries() -> rusqlite::Result<()> {
+    let conn = setup_test_db()?;
+    super::validate_tree(&conn)?;
+
+    conn.execute_batch("ALTER TABLE people DROP COLUMN name_prefix")?;
+    assert!(
+        super::validate_tree(&conn).is_err(),
+        "a missing core column must be rejected"
+    );
+    Ok(())
+}
+
+#[test]
 fn load_family_tree_returns_rows_in_order() -> rusqlite::Result<()> {
     let conn = setup_test_db()?;
 

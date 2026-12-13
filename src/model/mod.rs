@@ -39,5 +39,6 @@ pub mod report_format;
 pub mod search_replace;
 pub mod source_template;
 pub mod timeline;
+pub mod tree_scale;
 
 pub use graph::{GenealogyDb, PersonNode, Relationship};
