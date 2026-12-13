@@ -68,6 +68,7 @@ use std::path::{Path, PathBuf};
 
 use super::RECENT_TREES_KEY;
 use super::RelationshipCache;
+use super::large_tree::{LargeTreeAction, LargeTreePreview};
 use super::loading::{load_error, pan_centering};
 
 use super::TreeWindow;
@@ -213,6 +214,94 @@ impl TreeWindow {
     pub(super) fn save_recent(&mut self, frame: &mut Frame) {
         if let Some(storage) = frame.storage_mut() {
             eframe::set_value(storage, RECENT_TREES_KEY, &self.recent);
+        }
+    }
+
+    /// Renders the search-first landing view used above the scale threshold.
+    pub(super) fn large_tree_landing(&mut self, ui: &mut Ui) {
+        let action = match self.large_tree.as_mut() {
+            Some(state) => super::large_tree::show(ui, state),
+            None => return,
+        };
+        match action {
+            Some(LargeTreeAction::Search) => self.run_large_tree_search(),
+            Some(LargeTreeAction::OpenPerson(person_id)) => {
+                self.open_large_tree_person(&person_id);
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn run_large_tree_search(&mut self) {
+        let Some(state) = self.large_tree.as_ref() else {
+            return;
+        };
+        let query = state.query.trim().to_string();
+        if query.is_empty() {
+            if let Some(state) = self.large_tree.as_mut() {
+                state.submitted_query.clear();
+                state.results = FindResults::default();
+                state.searched = false;
+                state.error = None;
+            }
+            return;
+        }
+        match self
+            .app
+            .find_everywhere(&query, self.session.tree_settings.surname_first)
+        {
+            Ok(results) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.submitted_query = query;
+                    state.results = results;
+                    state.searched = true;
+                    state.error = None;
+                    state.preview = None;
+                }
+            }
+            Err(error) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.error = Some(super::error_text(&error));
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_large_tree_person(&mut self, person_id: &str) {
+        let loaded = self.app.with_conn(|conn| {
+            let person = crate::db::people::load_person(conn, person_id)?
+                .ok_or_else(|| crate::db::DbError::not_found("person", person_id))?;
+            let details = crate::db::people::load_person_details(conn, person_id)?
+                .ok_or_else(|| crate::db::DbError::not_found("person", person_id))?;
+            Ok((person, details))
+        });
+        match loaded {
+            Ok((person, details)) => {
+                let name = crate::model::name::format_name(
+                    &person.name_prefix,
+                    &person.given_name,
+                    &person.middle_name,
+                    &person.surname,
+                    &person.name_suffix,
+                    self.session.tree_settings.surname_first,
+                );
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.preview = Some(LargeTreePreview {
+                        name: if name.is_empty() {
+                            person_id.to_string()
+                        } else {
+                            name
+                        },
+                        details,
+                    });
+                    state.error = None;
+                }
+            }
+            Err(error) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.error = Some(super::error_text(&error));
+                }
+            }
         }
     }
 

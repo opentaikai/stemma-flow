@@ -20,6 +20,7 @@ use crate::model::descendant_view::descendant_tree;
 use crate::model::family_view::{candidate_families, family_tree};
 use crate::model::people_columns::{PeopleColumn, column_visible};
 use crate::model::relationship::RelationshipIndex;
+use crate::model::tree_scale::TreeScale;
 use egui::Align2;
 use egui::FontId;
 use egui::PointerButton;
@@ -132,6 +133,9 @@ impl TreeWindow {
 
     /// Rebuilds the people grid rows from the loaded tree data.
     pub(super) fn recompute_rows(&mut self) {
+        if self.large_tree.is_some() {
+            return;
+        }
         let include_relationships = column_visible(
             &self.config.people_columns,
             PeopleColumn::RelationshipToRoot,
@@ -152,6 +156,10 @@ impl TreeWindow {
     /// Refreshes only the changed people, leaving the canvas geometry intact.
     pub(super) fn refresh_people(&mut self, ids: std::collections::BTreeSet<String>) {
         if ids.is_empty() {
+            return;
+        }
+        if self.large_tree.is_some() {
+            self.reload_scene();
             return;
         }
         let loaded = self.app.with_conn(|conn| {
@@ -271,12 +279,30 @@ impl TreeWindow {
     /// refreshes the watch-list rows and queues a re-centre of the viewport.
     pub(super) fn reload_scene(&mut self) {
         self.reload_data(true);
-        self.canvas.pending_framing = true;
+        self.canvas.pending_framing = self.large_tree.is_none();
     }
 
     fn reload_data(&mut self, layout_changed: bool) {
         let active = self.app.active_db().map(Path::to_path_buf);
         let switched = self.session.seen_db != active;
+        if let Some(path) = active.as_deref() {
+            let scale = match self.app.with_conn(|conn| Ok(db::tree_scale(conn)?)) {
+                Ok(scale) => scale,
+                Err(error) => {
+                    self.app.set_status(UiStatus::Error(format!(
+                        "Could not load {}: {error}",
+                        path.display()
+                    )));
+                    self.session.seen_db = active;
+                    return;
+                }
+            };
+            if self.large_tree_policy.is_large(scale) {
+                self.enter_large_tree(scale, switched);
+                return;
+            }
+        }
+        self.large_tree = None;
         let data = match active.as_deref() {
             Some(path) => match self.app.with_conn(load_scene_data) {
                 Ok(data) => data,
@@ -337,32 +363,7 @@ impl TreeWindow {
         self.refresh_group_member_counts();
         self.session.seen_db = self.app.active_db().map(Path::to_path_buf);
         if switched {
-            self.places = crate::gui::places::PlacesState::default();
-            self.map = crate::gui::map::MapState::default();
-            self.fact_types = crate::gui::fact_types::FactTypesState::default();
-            self.sources = crate::gui::sources::SourcesState::default();
-            self.repositories = crate::gui::repositories::RepositoriesState::default();
-            self.event_editor = None;
-            self.merge = crate::gui::merge::MergeState::default();
-            self.db_tools = crate::gui::database_tools::DatabaseToolsState::default();
-            self.data_clean = crate::gui::dataclean::DataCleanState::default();
-            self.place_clean = crate::gui::place_clean::PlaceCleanState::default();
-            self.geocode = crate::gui::geocode::GeocodeState::default();
-            self.gazetteer = crate::gui::gazetteer::GazetteerState::default();
-            self.advanced_search = crate::gui::advanced_search::AdvancedSearchState::default();
-            self.find = crate::gui::find_everywhere::FindState::default();
-            self.search_replace = crate::gui::search_replace::SearchReplaceState::default();
-            self.session.history.clear();
-            self.session.pending_history_nav = None;
-            self.session.bookmarks.clear();
-            self.watch.advanced = None;
-            self.inspector.reset();
-            self.reports.reset();
-            self.media = crate::gui::media::MediaState::default();
-            self.media_repair = crate::gui::media_repair::MediaRepairState::default();
-            self.media_attach = None;
-            self.research = crate::gui::research::ResearchState::default();
-            self.task_attach = None;
+            self.reset_tree_views();
         } else {
             self.places.loaded = false;
             self.fact_types.loaded = false;
@@ -378,6 +379,85 @@ impl TreeWindow {
                 self.session.tree_settings.surname_first,
             );
         }
+    }
+
+    /// Drops the loaded tree and switches to the search-first landing view.
+    fn enter_large_tree(&mut self, scale: TreeScale, switched: bool) {
+        let was_large = self.large_tree.is_some();
+        let active = self.app.active_db().map(Path::to_path_buf);
+        let settings = self
+            .app
+            .with_conn(db::settings::load_tree_settings)
+            .unwrap_or_default();
+        self.session.tree_settings = settings;
+        self.session.tree_revision = self.session.tree_revision.wrapping_add(1);
+        self.session.seen_db = active;
+        let root_person_id = self.session.tree_settings.root_person_id.clone();
+
+        if was_large && !switched {
+            if let Some(state) = self.large_tree.as_mut() {
+                state.scale = scale;
+                state.root_person_id = root_person_id;
+            }
+            return;
+        }
+
+        self.large_tree = Some(super::large_tree::LargeTreeState::new(
+            scale,
+            root_person_id,
+        ));
+        self.app.set_selected_person(None);
+        self.session.tree = FamilyTree::default();
+        self.session.child_pedigrees.clear();
+        self.session.rebuild_person_index();
+        self.session.dates.clear();
+        self.session.extras.clear();
+        self.session.marriages.clear();
+        self.session.rows.clear();
+        self.session.rebuild_row_index();
+        self.session.person_badges.clear();
+        self.session.bookmarks.clear();
+        self.session.history.clear();
+        self.session.pending_history_nav = None;
+        self.inspector.person_facts.clear();
+        self.couple_rows.clear();
+        self.couple_rows_stale = false;
+        self.couples.mark_dirty();
+        *self.session.relationship_cache.borrow_mut() = None;
+        self.canvas.replace_scene(super::loading::empty_scene());
+        self.canvas.pending_framing = false;
+        self.reset_tree_views();
+        self.watch.mark_dirty();
+    }
+
+    /// Clears per-tree dialogs and caches after switching databases.
+    fn reset_tree_views(&mut self) {
+        self.places = crate::gui::places::PlacesState::default();
+        self.map = crate::gui::map::MapState::default();
+        self.fact_types = crate::gui::fact_types::FactTypesState::default();
+        self.sources = crate::gui::sources::SourcesState::default();
+        self.repositories = crate::gui::repositories::RepositoriesState::default();
+        self.event_editor = None;
+        self.merge = crate::gui::merge::MergeState::default();
+        self.db_tools = crate::gui::database_tools::DatabaseToolsState::default();
+        self.data_clean = crate::gui::dataclean::DataCleanState::default();
+        self.place_clean = crate::gui::place_clean::PlaceCleanState::default();
+        self.geocode = crate::gui::geocode::GeocodeState::default();
+        self.gazetteer = crate::gui::gazetteer::GazetteerState::default();
+        self.advanced_search = crate::gui::advanced_search::AdvancedSearchState::default();
+        self.find = crate::gui::find_everywhere::FindState::default();
+        self.search_replace = crate::gui::search_replace::SearchReplaceState::default();
+        self.session.history.clear();
+        self.session.pending_history_nav = None;
+        self.session.bookmarks.clear();
+        self.watch.advanced = None;
+        self.inspector.reset();
+        self.reports.reset();
+        self.media = crate::gui::media::MediaState::default();
+        self.media_repair = crate::gui::media_repair::MediaRepairState::default();
+        self.media_attach = None;
+        self.research = crate::gui::research::ResearchState::default();
+        self.task_attach = None;
     }
 
     /// Rebuilds the canvas scene for the active All or Pedigree mode.

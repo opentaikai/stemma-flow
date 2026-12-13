@@ -98,184 +98,190 @@ impl TreeWindow {
                     self.set_surname_first(value);
                 }
             }
-            ui.menu_button(tr("tools.menu"), |ui| {
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.find")).clicked()
-                {
-                    ui.close();
-                    self.find.open = true;
-                }
-                if ui.button(tr("tools.calculator")).clicked() {
-                    ui.close();
-                    self.open_relationship_calculator();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.event_comparison")).clicked()
-                {
-                    ui.close();
-                    self.open_event_comparison();
-                }
-                if ui.button(tr("tools.date_calculator")).clicked() {
-                    ui.close();
-                    self.date_calculator.open = true;
-                }
-                if ui.button(tr("tools.soundex")).clicked() {
-                    ui.close();
-                    self.soundex.open = true;
-                }
-                if self.app.active_db().is_some() && ui.button(tr("tools.merge_people")).clicked() {
-                    ui.close();
-                    self.open_merge_dialog(self.app.selected_person_id().map(str::to_string));
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.database")).clicked()
-                {
-                    ui.close();
-                    self.open_database_tools();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.dataclean")).clicked()
-                {
-                    ui.close();
-                    self.open_data_clean();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.placeclean")).clicked()
-                {
-                    ui.close();
-                    self.open_place_clean();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.geocode")).clicked()
-                {
-                    ui.close();
-                    self.open_geocode();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.gazetteer")).clicked()
-                {
-                    ui.close();
-                    self.open_gazetteer();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.media_repair")).clicked()
-                {
-                    ui.close();
-                    self.open_media_repair();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.share_bundle")).clicked()
-                {
-                    ui.close();
-                    self.open_share_bundle();
-                }
-                if self.app.active_db().is_some()
-                    && !self.app.is_busy()
-                    && ui.button(tr("tools.replace")).clicked()
-                {
-                    ui.close();
-                    self.search_replace.open = true;
-                }
-            });
-            ui.menu_button(tr("menu.reports"), |ui| {
-                let can_report = self.app.active_db().is_some() && !self.app.is_busy();
-                let report = |ui: &mut Ui, label: &str| {
-                    ui.add_enabled(can_report, egui::Button::new(label))
-                        .clicked()
-                };
-                if report(ui, tr("tools.photo_tree")) {
-                    ui.close();
-                    self.open_photo_tree();
-                }
-                if report(ui, tr("tools.scrapbook")) {
-                    ui.close();
-                    self.open_scrapbook();
-                }
-                ui.separator();
-                if report(ui, tr("tools.pedigree_chart")) {
-                    ui.close();
-                    self.open_pedigree_chart();
-                }
-                if report(ui, tr("tools.fan_chart")) {
-                    ui.close();
-                    self.open_fan_chart();
-                }
-                if report(ui, tr("tools.hourglass_chart")) {
-                    ui.close();
-                    self.open_hourglass_chart();
-                }
-                if report(ui, tr("tools.wall_chart")) {
-                    ui.close();
-                    self.open_wall_chart();
-                }
-                ui.separator();
-                if report(ui, tr("tools.ahnentafel_list")) {
-                    ui.close();
-                    self.open_ahnentafel_list();
-                }
-                if report(ui, tr("tools.descendant_list")) {
-                    ui.close();
-                    self.open_descendant_list();
-                }
-                if report(ui, tr("tools.family_sheet")) {
-                    ui.close();
-                    self.open_family_sheet();
-                }
-                if report(ui, tr("tools.individual_summary")) {
-                    ui.close();
-                    self.open_individual_summary();
-                }
-                if report(ui, tr("tools.individual_list")) {
-                    ui.close();
-                    self.open_individual_list();
-                }
-                if report(ui, tr("tools.kinship_report")) {
-                    ui.close();
-                    self.open_kinship_report();
-                }
-                if report(ui, tr("tools.calendar_reports")) {
-                    ui.close();
-                    self.open_calendar_report();
-                }
-                if report(ui, tr("tools.timeline")) {
-                    ui.close();
-                    self.open_timeline();
-                }
-                if report(ui, tr("tools.administrative_lists")) {
-                    ui.close();
-                    self.open_administrative_lists();
-                }
-                if report(ui, tr("tools.audit_log")) {
-                    self.open_audit_report();
-                }
-                if report(ui, tr("tools.cleanup_reports")) {
-                    ui.close();
-                    self.open_cleanup_reports();
-                }
-                ui.separator();
-                if report(ui, tr("tools.family_book")) {
-                    ui.close();
-                    self.open_family_book();
-                }
-                if report(ui, tr("tools.website")) {
-                    ui.close();
-                    self.open_website_export();
-                }
-                ui.separator();
-                if ui.button(tr("tools.print_settings")).clicked() {
-                    ui.close();
-                    self.open_print_settings();
-                }
-            });
+            if self.large_tree.is_none() {
+                ui.menu_button(tr("tools.menu"), |ui| {
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.find")).clicked()
+                    {
+                        ui.close();
+                        self.find.open = true;
+                    }
+                    if ui.button(tr("tools.calculator")).clicked() {
+                        ui.close();
+                        self.open_relationship_calculator();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.event_comparison")).clicked()
+                    {
+                        ui.close();
+                        self.open_event_comparison();
+                    }
+                    if ui.button(tr("tools.date_calculator")).clicked() {
+                        ui.close();
+                        self.date_calculator.open = true;
+                    }
+                    if ui.button(tr("tools.soundex")).clicked() {
+                        ui.close();
+                        self.soundex.open = true;
+                    }
+                    if self.app.active_db().is_some()
+                        && ui.button(tr("tools.merge_people")).clicked()
+                    {
+                        ui.close();
+                        self.open_merge_dialog(self.app.selected_person_id().map(str::to_string));
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.database")).clicked()
+                    {
+                        ui.close();
+                        self.open_database_tools();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.dataclean")).clicked()
+                    {
+                        ui.close();
+                        self.open_data_clean();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.placeclean")).clicked()
+                    {
+                        ui.close();
+                        self.open_place_clean();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.geocode")).clicked()
+                    {
+                        ui.close();
+                        self.open_geocode();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.gazetteer")).clicked()
+                    {
+                        ui.close();
+                        self.open_gazetteer();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.media_repair")).clicked()
+                    {
+                        ui.close();
+                        self.open_media_repair();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.share_bundle")).clicked()
+                    {
+                        ui.close();
+                        self.open_share_bundle();
+                    }
+                    if self.app.active_db().is_some()
+                        && !self.app.is_busy()
+                        && ui.button(tr("tools.replace")).clicked()
+                    {
+                        ui.close();
+                        self.search_replace.open = true;
+                    }
+                });
+            }
+            if self.large_tree.is_none() {
+                ui.menu_button(tr("menu.reports"), |ui| {
+                    let can_report = self.app.active_db().is_some() && !self.app.is_busy();
+                    let report = |ui: &mut Ui, label: &str| {
+                        ui.add_enabled(can_report, egui::Button::new(label))
+                            .clicked()
+                    };
+                    if report(ui, tr("tools.photo_tree")) {
+                        ui.close();
+                        self.open_photo_tree();
+                    }
+                    if report(ui, tr("tools.scrapbook")) {
+                        ui.close();
+                        self.open_scrapbook();
+                    }
+                    ui.separator();
+                    if report(ui, tr("tools.pedigree_chart")) {
+                        ui.close();
+                        self.open_pedigree_chart();
+                    }
+                    if report(ui, tr("tools.fan_chart")) {
+                        ui.close();
+                        self.open_fan_chart();
+                    }
+                    if report(ui, tr("tools.hourglass_chart")) {
+                        ui.close();
+                        self.open_hourglass_chart();
+                    }
+                    if report(ui, tr("tools.wall_chart")) {
+                        ui.close();
+                        self.open_wall_chart();
+                    }
+                    ui.separator();
+                    if report(ui, tr("tools.ahnentafel_list")) {
+                        ui.close();
+                        self.open_ahnentafel_list();
+                    }
+                    if report(ui, tr("tools.descendant_list")) {
+                        ui.close();
+                        self.open_descendant_list();
+                    }
+                    if report(ui, tr("tools.family_sheet")) {
+                        ui.close();
+                        self.open_family_sheet();
+                    }
+                    if report(ui, tr("tools.individual_summary")) {
+                        ui.close();
+                        self.open_individual_summary();
+                    }
+                    if report(ui, tr("tools.individual_list")) {
+                        ui.close();
+                        self.open_individual_list();
+                    }
+                    if report(ui, tr("tools.kinship_report")) {
+                        ui.close();
+                        self.open_kinship_report();
+                    }
+                    if report(ui, tr("tools.calendar_reports")) {
+                        ui.close();
+                        self.open_calendar_report();
+                    }
+                    if report(ui, tr("tools.timeline")) {
+                        ui.close();
+                        self.open_timeline();
+                    }
+                    if report(ui, tr("tools.administrative_lists")) {
+                        ui.close();
+                        self.open_administrative_lists();
+                    }
+                    if report(ui, tr("tools.audit_log")) {
+                        self.open_audit_report();
+                    }
+                    if report(ui, tr("tools.cleanup_reports")) {
+                        ui.close();
+                        self.open_cleanup_reports();
+                    }
+                    ui.separator();
+                    if report(ui, tr("tools.family_book")) {
+                        ui.close();
+                        self.open_family_book();
+                    }
+                    if report(ui, tr("tools.website")) {
+                        ui.close();
+                        self.open_website_export();
+                    }
+                    ui.separator();
+                    if ui.button(tr("tools.print_settings")).clicked() {
+                        ui.close();
+                        self.open_print_settings();
+                    }
+                });
+            }
             if self.app.active_db().is_some() {
                 let items = &self.session.bookmarks;
                 let mut chosen = None;
