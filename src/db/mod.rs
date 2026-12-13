@@ -24,6 +24,7 @@ pub mod names;
 pub mod notes;
 pub mod participants;
 pub mod people;
+pub mod people_page;
 pub mod places;
 pub mod privacy;
 pub mod problems;

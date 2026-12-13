@@ -398,6 +398,7 @@ impl TreeWindow {
             if let Some(state) = self.large_tree.as_mut() {
                 state.scale = scale;
                 state.root_person_id = root_person_id;
+                state.people.dirty = true;
             }
             return;
         }

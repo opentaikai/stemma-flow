@@ -807,7 +807,18 @@ search_hint = "Nach einer Person suchen…"
 people_only = "Im Modus für große Bäume werden nur passende Personen angezeigt."
 no_person_matches = "Keine passenden Personen für „{query}“."
 open_root = "Stammperson öffnen"
+browse_people = "Personen durchsuchen"
 preview_hint = "Schreibgeschützte Vorschau. Seitenweises Browsen, Bearbeiten und fokussierte Grafiken folgen."
+
+[paged_people]
+title = "Personen"
+back = "Zur Übersicht"
+previous = "Zurück"
+next = "Weiter"
+showing = "{start}–{end} von {total}"
+showing_empty = "0 von {total}"
+filter_hint = "Nach Namen filtern…"
+empty = "Keine Personen entsprechen diesem Filter."
 
 [event_compare]
 title = "Ereignisvergleich"

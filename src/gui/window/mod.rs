@@ -8,6 +8,7 @@ mod inspector_state;
 mod large_tree;
 mod lifecycle;
 mod loading;
+mod paged_people;
 mod panels;
 mod reports;
 mod tree_session;
@@ -379,7 +380,7 @@ impl App for TreeWindow {
         if self.app.active_db().is_some() {
             egui::CentralPanel::default().show(ui, |ui| {
                 if self.large_tree.is_some() {
-                    self.large_tree_landing(ui);
+                    self.large_tree_view(ui);
                 } else {
                     match self.tab {
                         tabs::AppTab::Graph => self.canvas(ui),
@@ -688,6 +689,35 @@ mod tests {
         assert!(!window.canvas.pending_framing, "there is no scene to frame");
         assert_eq!(window.app.selected_person_id(), None);
 
+        if let Some(state) = window.large_tree.as_mut() {
+            state.view = super::large_tree::LargeTreeView::People;
+        }
+        window.ensure_paged_people();
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert_eq!(state.people.rows.len(), 3);
+        assert_eq!(state.people.total, 3);
+        assert!(state.people.next.is_none());
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            window.large_tree_view(ui);
+        });
+        output.textures_delta.clear();
+        assert!(!output.shapes.is_empty(), "the paged People view paints");
+
+        if let Some(state) = window.large_tree.as_mut() {
+            state.people.query = "Johan".to_string();
+            state.people.submitted_query = "Johan".to_string();
+            state.people.page = 0;
+            state.people.cursors = vec![None];
+            state.people.dirty = true;
+        }
+        window.ensure_paged_people();
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert_eq!(state.people.total, 1);
+        assert_eq!(state.people.rows.len(), 1);
+        assert_eq!(state.people.rows[0].given_name, "Johan");
+
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             window.large_tree_landing(ui);
@@ -761,7 +791,7 @@ mod tests {
 
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
-        let window = TreeWindow::new(app, None);
+        let mut window = TreeWindow::new(app, None);
 
         let state = window
             .large_tree
@@ -773,6 +803,28 @@ mod tests {
             "opening a large tree must not load every person"
         );
         assert!(window.canvas.scene.nodes.is_empty());
+
+        if let Some(state) = window.large_tree.as_mut() {
+            state.view = super::large_tree::LargeTreeView::People;
+        }
+        window.ensure_paged_people();
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert_eq!(state.people.rows.len(), 100);
+        assert_eq!(state.people.total, 50_001);
+        assert!(state.people.next.is_some(), "another page is available");
+        let first_id = state.people.rows[0].id.clone();
+        let next = state.people.next.clone();
+
+        if let Some(state) = window.large_tree.as_mut() {
+            state.people.page = 1;
+            state.people.cursors.push(next);
+            state.people.dirty = true;
+        }
+        window.ensure_paged_people();
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert_eq!(state.people.page, 1);
+        assert_eq!(state.people.rows.len(), 100);
+        assert_ne!(state.people.rows[0].id, first_id);
 
         let _ = std::fs::remove_file(&db_file);
     }

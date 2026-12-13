@@ -9,6 +9,7 @@ use crate::db::media::{MediaDraft, MediaOwner};
 use crate::db::merge::MergeDraft;
 use crate::db::notes::NoteOwner;
 use crate::db::people::PersonDetails;
+use crate::db::people_page::{PeoplePageRequest, load_people_page};
 use crate::db::search_replace::ReplaceSelection;
 use crate::db::sources::SourceDraft;
 use crate::db::tasks::TaskOwner;
@@ -68,8 +69,9 @@ use std::path::{Path, PathBuf};
 
 use super::RECENT_TREES_KEY;
 use super::RelationshipCache;
-use super::large_tree::{LargeTreeAction, LargeTreePreview};
+use super::large_tree::{LargeTreeAction, LargeTreePreview, LargeTreeView};
 use super::loading::{load_error, pan_centering};
+use super::paged_people::{self, PAGE_SIZE};
 
 use super::TreeWindow;
 
@@ -217,6 +219,18 @@ impl TreeWindow {
         }
     }
 
+    /// Renders whichever large-tree view is active.
+    pub(super) fn large_tree_view(&mut self, ui: &mut Ui) {
+        let view = match self.large_tree.as_ref() {
+            Some(state) => state.view,
+            None => return,
+        };
+        match view {
+            LargeTreeView::Overview => self.large_tree_landing(ui),
+            LargeTreeView::People => self.large_tree_people(ui),
+        }
+    }
+
     /// Renders the search-first landing view used above the scale threshold.
     pub(super) fn large_tree_landing(&mut self, ui: &mut Ui) {
         let action = match self.large_tree.as_mut() {
@@ -225,10 +239,102 @@ impl TreeWindow {
         };
         match action {
             Some(LargeTreeAction::Search) => self.run_large_tree_search(),
+            Some(LargeTreeAction::BrowsePeople) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.view = LargeTreeView::People;
+                    state.people.dirty = true;
+                }
+            }
             Some(LargeTreeAction::OpenPerson(person_id)) => {
                 self.open_large_tree_person(&person_id);
             }
             None => {}
+        }
+    }
+
+    /// Renders the SQL-backed People page and handles its actions.
+    pub(super) fn large_tree_people(&mut self, ui: &mut Ui) {
+        self.ensure_paged_people();
+        let action = match self.large_tree.as_mut() {
+            Some(state) => paged_people::show(ui, &mut state.people),
+            None => return,
+        };
+        match action {
+            Some(paged_people::PagedPeopleAction::OpenPerson(person_id)) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.view = LargeTreeView::Overview;
+                }
+                self.open_large_tree_person(&person_id);
+            }
+            Some(paged_people::PagedPeopleAction::BackToOverview) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.view = LargeTreeView::Overview;
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Loads the current People page from SQLite when the view is dirty.
+    pub(super) fn ensure_paged_people(&mut self) {
+        let (request, surname_first) = {
+            let Some(state) = self.large_tree.as_ref() else {
+                return;
+            };
+            if !state.people.dirty {
+                return;
+            }
+            let after = state
+                .people
+                .cursors
+                .get(state.people.page)
+                .cloned()
+                .flatten();
+            let request = PeoplePageRequest {
+                filter: state.people.submitted_query.clone(),
+                sort: state.people.sort,
+                ascending: state.people.ascending,
+                after,
+                limit: PAGE_SIZE,
+            };
+            (request, self.session.tree_settings.surname_first)
+        };
+        let loaded = self.app.with_conn(|conn| {
+            let page = load_people_page(conn, &request)?;
+            let ids: Vec<String> = page.people.iter().map(|person| person.id.clone()).collect();
+            let vitals = crate::db::people::load_vital_dates_for_ids(conn, &ids)?;
+            Ok((page, vitals))
+        });
+        match loaded {
+            Ok((page, vitals)) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.people.rows = page
+                        .people
+                        .iter()
+                        .map(|person| {
+                            watchlist::person_row(
+                                person,
+                                vitals.get(&person.id),
+                                None,
+                                &[],
+                                None,
+                                surname_first,
+                                None,
+                            )
+                        })
+                        .collect();
+                    state.people.total = page.total;
+                    state.people.next = page.next;
+                    state.people.dirty = false;
+                    state.people.error = None;
+                }
+            }
+            Err(error) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.people.error = Some(super::error_text(&error));
+                    state.people.dirty = false;
+                }
+            }
         }
     }
 

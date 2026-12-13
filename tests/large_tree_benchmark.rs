@@ -47,6 +47,7 @@ use stemma_flow::db;
 use stemma_flow::db::facts::load_person_facts;
 use stemma_flow::db::find::find_everywhere;
 use stemma_flow::db::people::{load_person_extras, load_vital_dates};
+use stemma_flow::db::people_page::{self, PeoplePageRequest, PeopleSort};
 use stemma_flow::gedcom::{export_to_gedcom, import_gedcom_with_bases};
 use stemma_flow::gui::layout::{build_pedigree_scene, build_scene};
 use stemma_flow::gui::watchlist::{self, WatchState};
@@ -371,6 +372,50 @@ fn benchmark_large_tree() {
     let visible = time("people view: sort birth date", || watch.visible(&rows));
     println!("  visible={}", visible.len());
     drop(visible);
+
+    let page_request = PeoplePageRequest {
+        filter: String::new(),
+        sort: PeopleSort::Surname,
+        ascending: true,
+        after: None,
+        limit: 100,
+    };
+    let page = time("people page: first 100 by surname", || {
+        people_page::load_people_page(&conn, &page_request).expect("load first page")
+    });
+    println!(
+        "  total={} rows={} next={}",
+        page.total,
+        page.people.len(),
+        page.next.is_some()
+    );
+    if page.next.is_some() {
+        let next_request = PeoplePageRequest {
+            after: page.next.clone(),
+            ..page_request.clone()
+        };
+        let next_page = time("people page: next 100 by surname", || {
+            people_page::load_people_page(&conn, &next_request).expect("load next page")
+        });
+        println!(
+            "  total={} rows={} next={}",
+            next_page.total,
+            next_page.people.len(),
+            next_page.next.is_some()
+        );
+    }
+    let filtered_request = PeoplePageRequest {
+        filter: "Smith".to_string(),
+        ..page_request.clone()
+    };
+    let filtered_page = time("people page: filter Smith", || {
+        people_page::load_people_page(&conn, &filtered_request).expect("load filtered page")
+    });
+    println!(
+        "  total={} rows={}",
+        filtered_page.total,
+        filtered_page.people.len()
+    );
 
     let results = time("find everywhere: Smith", || {
         find_everywhere(&conn, "Smith", false, 25).expect("find everywhere")
