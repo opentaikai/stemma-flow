@@ -47,6 +47,8 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
   reports and exports; audit history stays out of GEDCOM and website exports
   and is opt-in for share bundles.
 - **English and German interface:** switch languages at runtime in Settings.
+- **Unicode text:** CJK, Arabic, Hebrew and emoji display through the
+  operating system's installed fonts.
 
 ## Installation
 
@@ -223,6 +225,25 @@ STEMMA_FLOW_BACKEND=wayland ./stemma-flow_linux-x86_64
 
 Older releases that do not read this variable can be forced with
 `env -u WAYLAND_DISPLAY ./stemma-flow_linux-x86_64`.
+
+### Non-Latin text shows boxes
+
+The interface uses egui's bundled Latin font plus the operating system's
+installed fonts for other scripts. If CJK, Arabic, Hebrew or emoji characters
+appear as boxes, install the matching system fonts. On Debian/Ubuntu:
+
+```bash
+sudo apt install fontconfig fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+```
+
+Use the equivalent `noto-*` packages on Fedora, Arch and other distributions.
+Windows and macOS normally include the needed fonts. The app does not ship a
+large CJK font bundle.
+
+egui 0.38 supports Unicode glyph coverage but does not yet implement full
+bidirectional (RTL/BiDi) text layout and editing. Pure Arabic or Hebrew labels
+may display correctly, but mixed-direction text and RTL cursor behaviour are
+not guaranteed.
 
 ### File dialogs do not open
 
