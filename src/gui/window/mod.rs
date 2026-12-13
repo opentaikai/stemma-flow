@@ -3,6 +3,7 @@
 
 mod actions;
 mod canvas_state;
+mod focused_graph;
 mod inspector_actions;
 mod inspector_state;
 mod large_tree;
@@ -654,9 +655,24 @@ mod tests {
         let db_file = temp_path("db");
         import_people(
             &db_file,
-            "0 HEAD\n0 @I1@ INDI\n1 NAME Johan /Ahlberg/\n0 @I2@ INDI\n1 NAME Maria /Ekdahl/\n\
-             0 @I3@ INDI\n1 NAME Elsa /Ahlberg/\n0 TRLR\n",
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Johan /Ahlberg/\n1 FAMS @F1@\n\
+             0 @I2@ INDI\n1 NAME Maria /Ekdahl/\n1 FAMS @F1@\n\
+             0 @I3@ INDI\n1 NAME Elsa /Ahlberg/\n1 FAMC @F1@\n\
+             0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 CHIL @I3@\n0 TRLR\n",
         );
+
+        let person_id = {
+            let conn = db::open_connection(&db_file).expect("benchmark tree opens");
+            let person_id: String = conn
+                .query_row(
+                    "SELECT id FROM people WHERE given_name = 'Johan'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("fixture person");
+            db::bookmarks::toggle_bookmark(&conn, &person_id).expect("bookmark fixture person");
+            person_id
+        };
 
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
@@ -672,8 +688,10 @@ mod tests {
 
         let state = window.large_tree.as_ref().expect("large-tree mode");
         assert_eq!(state.scale.people, 3);
-        assert_eq!(state.scale.families, 0);
+        assert_eq!(state.scale.families, 1);
         assert_eq!(state.scale.events, 0);
+        assert_eq!(state.bookmarks.len(), 1, "bookmarks load without the tree");
+        assert!(state.bookmarks[0].name.contains("Johan"));
         assert!(
             window.session.tree.people.is_empty(),
             "large mode must not materialise the family tree"
@@ -725,16 +743,6 @@ mod tests {
         output.textures_delta.clear();
         assert!(!output.shapes.is_empty(), "the landing view paints");
 
-        let conn = db::open_connection(&db_file).expect("benchmark tree opens");
-        let person_id: String = conn
-            .query_row(
-                "SELECT id FROM people WHERE given_name = 'Johan'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("fixture person");
-        drop(conn);
-
         if let Some(state) = window.large_tree.as_mut() {
             state.query = "Johan".to_string();
         }
@@ -751,6 +759,33 @@ mod tests {
         let preview = state.preview.as_ref().expect("person preview");
         assert!(preview.name.contains("Johan"));
         assert_eq!(preview.details.given_name, "Johan");
+
+        window.open_focused_graph(&person_id, "Johan Ahlberg".to_string());
+        if let Some(graph) = window
+            .large_tree
+            .as_mut()
+            .and_then(|state| state.graph.as_mut())
+        {
+            graph.mode = db::focused::FocusedMode::Family;
+            graph.dirty = true;
+        }
+        window.ensure_focused_graph();
+        window.ensure_focused_context();
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert_eq!(state.view, super::large_tree::LargeTreeView::Graph);
+        let graph = state.graph.as_ref().expect("focused graph");
+        assert_eq!(graph.tree.people.len(), 3);
+        assert!(!graph.canvas.scene.nodes.is_empty());
+        let context = graph.context.as_ref().expect("on-demand inspector");
+        assert_eq!(context.spouses.len(), 1);
+        assert_eq!(context.children.len(), 1);
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            window.large_tree_view(ui);
+        });
+        output.textures_delta.clear();
+        assert!(!output.shapes.is_empty(), "the focused graph paints");
 
         window.large_tree_policy.people_threshold = 50_000;
         window.reload_scene();

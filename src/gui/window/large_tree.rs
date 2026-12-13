@@ -7,6 +7,7 @@ use crate::db::people::PersonDetails;
 use crate::i18n::{tr, tr_args};
 use crate::model::tree_scale::TreeScale;
 
+use super::focused_graph::FocusedGraphState;
 use super::paged_people::PagedPeopleState;
 
 /// Which large-tree view is active.
@@ -14,6 +15,7 @@ use super::paged_people::PagedPeopleState;
 pub(in crate::gui) enum LargeTreeView {
     Overview,
     People,
+    Graph,
 }
 
 /// What the landing view asks the shell to do.
@@ -22,11 +24,13 @@ pub(super) enum LargeTreeAction {
     Search,
     BrowsePeople,
     OpenPerson(String),
+    OpenGraph(String),
 }
 
 /// A person loaded on demand for the read-only preview.
 #[derive(Debug, Clone)]
 pub(in crate::gui) struct LargeTreePreview {
+    pub person_id: String,
     pub name: String,
     pub details: PersonDetails,
 }
@@ -36,6 +40,7 @@ pub(in crate::gui) struct LargeTreeState {
     pub view: LargeTreeView,
     pub scale: TreeScale,
     pub root_person_id: Option<String>,
+    pub bookmarks: Vec<crate::db::bookmarks::BookmarkPerson>,
     pub query: String,
     pub submitted_query: String,
     pub results: FindResults,
@@ -43,6 +48,7 @@ pub(in crate::gui) struct LargeTreeState {
     pub error: Option<String>,
     pub preview: Option<LargeTreePreview>,
     pub people: PagedPeopleState,
+    pub graph: Option<FocusedGraphState>,
 }
 
 impl LargeTreeState {
@@ -51,6 +57,7 @@ impl LargeTreeState {
             view: LargeTreeView::Overview,
             scale,
             root_person_id,
+            bookmarks: Vec::new(),
             query: String::new(),
             submitted_query: String::new(),
             results: FindResults::default(),
@@ -58,6 +65,7 @@ impl LargeTreeState {
             error: None,
             preview: None,
             people: PagedPeopleState::default(),
+            graph: None,
         }
     }
 }
@@ -103,6 +111,19 @@ pub(super) fn show(ui: &mut Ui, state: &mut LargeTreeState) -> Option<LargeTreeA
             action = Some(LargeTreeAction::BrowsePeople);
         }
     });
+
+    if !state.bookmarks.is_empty() {
+        ui.add_space(6.0);
+        ui.label(RichText::new(tr("large_tree.bookmarks")).strong());
+        for bookmark in &state.bookmarks {
+            if ui
+                .selectable_label(false, RichText::new(&bookmark.name).strong())
+                .clicked()
+            {
+                action = Some(LargeTreeAction::OpenPerson(bookmark.person_id.clone()));
+            }
+        }
+    }
 
     ui.separator();
     ui.horizontal(|ui| {
@@ -200,6 +221,9 @@ pub(super) fn show(ui: &mut Ui, state: &mut LargeTreeState) -> Option<LargeTreeA
             ui.label(format!("{}: {}", tr("people.column_death_place"), place));
         }
         ui.label(RichText::new(tr("large_tree.preview_hint")).weak().small());
+        if ui.button(tr("large_tree.open_graph")).clicked() {
+            action = Some(LargeTreeAction::OpenGraph(preview.person_id.clone()));
+        }
     }
 
     action

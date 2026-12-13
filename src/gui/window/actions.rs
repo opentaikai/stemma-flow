@@ -4,6 +4,7 @@ use crate::app;
 use crate::app::UiStatus;
 use crate::db::dataclean::DataCleanSelection;
 use crate::db::find::{FindResults, FindTarget};
+use crate::db::focused::{self as focused_store, FocusedMode};
 use crate::db::groups::GroupSummary;
 use crate::db::media::{MediaDraft, MediaOwner};
 use crate::db::merge::MergeDraft;
@@ -37,6 +38,7 @@ use crate::gui::inspector;
 use crate::gui::inspector::NewPersonOutcome;
 use crate::gui::inspector::NewPersonState;
 use crate::gui::labels::{self as label_ui, LabelEvent};
+use crate::gui::layout::{build_pedigree_scene, build_scene};
 use crate::gui::lds as lds_ui;
 use crate::gui::map as map_ui;
 use crate::gui::media::{self as media_ui, MediaAttachOutcome, MediaAttachState, MediaEvent};
@@ -69,6 +71,7 @@ use std::path::{Path, PathBuf};
 
 use super::RECENT_TREES_KEY;
 use super::RelationshipCache;
+use super::focused_graph::{self, FocusedGraphAction, FocusedGraphState};
 use super::large_tree::{LargeTreeAction, LargeTreePreview, LargeTreeView};
 use super::loading::{load_error, pan_centering};
 use super::paged_people::{self, PAGE_SIZE};
@@ -228,6 +231,7 @@ impl TreeWindow {
         match view {
             LargeTreeView::Overview => self.large_tree_landing(ui),
             LargeTreeView::People => self.large_tree_people(ui),
+            LargeTreeView::Graph => self.focused_graph_view(ui),
         }
     }
 
@@ -247,6 +251,16 @@ impl TreeWindow {
             }
             Some(LargeTreeAction::OpenPerson(person_id)) => {
                 self.open_large_tree_person(&person_id);
+            }
+            Some(LargeTreeAction::OpenGraph(person_id)) => {
+                let name = self
+                    .large_tree
+                    .as_ref()
+                    .and_then(|state| state.preview.as_ref())
+                    .filter(|preview| preview.person_id == person_id)
+                    .map(|preview| preview.name.clone())
+                    .unwrap_or_default();
+                self.open_focused_graph(&person_id, name);
             }
             None => {}
         }
@@ -338,6 +352,209 @@ impl TreeWindow {
         }
     }
 
+    pub(super) fn open_focused_graph(&mut self, person_id: &str, name: String) {
+        if let Some(state) = self.large_tree.as_mut() {
+            state.graph = Some(FocusedGraphState::new(person_id.to_string(), name));
+            state.view = LargeTreeView::Graph;
+        }
+    }
+
+    /// Renders the focused graph and applies its actions.
+    pub(super) fn focused_graph_view(&mut self, ui: &mut Ui) {
+        self.ensure_focused_graph();
+        self.ensure_focused_context();
+        let surname_first = self.session.tree_settings.surname_first;
+        let action = match self.large_tree.as_mut() {
+            Some(state) => match state.graph.as_mut() {
+                Some(graph) => focused_graph::show(ui, graph, surname_first),
+                None => {
+                    state.view = LargeTreeView::Overview;
+                    return;
+                }
+            },
+            None => return,
+        };
+        match action {
+            Some(FocusedGraphAction::Back) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.view = LargeTreeView::Overview;
+                }
+            }
+            Some(FocusedGraphAction::SelectPerson(person_id)) => {
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                {
+                    graph.selected = Some(person_id);
+                    graph.context = None;
+                    graph.context_dirty = true;
+                }
+                self.ensure_focused_context();
+            }
+            Some(FocusedGraphAction::SetRoot { person_id, name }) => {
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                {
+                    graph.root_id = person_id.clone();
+                    graph.root_name = name;
+                    graph.selected = Some(person_id);
+                    graph.dirty = true;
+                    graph.context = None;
+                    graph.context_dirty = true;
+                }
+                self.ensure_focused_graph();
+                self.ensure_focused_context();
+            }
+            None => {}
+        }
+    }
+
+    /// Loads the focused subset and rebuilds its scene when needed.
+    pub(super) fn ensure_focused_graph(&mut self) {
+        let (root_id, mode, generations, surname_first) = {
+            let Some(graph) = self
+                .large_tree
+                .as_ref()
+                .and_then(|state| state.graph.as_ref())
+            else {
+                return;
+            };
+            if !graph.dirty {
+                return;
+            }
+            (
+                graph.root_id.clone(),
+                graph.mode,
+                graph.generations,
+                self.session.tree_settings.surname_first,
+            )
+        };
+        let loaded = self
+            .app
+            .with_conn(|conn| focused_store::load_focused_tree(conn, &root_id, mode, generations));
+        match loaded {
+            Ok(tree) => {
+                let scene = match mode {
+                    FocusedMode::Pedigree => {
+                        build_pedigree_scene(&tree, &root_id, generations, surname_first)
+                    }
+                    FocusedMode::Family | FocusedMode::Descendants => {
+                        build_scene(&tree, surname_first)
+                    }
+                };
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                {
+                    graph.tree = tree;
+                    graph.canvas.replace_scene(scene);
+                    graph.canvas.pending_framing = true;
+                    graph.dirty = false;
+                    graph.error = None;
+                    if graph
+                        .selected
+                        .as_deref()
+                        .is_none_or(|id| !graph.tree.people.iter().any(|person| person.id == id))
+                    {
+                        graph.selected = Some(graph.root_id.clone());
+                        graph.context_dirty = true;
+                    }
+                }
+            }
+            Err(error) => {
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                {
+                    graph.error = Some(super::error_text(&error));
+                    graph.dirty = false;
+                }
+            }
+        }
+    }
+
+    /// Loads the selected person's immediate relatives for the inspector.
+    pub(super) fn ensure_focused_context(&mut self) {
+        let selected = {
+            let Some(graph) = self
+                .large_tree
+                .as_ref()
+                .and_then(|state| state.graph.as_ref())
+            else {
+                return;
+            };
+            if !graph.context_dirty {
+                return;
+            }
+            graph.selected.clone()
+        };
+        let Some(person_id) = selected else {
+            if let Some(graph) = self
+                .large_tree
+                .as_mut()
+                .and_then(|state| state.graph.as_mut())
+            {
+                graph.context = None;
+                graph.context_dirty = false;
+            }
+            return;
+        };
+        let surname_first = self.session.tree_settings.surname_first;
+        let loaded = self
+            .app
+            .with_conn(|conn| focused_store::load_person_context(conn, &person_id, surname_first));
+        match loaded {
+            Ok(Some(context)) => {
+                let root_name = crate::model::name::format_name(
+                    &context.person.name_prefix,
+                    &context.person.given_name,
+                    &context.person.middle_name,
+                    &context.person.surname,
+                    &context.person.name_suffix,
+                    surname_first,
+                );
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                    && graph.selected.as_deref() == Some(context.person.id.as_str())
+                {
+                    if graph.root_id == context.person.id {
+                        graph.root_name = root_name;
+                    }
+                    graph.context = Some(context);
+                    graph.context_dirty = false;
+                    graph.error = None;
+                }
+            }
+            Ok(None) => {
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                {
+                    graph.context = None;
+                    graph.context_dirty = false;
+                }
+            }
+            Err(error) => {
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                {
+                    graph.error = Some(super::error_text(&error));
+                    graph.context_dirty = false;
+                }
+            }
+        }
+    }
+
     pub(super) fn run_large_tree_search(&mut self) {
         let Some(state) = self.large_tree.as_ref() else {
             return;
@@ -393,6 +610,7 @@ impl TreeWindow {
                 );
                 if let Some(state) = self.large_tree.as_mut() {
                     state.preview = Some(LargeTreePreview {
+                        person_id: person_id.to_string(),
                         name: if name.is_empty() {
                             person_id.to_string()
                         } else {
