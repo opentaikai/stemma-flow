@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -713,6 +713,32 @@ pub fn load_vital_dates_for(
             .remove(person_id)
             .unwrap_or_default(),
     )
+}
+
+/// Loads birth/death details for a batch of people.
+///
+/// Pages of the large-tree People list use this instead of loading every
+/// person's events.
+pub fn load_vital_dates_for_ids(
+    conn: &Connection,
+    person_ids: &[String],
+) -> Result<HashMap<String, VitalDates>, rusqlite::Error> {
+    if person_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let placeholders = (1..=person_ids.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT e.person_id, e.event_type, e.date, p.name, e.id
+         FROM events e
+         LEFT JOIN places p ON p.id = e.place_id
+         WHERE e.person_id IN ({placeholders}) AND e.event_type IN ('BIRTH', 'DEATH')
+         ORDER BY e.rowid"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    collect_vital_dates(stmt.query_map(params_from_iter(person_ids), vital_row)?)
 }
 
 /// Columns written on insert; the remaining columns use database defaults.

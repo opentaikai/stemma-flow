@@ -43,7 +43,7 @@ const TABLES: [&str; 31] = [
     "person_drafts",
     "place_names",
 ];
-const INDEXES: [&str; 51] = [
+const INDEXES: [&str; 54] = [
     "idx_families_husband",
     "idx_families_wife",
     "idx_family_children_child",
@@ -53,6 +53,9 @@ const INDEXES: [&str; 51] = [
     "idx_citations_source",
     "idx_citations_event",
     "idx_people_names",
+    "idx_people_names_nocase",
+    "idx_people_gender_names",
+    "idx_people_updated",
     "idx_places_name",
     "idx_places_parent",
     "idx_place_names_place",
@@ -742,6 +745,31 @@ fn tree_scale_counts_core_tables() -> rusqlite::Result<()> {
     assert_eq!(scale.people, 3);
     assert_eq!(scale.families, 1);
     assert_eq!(scale.events, 1);
+    Ok(())
+}
+
+#[test]
+fn vital_dates_load_only_for_requested_ids() -> rusqlite::Result<()> {
+    let conn = setup_test_db()?;
+    let fixture = family_tree(&conn)?;
+    conn.execute(
+        "INSERT INTO events (id, event_type, date, person_id)
+         VALUES ('e1', 'BIRTH', '1 JAN 1900', ?1)",
+        [&fixture.husband.id],
+    )?;
+    conn.execute(
+        "INSERT INTO events (id, event_type, date, person_id)
+         VALUES ('e2', 'DEATH', '2 FEB 1980', ?1)",
+        [&fixture.wife.id],
+    )?;
+
+    let dates =
+        super::people::load_vital_dates_for_ids(&conn, std::slice::from_ref(&fixture.husband.id))?;
+    assert_eq!(dates.len(), 1, "only the requested person is loaded");
+    let husband = dates.get(&fixture.husband.id).expect("husband vitals");
+    assert_eq!(husband.birth.as_deref(), Some("1 JAN 1900"));
+    assert!(husband.death.is_none());
+    assert!(!dates.contains_key(&fixture.wife.id));
     Ok(())
 }
 
