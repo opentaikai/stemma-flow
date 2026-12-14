@@ -180,10 +180,10 @@ Stemma Flow has no command-line flags. Start the binary (or use
 - On first launch you get the welcome dashboard: create a new tree, open an
   existing `.db` file, or import a GEDCOM file.
 - After that, the most recently opened tree is reopened automatically.
-- Trees above 50,000 people open in large-tree mode with a paged People
-  list, focused pedigree/family/descendant graphs and on-demand relative
-  details. Search and page loads run in the background and can be
-  cancelled; editing is in development.
+- Trees above 50,000 people open in large-tree mode with indexed name
+  search, a paged People list, paged global record lists, focused
+  pedigree/family/descendant graphs and on-demand relative details. Loads run
+  in the background and can be cancelled; editing is in development.
 - Family data stays on your machine. Online place lookups and map tiles are
   off until you enable them in **Settings**.
 

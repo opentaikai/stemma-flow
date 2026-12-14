@@ -224,12 +224,14 @@ long research sessions.
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
 | Multiple tree windows | deferred | P2 | Up to four, multi-monitor |
-| Large-tree performance (10,000+ people) | partial | P1 | Cached connectors, overlap-based trunk lanes and crossing breaks, allocation-free People filter/sort with borrowed search documents, one UI-thread connection and per-person refresh without re-layout; search-first guard, paged People list, focused graphs and background large-tree loading above 50,000 people, with editing still pending |
+| Large-tree performance (10,000+ people) | partial | P1 | Cached connectors, overlap-based trunk lanes and crossing breaks, allocation-free People filter/sort with borrowed search documents, one UI-thread connection and per-person refresh without re-layout; search-first guard, indexed name search, paged People and record lists, focused graphs and background loading above 50,000 people, with editing still pending |
 | Large-tree benchmark harness | done | P1 | Deterministic 1.4M-person GEDCOM generator and ignored baseline harness for import, full load, People rows, search, scene and export; no 1.4M claim until measurements exist |
 | Large-tree safety guard (50,000+ people) | done | P1 | Cheap open validation, scale detection and a search-first landing view; the full People list, All graph and tree-wide tools stay disabled in large-tree mode |
 | SQL-backed paged People list | done | P1 | Keyset pagination, name filter, surname/gender/updated sorting, 100-row pages with previous/next controls; notes, counts and fact text stay disabled in large mode |
 | Focused large-tree graphs | done | P1 | On-demand ancestor, family and descendant subsets reuse the existing layout and connectors; the inspector loads parents, spouses and children on demand, and bookmarks load names without the full tree |
 | Large-tree background loading | done | P1 | Search, People pages, focused neighborhoods and inspector context use worker connections with phase progress, cancellation and superseding requests; import/export already run as background jobs |
+| Indexed large-tree name search | done | P1 | Prefix search over indexed surname and given-name columns; FTS5 across notes, places and facts remains future work |
+| Paged global record lists | done | P1 | Events, places, sources, repositories, tasks, groups and media page by rowid with server-side filters instead of loading whole tables |
 | Virtualized lists and charts | planned | P1 | Avoid rendering off-screen rows and nodes |
 | Internationalisation | partial | P2 | External TOML catalogs, English/German core UI; remaining editor strings pending |
 | Accessibility and keyboard navigation | deferred | P2 | Focus order, labels, KeyTips |
