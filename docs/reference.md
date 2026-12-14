@@ -1223,8 +1223,10 @@ default is off, in which case the bundled database has `audit_logs` and
 
 `File > Settings…` opens a modal dialog with an **Appearance** section:
 
-- **Language** — English (default) or Deutsch, applied live and persisted
-  in `config.toml`.
+- **Language** — English (default), Deutsch, Español, Français, Italiano,
+  Русский or 简体中文, applied live and persisted in `config.toml`. The five
+  non-English/German catalogs are machine translated and await native-speaker
+  review.
 - **Theme** — Light, Dark or System; System follows the OS dark/light
   preference through egui's `ThemePreference`.
 - **Font size** — a 10–24pt slider driving `ctx.set_zoom_factor` (14pt
@@ -1260,16 +1262,36 @@ depends on upstream egui work.
 ## Translations
 
 Interface strings live in external `locales/*.toml` catalogs. `build.rs`
-discovers every catalog and embeds it in the binary, so adding a language
-only requires a new file with the same key set as `locales/en.toml`.
-Catalogs use nested tables flattened to namespaced keys, `{name}`
-placeholders and `_one`/`_other` plural variants. The active catalog is
-process-wide and read every frame, which makes the Settings language
-selector update all windows without a restart. `tr` borrows the text from
-the embedded catalogs, so UI lookups allocate nothing; `tr_args`, `trn`
-and runtime keys return an owned string when substitution is involved.
-Missing keys and unsupported config codes fall back to English. Tests
-enforce key and placeholder parity between English and German.
+discovers every active catalog and embeds it in the binary, so adding a
+language requires a new file with the same key set as `locales/en.toml`.
+Machine-translation drafts can be kept in `locales/drafts/` and are not
+embedded. Catalogs use nested tables flattened to namespaced keys, `{name}`
+placeholders and locale-specific plural variants. The active catalog is
+process-wide and read every frame, which makes the Settings language selector
+update all windows without a restart. `tr` borrows the text from the embedded
+catalogs, so UI lookups allocate nothing; `tr_args`, `trn` and runtime keys
+return an owned string when substitution is involved. Missing keys and
+unsupported config codes fall back to English.
+
+Plural categories are selected per language: English, German and Spanish use
+`one`/`other`; French treats `0` and `1` as `one`; Italian uses
+`one`/`many`/`other`; Russian uses `one`/`few`/`many`/`other`; and Simplified
+Chinese uses `other`. Tests validate keys, placeholders, language metadata
+and required plural forms across every active catalog.
+
+Translation workflow:
+
+```bash
+python3 scripts/i18n_mt_bing.py es
+python3 scripts/i18n_status.py --drafts --strict
+python3 scripts/i18n_promote.py es --reviewed-by "Reviewer Name"
+python3 scripts/i18n_status.py --strict
+```
+
+The Spanish, French, Italian, Russian and Simplified Chinese catalogs were
+produced with machine translation and are pending native-speaker review.
+See `locales/README.md` for the glossary, preservation rules and visual
+review checklist.
 
 Core editors, status messages and chart/report dialogs use the catalogs.
 Background report jobs snapshot the UI language and report documents declare

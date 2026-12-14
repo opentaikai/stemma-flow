@@ -37,6 +37,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 python3 scripts/i18n_audit.py --strict
+python3 scripts/i18n_status.py --strict
 ```
 
 CI runs the same checks through `.github/workflows/ci.yml`. The i18n audit
@@ -149,13 +150,26 @@ per-tree and off by default.
 
 ## Localization
 
-Interface strings live in `locales/en.toml` and `locales/de.toml`.
+Active interface catalogs live in `locales/*.toml`. Unfinished or unreviewed
+machine-translation drafts can live in `locales/drafts/`, which is not
+embedded by `build.rs`.
 
-- Add every new key to both catalogs with matching placeholders.
+- Add every new key to every active catalog with matching placeholders.
+- Keep plural categories correct: English/German/Spanish use `one`/`other`,
+  French treats `0` and `1` as `one`, Italian uses `one`/`many`/`other`,
+  Russian uses `one`/`few`/`many`/`other`, and Simplified Chinese uses `other`.
 - Use `tr`, `tr_args` and the plural helpers instead of hardcoded UI text.
-- Run `python3 scripts/i18n_audit.py --strict`.
+- Run `python3 scripts/i18n_audit.py --strict` and
+  `python3 scripts/i18n_status.py --strict`.
 - Use `// i18n-allow: reason` only for technical literals such as stored codes
   or symbols that must not be translated.
+- Generate a draft with `scripts/i18n_mt_bing.py`; validate it with
+  `scripts/i18n_status.py --drafts --strict`; promote it with
+  `scripts/i18n_promote.py <code> --reviewed-by "Name"` after native review.
+- The Spanish, French, Italian, Russian and Simplified Chinese catalogs were
+  machine translated and are pending native-speaker review.
+- See `locales/README.md` for the glossary, modification rules and visual
+  review checklist.
 
 ## Tests
 
