@@ -1,9 +1,10 @@
 //! Large-tree benchmark harness.
 //!
 //! The ignored benchmark builds (or reuses) a deterministic GEDCOM dataset,
-//! imports it, and reports timings for the full-tree load path that the GUI
-//! uses today. It deliberately does not optimise anything; its job is to
-//! provide an honest baseline before large-tree mode is designed.
+//! imports it, and reports timings for both the supported large-tree
+//! workflows and the legacy full-tree load path. The large-tree phase covers
+//! summaries, indexed search, paged People and records, focused neighborhoods,
+//! on-demand person context and streaming export before the full load runs.
 //!
 //! Run the small CI-safe smoke test with `cargo test`.
 //!
@@ -45,10 +46,16 @@ use std::time::{Duration, Instant};
 
 use stemma_flow::db;
 use stemma_flow::db::facts::load_person_facts;
-use stemma_flow::db::find::find_everywhere;
+use stemma_flow::db::find::{find_everywhere, find_people_by_name};
+use stemma_flow::db::focused::{self as focused_store, FocusedMode};
 use stemma_flow::db::people::{load_person_extras, load_vital_dates};
 use stemma_flow::db::people_page::{self, PeoplePageRequest, PeopleSort};
-use stemma_flow::gedcom::{export_to_gedcom, import_gedcom_with_bases};
+use stemma_flow::db::records::{
+    self as records_store, RecordKind, page_request as record_page_request,
+};
+use stemma_flow::gedcom::{
+    ExportOptions, export_to_gedcom, export_to_gedcom_file, import_gedcom_with_bases,
+};
 use stemma_flow::gui::layout::{build_pedigree_scene, build_scene};
 use stemma_flow::gui::watchlist::{self, WatchState};
 use stemma_flow::model::descendant_view::descendant_tree;
@@ -273,7 +280,7 @@ fn benchmark_large_tree() {
         stemma_flow::gedcom::ImportReport::default()
     };
 
-    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+    conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);")
         .expect("checkpoint benchmark database");
     let main_size = file_size(&db_path);
     let wal_size = file_size(&db_path.with_extension("db-wal"));
@@ -294,6 +301,131 @@ fn benchmark_large_tree() {
     if needs_import {
         assert_eq!(count as usize, report.people);
     }
+
+    let scale = time("large-tree summary (tree_scale)", || {
+        db::tree_scale(&conn).expect("tree scale")
+    });
+    println!(
+        "  people={} families={} events={}",
+        scale.people, scale.families, scale.events
+    );
+
+    let first_id: String = conn
+        .query_row("SELECT id FROM people ORDER BY rowid LIMIT 1", [], |row| {
+            row.get(0)
+        })
+        .expect("first person");
+    let last_id: String = conn
+        .query_row(
+            "SELECT id FROM people ORDER BY rowid DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("last person");
+
+    let indexed = time("large-tree name search: Smith", || {
+        find_people_by_name(&conn, "Smith", false, 25).expect("indexed name search")
+    });
+    println!("  hits={}", indexed.total());
+
+    let large_page_request = PeoplePageRequest {
+        filter: String::new(),
+        sort: PeopleSort::Surname,
+        ascending: true,
+        after: None,
+        limit: 100,
+    };
+    let large_page = time("large-tree people page: first 100", || {
+        people_page::load_people_page(&conn, &large_page_request).expect("first people page")
+    });
+    println!(
+        "  total={} rows={} next={}",
+        large_page.total,
+        large_page.people.len(),
+        large_page.next.is_some()
+    );
+
+    let pedigree = time("focused pedigree: 6 generations", || {
+        focused_store::load_focused_tree(&conn, &last_id, FocusedMode::Pedigree, 6)
+            .expect("focused pedigree")
+    });
+    println!(
+        "  people={} families={} links={}",
+        pedigree.people.len(),
+        pedigree.families.len(),
+        pedigree.child_links.len()
+    );
+    let descendants = time("focused descendants: 4 generations", || {
+        focused_store::load_focused_tree(&conn, &first_id, FocusedMode::Descendants, 4)
+            .expect("focused descendants")
+    });
+    println!(
+        "  people={} families={} links={}",
+        descendants.people.len(),
+        descendants.families.len(),
+        descendants.child_links.len()
+    );
+    let family = time("focused family neighborhood", || {
+        focused_store::load_focused_tree(&conn, &first_id, FocusedMode::Family, 1)
+            .expect("focused family")
+    });
+    println!(
+        "  people={} families={} links={}",
+        family.people.len(),
+        family.families.len(),
+        family.child_links.len()
+    );
+    let context = time("focused person context", || {
+        focused_store::load_person_context(&conn, &last_id, false).expect("person context")
+    });
+    if let Some(context) = context {
+        println!(
+            "  parents={} spouses={} children={}",
+            context.parents.len(),
+            context.spouses.len(),
+            context.children.len()
+        );
+    }
+
+    let event_page = time("record page: events", || {
+        records_store::load_record_page(&conn, &record_page_request(RecordKind::Event, "", None))
+            .expect("event page")
+    });
+    println!(
+        "  total={} rows={}",
+        event_page.total,
+        event_page.rows.len()
+    );
+    let place_page = time("record page: places", || {
+        records_store::load_record_page(&conn, &record_page_request(RecordKind::Place, "", None))
+            .expect("place page")
+    });
+    println!(
+        "  total={} rows={}",
+        place_page.total,
+        place_page.rows.len()
+    );
+
+    print_memory("after large-tree UI queries");
+
+    let export_path = dir.join(format!("{stem}-stream.ged"));
+    let export_options = ExportOptions {
+        include_living: true,
+        include_private: true,
+        write_markers: false,
+        ..ExportOptions::default()
+    };
+    let export_bytes = time("export GEDCOM (streaming file)", || {
+        export_to_gedcom_file(&conn, &export_options, db_path.parent(), &export_path)
+            .expect("streaming export")
+    });
+    println!(
+        "  bytes={} ({:.1} MiB)",
+        export_bytes,
+        export_bytes as f64 / 1_048_576.0
+    );
+    let _ = fs::remove_file(&export_path);
+    print_memory("after large-tree export");
 
     let tree = time("load_family_tree", || {
         db::load_family_tree(&conn).expect("load family tree")
