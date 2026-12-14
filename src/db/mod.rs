@@ -75,7 +75,12 @@ pub fn open_connection(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
     }
     // Per-connection settings. In WAL, NORMAL drops one fsync per commit and
     // only trades away power-loss (not process-crash) durability.
-    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA cache_size = -65536;
+         PRAGMA mmap_size = 268435456;",
+    )?;
     Ok(conn)
 }
 

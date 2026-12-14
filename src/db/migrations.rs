@@ -356,6 +356,14 @@ pub(super) fn migrate_v26_to_v27(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Adds the partial vital-event and typed family-event indexes.
+pub(super) fn migrate_v27_to_v28(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute_batch(INDEXES_SQL)?;
+    tx.pragma_update(None, "user_version", 28)?;
+    tx.commit()
+}
+
 /// Copies distinct event places into `places` and links the events.
 fn migrate_places(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(
