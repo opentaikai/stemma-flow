@@ -1,12 +1,13 @@
 # Large-tree benchmarks
 
-These results are the Phase 0 baseline for the current full-in-memory load
-path. They measure today's behavior; they are not performance targets and do
-not establish a public support claim.
+These are the Phase 8 validation results for the supported large-tree
+workflows. They measure the current release build. The full in-memory path is
+retained for smaller trees, but it is no longer the path used above the
+large-tree threshold.
 
 ## Dataset
 
-The baseline uses the deterministic generator in
+The validation uses the deterministic generator in
 [`scripts/generate_large_tree.py`](../scripts/generate_large_tree.py):
 
 ```bash
@@ -38,28 +39,60 @@ comparable. Generated datasets are gitignored and must not be committed.
 RSS values come from `/proc/self/status` on Linux. Peak RSS is the process
 high-water mark, not an isolated measurement of one phase.
 
-## Baseline results
+## Large-tree mode
 
 | Measurement | Result |
 |---|---|
-| Import GEDCOM | 437 s, 1.27 GiB peak RSS, 1.63 GiB database |
-| Open, migrate and count people | 0.08 s |
-| Full in-memory load (tree, vitals, extras, facts) | 44 s total, 2.19 GiB RSS |
-| Build People rows (no relationship column) | 12.0 s, 3.70 GiB peak RSS |
-| Filter People rows | 0.46 s |
-| Sort People rows | 1.1-1.8 s |
-| Paged People, first 100 by surname | 0.11 s |
-| Paged People, next 100 | 0.10 s |
-| Paged People, filter `Smith` | 3.6 s |
-| Find Everywhere (full scan) | 86.4 s |
-| Pedigree scene, 6 generations | 5.8 s |
-| Extract descendant subtree, 6 generations | 7.2 s |
-| Export GEDCOM | 28.4 s, 291 MiB |
+| Import GEDCOM | 421.5 s, 1.34 GiB peak RSS, 2.16 GiB database |
+| Open, migrate and count people | 0.07 s |
+| Tree summary (people, families, events) | 0.12 s |
+| Indexed name search (`Smith`) | 0.03 s |
+| First paged People page (100 rows) | 0.11 s |
+| Focused pedigree, 6 generations | 0.003 s |
+| Focused descendants, 4 generations | 0.004 s |
+| Focused family neighborhood | <0.01 s |
+| On-demand person context | <0.01 s |
+| Event record page (100 rows) | 1.1 s |
+| Place record page | 0.15 s |
+| Large-tree UI queries, peak RSS | 322 MiB |
+| Streaming GEDCOM export | 26.6 s, 291 MiB output, 3.4 GiB peak RSS |
+
+The large-tree UI measurements exclude the full in-memory tree, People rows and
+All scene. Streaming export still materialises its row maps, so its peak is
+higher than the browsing path.
+
+## Full in-memory path
+
+These numbers remain useful for smaller trees and for comparison:
+
+| Measurement | Result |
+|---|---|
+| Full in-memory load (tree, vitals, extras, facts) | 17.6 s total, 2.94 GiB RSS |
+| Build People rows (no relationship column) | 6.6 s, 4.05 GiB peak RSS |
+| Paged People filter (`Smith`) | 3.0 s |
+| Find Everywhere (full scan) | 32.9 s |
+| Pedigree scene, 6 generations | 5.3 s |
+| Extract descendant subtree, 6 generations | 6.8 s |
+| In-memory string export | 26.4 s, 291 MiB |
 
 The All-tree scene is skipped above 250,000 people by the harness. The
 relationship-to-root column is also skipped above 100,000 people: a full row
 build with it was stopped after 25 minutes because ancestor walks dominate on
 this deep synthetic tree.
+
+## Budgets
+
+The measured 1.4M-person workflows meet these budgets on the test machine:
+
+- open and show the large-tree overview in under 0.5 s
+- indexed name search in under 0.2 s
+- first paged People page in under 0.5 s
+- focused graph neighborhood in under 0.5 s
+- large-tree browsing peak RSS under 1 GiB
+
+Import, export and full in-memory work are larger operations and are reported
+separately. A 16 GiB machine is comfortable for the measured large-tree
+workflows; the full All graph is not part of the supported 1.4M path.
 
 ## Caveats
 
@@ -70,27 +103,19 @@ this deep synthetic tree.
 - The numbers are from one machine and one release build.
 - The full All-tree scene and the relationship-to-root column were not
   measured at 1.4M people.
+- Export peak RSS is dominated by the existing row maps, not the output
+  buffer; streaming removed the multi-gigabyte output string but not the row
+  vectors.
 
 ## What this means
 
-The current path loads every person, vital, fact, row and scene into memory on
-the UI thread. At 1.4M people that already costs several gigabytes before the
-canvas is built, while search takes over a minute. Large-tree support needs
-paged People rows, indexed search and focused graph neighborhoods instead of a
-full in-memory tree. Phase 1 adds a search-first landing view above 50,000
-people so the full path is not entered by accident. Phase 2 adds a
-keyset-paginated People list that loads 100 rows at a time; unfiltered pages
-take about 0.1 s at 1.4M people, while a name filter scans the name columns and
-took 3.6 s. Phase 3 adds focused ancestor, family and descendant neighborhoods
-with an on-demand relative inspector, so large trees no longer need the All
-graph. Phase 4 moves large-tree search, page loads and focused neighborhoods
-onto worker connections with cancellable progress. Phase 5 replaces the
-full-scan person search with indexed name-prefix search and adds paged global
-record lists. Phase 6 streams GEDCOM export to disk and adds import/export
-progress and cancellation; large website exports require confirmation. Phase 7
-adds targeted vital/family-event indexes, larger connection caches and
-post-migration/post-import query-plan optimisation. The public "10,000+" claim
-stays unchanged until the remaining work lands.
+Large-tree mode supports import/export, indexed name search, paged People,
+paged global record lists, focused pedigree/family/descendant graphs,
+on-demand relative details and backups without loading the full tree. The full
+All graph, the relationship-to-root column and unfiltered all-person reports
+remain intended for smaller trees.
+
+See the README for the supported workflows and hardware guidance.
 
 ## Reproduction
 

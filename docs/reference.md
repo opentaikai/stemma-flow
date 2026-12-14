@@ -164,6 +164,30 @@ stored calendars before entering them in a tree field.
   and cycles so the family graph stays acyclic.
 - Traversals: `get_parents`, `get_children`, `get_spouses`, `get_ancestors`.
 
+## Large-tree mode
+
+Trees above 50,000 people open without loading the full family tree, People
+rows or All graph. The landing overview shows record counts, the configured
+root person, bookmarks and an indexed name-prefix search. Every search, page,
+neighborhood and inspector load runs on a worker connection and can be
+cancelled.
+
+- **People** uses keyset pagination with 100-row pages, a server-side name
+  filter and surname/gender/updated sorting. Relationship, notes, count and
+  fact-text columns are disabled in this mode.
+- **Records** provides paged lists for events, places, sources, repositories,
+  tasks, groups and media with server-side filters.
+- **Focused graphs** load only the selected ancestor, family or descendant
+  neighborhood and reuse the normal canvas layout and connectors. The full
+  All graph, the relationship-to-root column and tree-wide reports remain
+  available only for smaller trees.
+- **Inspector** loads parents, spouses and children on demand; editing in
+  large-tree mode is not implemented yet.
+- Import/export, backups, bookmarks and the overview are supported.
+
+The 1.4M-person validation and budgets are in
+[benchmarks.md](benchmarks.md).
+
 ## GEDCOM import and export
 
 GEDCOM 5.5.1 remains the default and reference dialect. Import detects the

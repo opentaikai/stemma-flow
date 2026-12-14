@@ -7,9 +7,11 @@
 **A local-first desktop genealogy application for large family trees.**
 
 Stemma Flow keeps each tree in a single SQLite file, using an event-centric,
-Gramps-style model tuned for 10,000+ individuals. Import GEDCOM and export
-GEDCOM 5.5.1 or 7.0, edit on an interactive graph, and produce charts, reports
-and a static website — all offline.
+Gramps-style model tuned for 10,000+ individuals, with a large-tree mode
+validated at 1.4 million people for import/export, indexed search, paged
+browsing and focused graphs. Import GEDCOM and export GEDCOM 5.5.1 or 7.0,
+edit on an interactive graph, and produce charts, reports and a static
+website — all offline.
 
 Runs on Linux (X11 and Wayland), macOS, and Windows.
 
@@ -184,7 +186,12 @@ Stemma Flow has no command-line flags. Start the binary (or use
 - Trees above 50,000 people open in large-tree mode with indexed name
   search, a paged People list, paged global record lists, focused
   pedigree/family/descendant graphs and on-demand relative details. Loads run
-  in the background and can be cancelled; editing is in development.
+  in the background and can be cancelled. This path was validated at 1.4
+  million people: browsing peaked around 322 MiB, import around 1.3 GiB and
+  streaming export around 3.4 GiB, so 16 GiB of RAM is comfortable. The full
+  All graph, relationship-to-root column and unfiltered all-person reports
+  remain intended for smaller trees. Editing in large-tree mode is in
+  development.
 - Family data stays on your machine. Online place lookups and map tiles are
   off until you enable them in **Settings**.
 
