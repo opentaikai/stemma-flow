@@ -29,6 +29,7 @@ pub mod people_page;
 pub mod places;
 pub mod privacy;
 pub mod problems;
+pub mod records;
 pub mod repositories;
 pub mod schema;
 pub mod search_replace;
