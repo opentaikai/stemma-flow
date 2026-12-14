@@ -4,7 +4,7 @@ use egui::{Context, RichText, Window};
 
 use crate::db::Person;
 use crate::gui::inspector::person_label;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 
 /// State owned by the website export dialog.
 #[derive(Debug, Clone, Default)]
@@ -13,6 +13,7 @@ pub struct WebsiteExportState {
     pub title: String,
     pub root_id: Option<String>,
     pub include_chart: bool,
+    pub confirmed_large: bool,
 }
 
 impl WebsiteExportState {
@@ -21,6 +22,7 @@ impl WebsiteExportState {
         self.title = title;
         self.root_id = root_id;
         self.include_chart = true;
+        self.confirmed_large = false;
     }
 }
 
@@ -92,6 +94,21 @@ pub fn show(
                     });
             });
             ui.checkbox(&mut state.include_chart, tr("website_export.include_chart"));
+            let large = people.len() > 50_000;
+            if large {
+                ui.label(
+                    RichText::new(tr_args(
+                        "website_export.large_warning",
+                        &[("people", people.len().to_string())],
+                    ))
+                    .color(ui.visuals().warn_fg_color)
+                    .small(),
+                );
+                ui.checkbox(
+                    &mut state.confirmed_large,
+                    tr("website_export.large_confirm"),
+                );
+            }
             ui.label(
                 RichText::new(tr("website_export.privacy_hint"))
                     .weak()
@@ -106,7 +123,7 @@ pub fn show(
                 let title = state.title.trim();
                 if ui
                     .add_enabled(
-                        !title.is_empty(),
+                        !title.is_empty() && (!large || state.confirmed_large),
                         egui::Button::new(RichText::new(tr("website_export.export")).strong()),
                     )
                     .clicked()

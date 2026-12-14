@@ -232,6 +232,7 @@ long research sessions.
 | Large-tree background loading | done | P1 | Search, People pages, focused neighborhoods and inspector context use worker connections with phase progress, cancellation and superseding requests; import/export already run as background jobs |
 | Indexed large-tree name search | done | P1 | Prefix search over indexed surname and given-name columns; FTS5 across notes, places and facts remains future work |
 | Paged global record lists | done | P1 | Events, places, sources, repositories, tasks, groups and media page by rowid with server-side filters instead of loading whole tables |
+| Streaming GEDCOM transfer | done | P1 | Export streams directly to the destination file; import/export report progress and can be cancelled; website export asks for confirmation above 50,000 people |
 | Virtualized lists and charts | planned | P1 | Avoid rendering off-screen rows and nodes |
 | Internationalisation | partial | P2 | External TOML catalogs, English/German core UI; remaining editor strings pending |
 | Accessibility and keyboard navigation | deferred | P2 | Focus order, labels, KeyTips |

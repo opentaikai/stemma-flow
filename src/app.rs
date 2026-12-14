@@ -20,7 +20,11 @@ mod reports;
 mod settings;
 mod tree_context;
 
-pub(crate) use import_export::{create_tree, perform_export, perform_import};
+pub(crate) use import_export::{
+    create_tree, perform_export_with_progress, perform_import_with_progress,
+};
+#[cfg(test)]
+pub(crate) use import_export::{perform_export, perform_import};
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -95,6 +99,13 @@ pub(crate) enum JobEvent {
         database_bytes: u64,
     },
     GeocodeProgress {
+        done: usize,
+        total: usize,
+    },
+    ImportProgress {
+        records: usize,
+    },
+    ExportProgress {
         done: usize,
         total: usize,
     },
@@ -254,15 +265,18 @@ enum Job {
     /// Stream a GEDCOM file into the already active tree.
     Import {
         source: PathBuf,
+        cancel: Arc<AtomicBool>,
     },
     /// Import a source file into a fresh target database.
     ImportNew {
         source: PathBuf,
         target: PathBuf,
+        cancel: Arc<AtomicBool>,
     },
     Export {
         options: ExportOptions,
         dest: PathBuf,
+        cancel: Arc<AtomicBool>,
     },
     Backup,
     Restore,
@@ -790,6 +804,24 @@ mod tests {
             app.take_geocode_report().is_none(),
             "the report is consumed once"
         );
+    }
+
+    #[test]
+    fn import_and_export_progress_events_do_not_finish_the_job() {
+        let mut app = StemmaApp::new();
+        app.jobs.busy = true;
+        app.apply_event(JobEvent::ImportProgress { records: 42 });
+        assert!(app.is_busy());
+        assert_eq!(app.import_progress(), Some(42));
+
+        app.apply_event(JobEvent::ExportProgress { done: 3, total: 10 });
+        assert!(app.is_busy());
+        assert_eq!(app.export_progress(), Some((3, 10)));
+
+        app.apply_event(JobEvent::Cancelled);
+        assert!(!app.is_busy());
+        assert_eq!(app.import_progress(), None);
+        assert_eq!(app.export_progress(), None);
     }
 
     #[test]

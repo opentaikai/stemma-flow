@@ -8,6 +8,7 @@ use crate::i18n::{tr, tr_args, trn_args};
 use crate::model::print_profile::ReportKind;
 use eframe::Frame;
 use egui::Color32;
+use egui::RichText;
 use egui::Ui;
 
 use super::TreeWindow;
@@ -434,16 +435,59 @@ impl TreeWindow {
     }
 
     pub(super) fn status_bar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| match self.app.status() {
+        let status = self.app.status().clone();
+        ui.horizontal(|ui| match status {
             UiStatus::Idle => {
                 ui.label(tr("status.ready"));
             }
             UiStatus::Running(job) => {
                 ui.spinner();
-                ui.label(running_text(*job));
+                ui.label(running_text(job));
+                match job {
+                    RunningJob::Importing => {
+                        if let Some(records) = self.app.import_progress() {
+                            ui.label(
+                                RichText::new(tr_args(
+                                    "running.import_progress",
+                                    &[("records", records.to_string())],
+                                ))
+                                .weak()
+                                .small(),
+                            );
+                        }
+                        if ui.button(tr("common.cancel")).clicked() {
+                            self.app.cancel_import();
+                        }
+                    }
+                    RunningJob::Exporting => {
+                        if let Some((done, total)) = self.app.export_progress() {
+                            ui.label(
+                                RichText::new(tr_args(
+                                    "running.export_progress",
+                                    &[("done", done.to_string()), ("total", total.to_string())],
+                                ))
+                                .weak()
+                                .small(),
+                            );
+                            if total > 0 {
+                                ui.add(
+                                    egui::ProgressBar::new(done as f32 / total as f32)
+                                        .desired_width(160.0),
+                                );
+                            }
+                        }
+                        if ui.button(tr("common.cancel")).clicked() {
+                            self.app.cancel_export();
+                        }
+                    }
+                    _ => {}
+                }
             }
             UiStatus::Success(message) => {
-                ui.colored_label(Color32::from_rgb(34, 197, 94), status_message_text(message));
+                ui.colored_label(
+                    Color32::from_rgb(34, 197, 94),
+                    status_message_text(&message),
+                );
             }
             UiStatus::Job(outcome) => {
                 let color = if outcome.is_error() {
@@ -451,7 +495,7 @@ impl TreeWindow {
                 } else {
                     Color32::from_rgb(34, 197, 94)
                 };
-                ui.colored_label(color, job_outcome_text(outcome));
+                ui.colored_label(color, job_outcome_text(&outcome));
             }
             UiStatus::Cancelled => {
                 ui.colored_label(Color32::from_gray(150), tr("status.cancelled"));

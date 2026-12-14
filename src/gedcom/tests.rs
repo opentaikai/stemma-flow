@@ -7,9 +7,10 @@ use rusqlite::{Connection, params};
 
 use super::import::parse_name;
 use super::{
-    ExportOptions, GedcomError, GedcomVersion, export_to_gedcom, export_to_gedcom_with_bases,
+    ExportOptions, GedcomError, GedcomVersion, export_to_gedcom,
+    export_to_gedcom_file_with_progress, export_to_gedcom_with_bases,
     export_to_gedcom_with_options, import_gedcom, import_gedcom_with_base,
-    import_gedcom_with_bases,
+    import_gedcom_with_bases, import_gedcom_with_bases_progress,
 };
 use crate::db::init_db;
 
@@ -3608,5 +3609,68 @@ fn gedcom_7_import_reads_date_phrases() -> Result<(), GedcomError> {
         )
         .map_err(GedcomError::Db)?;
     assert_eq!(date, "(spring 1850)");
+    Ok(())
+}
+
+#[test]
+fn file_export_matches_string_export_and_reports_progress() -> Result<(), GedcomError> {
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    import_gedcom(&mut conn, Cursor::new(SAMPLE))?;
+    let expected = export_to_gedcom(&conn)?;
+    let directory = tempfile::tempdir().expect("temp directory");
+    let path = directory.path().join("tree.ged");
+    let mut calls = 0;
+    let options = ExportOptions {
+        include_living: true,
+        include_private: true,
+        write_markers: false,
+        ..ExportOptions::default()
+    };
+    let bytes =
+        export_to_gedcom_file_with_progress(&conn, &options, None, &path, &mut |done, total| {
+            calls += 1;
+            assert!(done <= total);
+            true
+        })?;
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("export file"),
+        expected
+    );
+    assert_eq!(bytes as usize, expected.len());
+    assert!(calls > 0, "progress is reported");
+    Ok(())
+}
+
+#[test]
+fn file_export_cancellation_removes_the_partial_file() -> Result<(), GedcomError> {
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    import_gedcom(&mut conn, Cursor::new(SAMPLE))?;
+    let directory = tempfile::tempdir().expect("temp directory");
+    let path = directory.path().join("cancelled.ged");
+    let error = export_to_gedcom_file_with_progress(
+        &conn,
+        &ExportOptions::default(),
+        None,
+        &path,
+        &mut |_, _| false,
+    )
+    .expect_err("export is cancelled");
+    assert!(matches!(error, GedcomError::Cancelled));
+    assert!(!path.exists(), "a cancelled export leaves no partial file");
+    Ok(())
+}
+
+#[test]
+fn import_progress_cancellation_rolls_back_the_transaction() -> Result<(), GedcomError> {
+    let mut conn = setup_test_db().map_err(GedcomError::Db)?;
+    let error =
+        import_gedcom_with_bases_progress(&mut conn, Cursor::new(SAMPLE), None, None, |_| false)
+            .expect_err("import is cancelled");
+    assert!(matches!(error, GedcomError::Cancelled));
+    assert_eq!(
+        scalar_count(&conn, "SELECT COUNT(*) FROM people").map_err(GedcomError::Db)?,
+        0,
+        "a cancelled import must roll back"
+    );
     Ok(())
 }

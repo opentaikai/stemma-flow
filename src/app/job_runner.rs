@@ -28,6 +28,10 @@ pub(super) struct JobRunner {
     pub(super) geocode_progress: Option<(usize, usize)>,
     pub(super) geocode_cancel: Option<Arc<AtomicBool>>,
     pub(super) geocode_report: Option<GeocodeReport>,
+    pub(super) import_progress: Option<usize>,
+    pub(super) export_progress: Option<(usize, usize)>,
+    pub(super) import_cancel: Option<Arc<AtomicBool>>,
+    pub(super) export_cancel: Option<Arc<AtomicBool>>,
     pub(super) print_profiles: PrintProfiles,
     pub(super) report_format: ReportFormat,
 }
@@ -48,6 +52,10 @@ impl Default for JobRunner {
             geocode_progress: None,
             geocode_cancel: None,
             geocode_report: None,
+            import_progress: None,
+            export_progress: None,
+            import_cancel: None,
+            export_cancel: None,
             print_profiles: PrintProfiles::default(),
             report_format: ReportFormat::Html,
         }
