@@ -1,7 +1,6 @@
 //! Serializes the SQLite state back into GEDCOM 5.5.1 or 7.0.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -334,7 +333,13 @@ fn parse_dual_year(token: &str) -> Option<(u32, u32)> {
 }
 
 /// Writes a `DATE`/`_DATE` line in the selected dialect.
-fn write_date(out: &mut String, level: u8, tag: &str, raw: &str, version: GedcomVersion) {
+fn write_date(
+    out: &mut impl std::fmt::Write,
+    level: u8,
+    tag: &str,
+    raw: &str,
+    version: GedcomVersion,
+) {
     let Some(output) = date_output(raw, version) else {
         return;
     };
@@ -354,7 +359,7 @@ fn write_date(out: &mut String, level: u8, tag: &str, raw: &str, version: Gedcom
 
 /// Writes an association block in the selected dialect.
 fn write_association(
-    out: &mut String,
+    out: &mut impl std::fmt::Write,
     level: u8,
     xref: &str,
     relationship: &str,
@@ -372,7 +377,7 @@ fn write_association(
 }
 
 /// Writes a non-birth pedigree in the selected dialect.
-fn write_pedigree(out: &mut String, pedigree: Pedigree, version: GedcomVersion) {
+fn write_pedigree(out: &mut impl std::fmt::Write, pedigree: Pedigree, version: GedcomVersion) {
     if version.is_v7() {
         let (enum_value, phrase) = match pedigree {
             Pedigree::Birth => ("BIRTH", None),
@@ -486,7 +491,7 @@ fn non_empty(value: &str) -> Option<String> {
     }
 }
 
-fn write_name_type(out: &mut String, level: u8, raw: &str) {
+fn write_name_type(out: &mut impl std::fmt::Write, level: u8, raw: &str) {
     let (enum_value, phrase) = name_type_payload(raw);
     let _ = writeln!(out, "{level} TYPE {enum_value}");
     if let Some(phrase) = phrase {
@@ -494,7 +499,7 @@ fn write_name_type(out: &mut String, level: u8, raw: &str) {
     }
 }
 
-fn write_media_enum(out: &mut String, level: u8, tag: &str, raw: &str) {
+fn write_media_enum(out: &mut impl std::fmt::Write, level: u8, tag: &str, raw: &str) {
     let (enum_value, phrase) = media_enum_payload(raw);
     let _ = writeln!(out, "{level} {tag} {enum_value}");
     if let Some(phrase) = phrase {
@@ -537,7 +542,7 @@ fn load_notes(
 }
 
 /// Writes a level/tag line, turning embedded newlines into CONT lines.
-fn push_text(out: &mut String, level: u8, tag: &str, text: &str) {
+fn push_text(out: &mut impl std::fmt::Write, level: u8, tag: &str, text: &str) {
     let mut lines = text.split('\n');
     let Some(first) = lines.next() else {
         return;
@@ -579,7 +584,7 @@ struct EventWriter<'a, 'b> {
 }
 
 impl EventWriter<'_, '_> {
-    fn push_event(&self, out: &mut String, event: &EventRow) {
+    fn push_event(&self, out: &mut impl std::fmt::Write, event: &EventRow) {
         let tag = self
             .facts
             .tag_for(&event.event_type)
@@ -609,7 +614,7 @@ impl EventWriter<'_, '_> {
         if let Some(place) = &event.place {
             let _ = writeln!(out, "2 PLAC {place}");
             if event.latitude.is_some() || event.longitude.is_some() {
-                out.push_str("3 MAP\n");
+                let _ = writeln!(out, "3 MAP");
                 if let Some(latitude) = event.latitude {
                     let _ = writeln!(out, "4 LATI {}", format_latitude(latitude));
                 }
@@ -665,7 +670,7 @@ impl EventWriter<'_, '_> {
                     }
                 }
                 if citation.data_date.is_some() || citation.data_text.is_some() {
-                    out.push_str("3 DATA\n");
+                    let _ = writeln!(out, "3 DATA");
                     if let Some(date) = &citation.data_date {
                         if self.version.is_v7() {
                             write_date(out, 4, "DATE", date, self.version);
@@ -705,7 +710,7 @@ impl EventWriter<'_, '_> {
             }
         }
         if self.write_markers && event.private {
-            out.push_str("2 _PRIV Y\n");
+            let _ = writeln!(out, "2 _PRIV Y");
         }
     }
 }
@@ -744,21 +749,98 @@ pub fn export_to_gedcom_with_bases(
     options: &ExportOptions,
     tree_base: Option<&Path>,
 ) -> Result<String, GedcomError> {
-    let facts = crate::db::facts::load_fact_lookup(conn)?;
     let mut out = String::new();
-    out.push_str("0 HEAD\n");
+    write_gedcom(conn, options, tree_base, &mut out, &mut |_, _| true)?;
+    Ok(out)
+}
+
+/// Streams a GEDCOM export into `dest`, returning the number of bytes written.
+pub fn export_to_gedcom_file(
+    conn: &Connection,
+    options: &ExportOptions,
+    tree_base: Option<&Path>,
+    dest: &Path,
+) -> Result<u64, GedcomError> {
+    export_to_gedcom_file_with_progress(conn, options, tree_base, dest, &mut |_, _| true)
+}
+
+/// Streams a GEDCOM export while reporting visible people progress.
+pub fn export_to_gedcom_file_with_progress(
+    conn: &Connection,
+    options: &ExportOptions,
+    tree_base: Option<&Path>,
+    dest: &Path,
+    progress: &mut impl FnMut(usize, usize) -> bool,
+) -> Result<u64, GedcomError> {
+    let file = std::fs::File::create(dest)?;
+    let mut writer = IoFmtWriter {
+        inner: std::io::BufWriter::new(file),
+        error: None,
+        bytes: 0,
+    };
+    let result = write_gedcom(conn, options, tree_base, &mut writer, progress);
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(dest);
+        return Err(error);
+    }
+    writer.finish()
+}
+
+struct IoFmtWriter<W: std::io::Write> {
+    inner: W,
+    error: Option<std::io::Error>,
+    bytes: u64,
+}
+
+impl<W: std::io::Write> IoFmtWriter<W> {
+    fn finish(mut self) -> Result<u64, GedcomError> {
+        if let Some(error) = self.error.take() {
+            return Err(GedcomError::Io(error));
+        }
+        std::io::Write::flush(&mut self.inner)?;
+        Ok(self.bytes)
+    }
+}
+
+impl<W: std::io::Write> std::fmt::Write for IoFmtWriter<W> {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        if self.error.is_some() {
+            return Err(std::fmt::Error);
+        }
+        match std::io::Write::write_all(&mut self.inner, text.as_bytes()) {
+            Ok(()) => {
+                self.bytes += text.len() as u64;
+                Ok(())
+            }
+            Err(error) => {
+                self.error = Some(error);
+                Err(std::fmt::Error)
+            }
+        }
+    }
+}
+
+fn write_gedcom(
+    conn: &Connection,
+    options: &ExportOptions,
+    tree_base: Option<&Path>,
+    out: &mut impl std::fmt::Write,
+    progress: &mut impl FnMut(usize, usize) -> bool,
+) -> Result<(), GedcomError> {
+    let facts = crate::db::facts::load_fact_lookup(conn)?;
+    let _ = writeln!(out, "0 HEAD");
     if options.version.is_v7() {
-        out.push_str("1 GEDC\n");
-        out.push_str("2 VERS 7.0\n");
-        out.push_str("1 SOUR STEMMA_FLOW\n");
+        let _ = writeln!(out, "1 GEDC");
+        let _ = writeln!(out, "2 VERS 7.0");
+        let _ = writeln!(out, "1 SOUR STEMMA_FLOW");
         let _ = writeln!(out, "2 VERS {}", env!("CARGO_PKG_VERSION"));
     } else {
-        out.push_str("1 SOUR STEMMA_FLOW\n");
+        let _ = writeln!(out, "1 SOUR STEMMA_FLOW");
         let _ = writeln!(out, "2 VERS {}", env!("CARGO_PKG_VERSION"));
-        out.push_str("1 GEDC\n");
-        out.push_str("2 VERS 5.5.1\n");
-        out.push_str("2 FORM LINEAGE-LINKED\n");
-        out.push_str("1 CHAR UTF-8\n");
+        let _ = writeln!(out, "1 GEDC");
+        let _ = writeln!(out, "2 VERS 5.5.1");
+        let _ = writeln!(out, "2 FORM LINEAGE-LINKED");
+        let _ = writeln!(out, "1 CHAR UTF-8");
     }
 
     let mut people = Vec::new();
@@ -1498,28 +1580,35 @@ pub fn export_to_gedcom_with_bases(
         version: options.version,
     };
 
+    let total_people = visible_people.len();
     // Repositories and sources precede INDI/FAM so a streaming importer can
     // resolve event pointers in a single forward pass.
+    if !progress(total_people, total_people) {
+        return Err(GedcomError::Cancelled);
+    }
     for (index, repository) in repositories.iter().enumerate() {
         let _ = writeln!(out, "0 @R{}@ REPO", index + 1);
         let _ = writeln!(out, "1 NAME {}", repository.name);
         if let Some(repository_type) = &repository.repository_type {
-            push_text(&mut out, 1, "_TYPE", repository_type);
+            push_text(&mut *out, 1, "_TYPE", repository_type);
         }
         if let Some(address) = &repository.address {
-            push_text(&mut out, 1, "ADDR", address);
+            push_text(&mut *out, 1, "ADDR", address);
         }
         if let Some(email) = &repository.email {
-            push_text(&mut out, 1, "EMAIL", email);
+            push_text(&mut *out, 1, "EMAIL", email);
         }
         if let Some(web) = &repository.web {
-            push_text(&mut out, 1, "WWW", web);
+            push_text(&mut *out, 1, "WWW", web);
         }
         if let Some(note) = &repository.notes {
-            push_text(&mut out, 1, "NOTE", note);
+            push_text(&mut *out, 1, "NOTE", note);
         }
     }
 
+    if !progress(total_people, total_people) {
+        return Err(GedcomError::Cancelled);
+    }
     for (index, source) in sources.iter().enumerate() {
         let _ = writeln!(out, "0 @S{}@ SOUR", index + 1);
         let _ = writeln!(out, "1 TITL {}", source.title);
@@ -1544,9 +1633,9 @@ pub fn export_to_gedcom_with_bases(
                 if let Some(media_type) = &link.media_type {
                     if options.version.is_v7() {
                         if link.call_number.is_some() {
-                            write_media_enum(&mut out, 3, "MEDI", media_type);
+                            write_media_enum(&mut *out, 3, "MEDI", media_type);
                         } else {
-                            write_media_enum(&mut out, 2, "_MEDI", media_type);
+                            write_media_enum(&mut *out, 2, "_MEDI", media_type);
                         }
                     } else {
                         let _ = writeln!(out, "2 MEDI {media_type}");
@@ -1555,7 +1644,7 @@ pub fn export_to_gedcom_with_bases(
             }
         }
         if let Some(note) = &source.notes {
-            push_text(&mut out, 1, "NOTE", note);
+            push_text(&mut *out, 1, "NOTE", note);
         }
         if let Some(media) = media_by_source.get(source.id.as_str()) {
             for xref in media {
@@ -1570,23 +1659,26 @@ pub fn export_to_gedcom_with_bases(
         if source.data_date.is_some() || source.data_text.is_some() {
             if options.version.is_v7() {
                 if let Some(text) = &source.data_text {
-                    push_text(&mut out, 1, "TEXT", text);
+                    push_text(&mut *out, 1, "TEXT", text);
                 }
                 if let Some(date) = &source.data_date {
-                    write_date(&mut out, 1, "_DATA_DATE", date, options.version);
+                    write_date(&mut *out, 1, "_DATA_DATE", date, options.version);
                 }
             } else {
-                out.push_str("1 DATA\n");
+                let _ = writeln!(out, "1 DATA");
                 if let Some(date) = &source.data_date {
                     let _ = writeln!(out, "2 DATE {date}");
                 }
                 if let Some(text) = &source.data_text {
-                    push_text(&mut out, 2, "TEXT", text);
+                    push_text(&mut *out, 2, "TEXT", text);
                 }
             }
         }
     }
 
+    if !progress(total_people, total_people) {
+        return Err(GedcomError::Cancelled);
+    }
     for (index, media) in visible_media.iter().enumerate() {
         let _ = writeln!(out, "0 @M{}@ OBJE", index + 1);
         let _ = writeln!(
@@ -1598,18 +1690,18 @@ pub fn export_to_gedcom_with_bases(
             let media_type = media_type_for(media.format.as_deref(), &media.file_path);
             let _ = writeln!(out, "2 FORM {media_type}");
             if let Some(caption) = &media.caption {
-                push_text(&mut out, 2, "TITL", caption);
+                push_text(&mut *out, 2, "TITL", caption);
             }
         } else {
             if let Some(format) = &media.format {
                 let _ = writeln!(out, "2 FORM {format}");
             }
             if let Some(caption) = &media.caption {
-                push_text(&mut out, 1, "TITL", caption);
+                push_text(&mut *out, 1, "TITL", caption);
             }
         }
         if let Some(notes) = &media.notes {
-            push_text(&mut out, 1, "NOTE", notes);
+            push_text(&mut *out, 1, "NOTE", notes);
         }
         if let Some(tasks) = tasks_by_media.get(media.id.as_str()) {
             for xref in tasks {
@@ -1618,27 +1710,33 @@ pub fn export_to_gedcom_with_bases(
         }
     }
 
+    if !progress(total_people, total_people) {
+        return Err(GedcomError::Cancelled);
+    }
     for (index, task) in tasks.iter().enumerate() {
         let _ = writeln!(out, "0 @T{}@ _TASK", index + 1);
-        push_text(&mut out, 1, "TITL", &task.title);
+        push_text(&mut *out, 1, "TITL", &task.title);
         if let Some(description) = &task.description {
-            push_text(&mut out, 1, "NOTE", description);
+            push_text(&mut *out, 1, "NOTE", description);
         }
         let _ = writeln!(out, "1 _STATUS {}", task.status);
         if let Some(priority) = task.priority {
             let _ = writeln!(out, "1 _PRIO {priority}");
         }
         if let Some(folder) = &task.folder {
-            push_text(&mut out, 1, "_FOLDER", folder);
+            push_text(&mut *out, 1, "_FOLDER", folder);
         }
         if let Some(due) = &task.due_date {
-            push_text(&mut out, 1, "_DUE", due);
+            push_text(&mut *out, 1, "_DUE", due);
         }
         if let Some(completed) = &task.completed_at {
-            push_text(&mut out, 1, "_DONE", completed);
+            push_text(&mut *out, 1, "_DONE", completed);
         }
     }
 
+    if !progress(total_people, total_people) {
+        return Err(GedcomError::Cancelled);
+    }
     for group in &groups {
         let members = members_by_group.get(group.id.as_str());
         let had_members = group_members
@@ -1651,9 +1749,9 @@ pub fn export_to_gedcom_with_bases(
             continue;
         };
         let _ = writeln!(out, "0 {xref} _GROUP");
-        push_text(&mut out, 1, "NAME", &group.name);
+        push_text(&mut *out, 1, "NAME", &group.name);
         if let Some(description) = &group.description {
-            push_text(&mut out, 1, "NOTE", description);
+            push_text(&mut *out, 1, "NOTE", description);
         }
         if let Some(members) = members {
             for member in members {
@@ -1662,14 +1760,17 @@ pub fn export_to_gedcom_with_bases(
         }
     }
 
+    if !progress(total_people, total_people) {
+        return Err(GedcomError::Cancelled);
+    }
     for place in &places {
         let Some(xref) = place_xref.get(place.id.as_str()) else {
             continue;
         };
         let _ = writeln!(out, "0 {xref} _PLACE");
-        push_text(&mut out, 1, "NAME", &place.name);
+        push_text(&mut *out, 1, "NAME", &place.name);
         if let Some(place_type) = &place.place_type {
-            push_text(&mut out, 1, "_TYPE", place_type);
+            push_text(&mut *out, 1, "_TYPE", place_type);
         }
         if let Some(parent_id) = &place.parent_place_id
             && let Some(parent_xref) = place_xref.get(parent_id.as_str())
@@ -1678,26 +1779,26 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(date) = &place.date {
             if options.version.is_v7() {
-                write_date(&mut out, 1, "_DATE", date, options.version);
+                write_date(&mut *out, 1, "_DATE", date, options.version);
             } else {
-                push_text(&mut out, 1, "_DATE", date);
+                push_text(&mut *out, 1, "_DATE", date);
             }
         }
         if let Some(names) = place_names.get(&place.id) {
             for name in names {
-                push_text(&mut out, 1, "_ALT_NAME", &name.name);
+                push_text(&mut *out, 1, "_ALT_NAME", &name.name);
                 if let Some(name_type) = &name.name_type {
-                    push_text(&mut out, 2, "_TYPE", name_type);
+                    push_text(&mut *out, 2, "_TYPE", name_type);
                 }
                 if let Some(date) = &name.date {
                     if options.version.is_v7() {
-                        write_date(&mut out, 2, "_DATE", date, options.version);
+                        write_date(&mut *out, 2, "_DATE", date, options.version);
                     } else {
-                        push_text(&mut out, 2, "_DATE", date);
+                        push_text(&mut *out, 2, "_DATE", date);
                     }
                 }
                 if let Some(language) = &name.language {
-                    push_text(&mut out, 2, "_LANG", language);
+                    push_text(&mut *out, 2, "_LANG", language);
                 }
             }
         }
@@ -1709,7 +1810,7 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(notes) = place_notes.get(&place.id) {
             for note in notes {
-                push_text(&mut out, 1, "NOTE", note);
+                push_text(&mut *out, 1, "NOTE", note);
             }
         }
         if let Some(media) = media_by_place.get(place.id.as_str()) {
@@ -1758,7 +1859,7 @@ pub fn export_to_gedcom_with_bases(
                     .join(" ");
                 let _ = writeln!(out, "1 NAME {given_part} /{}/", name.surname);
                 if options.version.is_v7() {
-                    write_name_type(&mut out, 2, &name.name_type);
+                    write_name_type(&mut *out, 2, &name.name_type);
                 } else {
                     let _ = writeln!(out, "2 TYPE {}", name.name_type);
                 }
@@ -1787,13 +1888,13 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(notes) = person_notes.get(&person.id) {
             for note in notes {
-                push_text(&mut out, 1, "NOTE", note);
+                push_text(&mut *out, 1, "NOTE", note);
             }
         }
 
         if let Some(person_events) = events_by_person.get(person.id.as_str()) {
             for event in person_events {
-                event_writer.push_event(&mut out, event);
+                event_writer.push_event(&mut *out, event);
             }
         }
         if let Some(families) = famc_by_child.get(person.id.as_str()) {
@@ -1801,7 +1902,7 @@ pub fn export_to_gedcom_with_bases(
                 if let Some(xref) = family_xref.get(family_id) {
                     let _ = writeln!(out, "1 FAMC {xref}");
                     if pedigree != Pedigree::Birth {
-                        write_pedigree(&mut out, pedigree, options.version);
+                        write_pedigree(&mut *out, pedigree, options.version);
                     }
                 }
             }
@@ -1817,7 +1918,7 @@ pub fn export_to_gedcom_with_bases(
             for association in associations {
                 if let Some(xref) = person_xref.get(association.associate_id.as_str()) {
                     write_association(
-                        &mut out,
+                        &mut *out,
                         1,
                         xref,
                         &association.relationship,
@@ -1836,6 +1937,14 @@ pub fn export_to_gedcom_with_bases(
                 let _ = writeln!(out, "1 _TASK {xref}");
             }
         }
+        if ((index + 1) % 100 == 0 || index + 1 == total_people)
+            && !progress(index + 1, total_people)
+        {
+            return Err(GedcomError::Cancelled);
+        }
+    }
+    if !progress(total_people, total_people) {
+        return Err(GedcomError::Cancelled);
     }
 
     for (index, family) in visible_families.iter().enumerate() {
@@ -1859,7 +1968,7 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(notes) = family_notes.get(&family.id) {
             for note in notes {
-                push_text(&mut out, 1, "NOTE", note);
+                push_text(&mut *out, 1, "NOTE", note);
             }
         }
         if let Some(media) = media_by_family.get(family.id.as_str()) {
@@ -1874,11 +1983,11 @@ pub fn export_to_gedcom_with_bases(
         }
         if let Some(family_events) = events_by_family.get(family.id.as_str()) {
             for event in family_events {
-                event_writer.push_event(&mut out, event);
+                event_writer.push_event(&mut *out, event);
             }
         }
     }
 
-    out.push_str("0 TRLR\n");
-    Ok(out)
+    let _ = writeln!(out, "0 TRLR");
+    Ok(())
 }

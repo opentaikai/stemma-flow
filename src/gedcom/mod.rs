@@ -8,9 +8,13 @@ pub mod version;
 mod tests;
 
 pub use export::{
-    ExportOptions, export_to_gedcom, export_to_gedcom_with_bases, export_to_gedcom_with_options,
+    ExportOptions, export_to_gedcom, export_to_gedcom_file, export_to_gedcom_file_with_progress,
+    export_to_gedcom_with_bases, export_to_gedcom_with_options,
 };
-pub use import::{import_gedcom, import_gedcom_with_base, import_gedcom_with_bases};
+pub use import::{
+    import_gedcom, import_gedcom_with_base, import_gedcom_with_bases,
+    import_gedcom_with_bases_progress,
+};
 pub use version::GedcomVersion;
 
 use thiserror::Error;
@@ -41,4 +45,6 @@ pub enum GedcomError {
     Db(#[from] rusqlite::Error),
     #[error(transparent)]
     Store(#[from] crate::db::DbError),
+    #[error("GEDCOM transfer cancelled")]
+    Cancelled,
 }

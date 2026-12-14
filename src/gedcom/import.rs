@@ -2517,6 +2517,7 @@ struct ImportSession<'conn> {
     place_xrefs: HashMap<String, String>,
     pending_place_parents: Vec<PendingPlaceParent>,
     pending_sealing_families: Vec<PendingSealingFamily>,
+    progress: Option<Box<dyn FnMut(usize) -> bool>>,
 }
 
 struct PendingPlaceParent {
@@ -2556,7 +2557,13 @@ impl<'conn> ImportSession<'conn> {
             place_xrefs: HashMap::new(),
             pending_place_parents: Vec::new(),
             pending_sealing_families: Vec::new(),
+            progress: None,
         }
+    }
+
+    fn with_progress(mut self, progress: Box<dyn FnMut(usize) -> bool>) -> Self {
+        self.progress = Some(progress);
+        self
     }
 
     /// Runs every import phase in order, then commits.
@@ -2942,8 +2949,21 @@ impl<'conn> ImportSession<'conn> {
         tree_base: Option<&Path>,
     ) -> Result<(), GedcomError> {
         // Pass 1: stream records into the tables, recording xref -> UUID mappings.
+        let mut records = 0usize;
         while let Some(record) = reader.next_record()? {
             self.write_record(record, base_dir, tree_base)?;
+            records += 1;
+            if records.is_multiple_of(1000)
+                && let Some(progress) = self.progress.as_mut()
+                && !progress(records)
+            {
+                return Err(GedcomError::Cancelled);
+            }
+        }
+        if let Some(progress) = self.progress.as_mut()
+            && !progress(records)
+        {
+            return Err(GedcomError::Cancelled);
         }
         self.report.source_version = reader.source_version();
         self.report.warnings.extend(reader.into_warnings());
@@ -3411,10 +3431,27 @@ pub fn import_gedcom_with_bases<R: BufRead>(
     base_dir: Option<&Path>,
     tree_base: Option<&Path>,
 ) -> Result<ImportReport, GedcomError> {
+    import_gedcom_with_bases_progress(conn, reader, base_dir, tree_base, |_| true)
+}
+
+/// Imports GEDCOM while reporting record progress and accepting cancellation.
+pub fn import_gedcom_with_bases_progress<R, F>(
+    conn: &mut Connection,
+    reader: R,
+    base_dir: Option<&Path>,
+    tree_base: Option<&Path>,
+    progress: F,
+) -> Result<ImportReport, GedcomError>
+where
+    R: BufRead,
+    F: FnMut(usize) -> bool + 'static,
+{
     let facts = crate::db::facts::load_fact_lookup(conn)?;
     let reader = RecordReader::new(reader, facts);
     let tx = crate::db::write_transaction(conn)?;
-    ImportSession::new(tx).run(reader, base_dir, tree_base)
+    ImportSession::new(tx)
+        .with_progress(Box::new(progress))
+        .run(reader, base_dir, tree_base)
 }
 
 fn collect_participants(
