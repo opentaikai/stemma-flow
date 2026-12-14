@@ -205,6 +205,7 @@ CREATE INDEX IF NOT EXISTS idx_citations_source ON citations(source_id);
 CREATE INDEX IF NOT EXISTS idx_citations_event ON citations(event_id);
 CREATE INDEX IF NOT EXISTS idx_people_names ON people(surname, given_name);
 CREATE INDEX IF NOT EXISTS idx_people_names_nocase ON people(surname COLLATE NOCASE, given_name COLLATE NOCASE, id);
+CREATE INDEX IF NOT EXISTS idx_people_given_names_nocase ON people(given_name COLLATE NOCASE, surname COLLATE NOCASE, id);
 CREATE INDEX IF NOT EXISTS idx_people_gender_names ON people(gender, surname COLLATE NOCASE, given_name COLLATE NOCASE, id);
 CREATE INDEX IF NOT EXISTS idx_people_updated ON people(updated_at, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_places_name ON places(name);
