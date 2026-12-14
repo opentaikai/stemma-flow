@@ -224,8 +224,9 @@ long research sessions.
 | Feature | Status | Priority | Notes |
 |---|---|---|---|
 | Multiple tree windows | deferred | P2 | Up to four, multi-monitor |
-| Large-tree performance (10,000+ people) | partial | P1 | Cached connectors, overlap-based trunk lanes and crossing breaks, allocation-free People filter/sort with borrowed search documents, one UI-thread connection and per-person refresh without re-layout; search-first guard, indexed name search, paged People and record lists, focused graphs and background loading above 50,000 people, with editing still pending |
-| Large-tree benchmark harness | done | P1 | Deterministic 1.4M-person GEDCOM generator and ignored baseline harness for import, full load, People rows, search, scene and export; no 1.4M claim until measurements exist |
+| Large-tree mode and paged UI | done | P1 | Search-first overview, indexed name search, paged People and global record lists, focused graphs and background loading above 50,000 people; editing in large-tree mode remains pending |
+| 1.4M import/export validation | done | P1 | Validated import/export, indexed search, paged browsing and focused graphs at 1.4M people; browsing peaked around 322 MiB and streaming export around 3.4 GiB |
+| Large-tree benchmark harness | done | P1 | Deterministic 1.4M-person GEDCOM generator and ignored validation harness for import, full load, large-tree mode, People pages, search, scenes and export |
 | Large-tree safety guard (50,000+ people) | done | P1 | Cheap open validation, scale detection and a search-first landing view; the full People list, All graph and tree-wide tools stay disabled in large-tree mode |
 | SQL-backed paged People list | done | P1 | Keyset pagination, name filter, surname/gender/updated sorting, 100-row pages with previous/next controls; notes, counts and fact text stay disabled in large mode |
 | Focused large-tree graphs | done | P1 | On-demand ancestor, family and descendant subsets reuse the existing layout and connectors; the inspector loads parents, spouses and children on demand, and bookmarks load names without the full tree |
@@ -234,6 +235,7 @@ long research sessions.
 | Paged global record lists | done | P1 | Events, places, sources, repositories, tasks, groups and media page by rowid with server-side filters instead of loading whole tables |
 | Streaming GEDCOM transfer | done | P1 | Export streams directly to the destination file; import/export report progress and can be cancelled; website export asks for confirmation above 50,000 people |
 | Database tuning and indexes | done | P1 | Partial BIRTH/DEATH and typed family-event indexes, 64 MiB page cache, 256 MiB mmap, PRAGMA optimize after migrations/imports, and REINDEX/ANALYZE maintenance |
+| Full All-tree graph at 1.4M | deferred | P2 | Not practical or useful at that scale; focused pedigree, family and descendant views are the supported path |
 | Virtualized lists and charts | planned | P1 | Avoid rendering off-screen rows and nodes |
 | Internationalisation | partial | P2 | External TOML catalogs, English/German core UI; remaining editor strings pending |
 | Accessibility and keyboard navigation | deferred | P2 | Focus order, labels, KeyTips |
@@ -245,10 +247,11 @@ long research sessions.
 
 ### Large-tree baseline
 
-The Phase 0 1.4M-person baseline is recorded in
-[benchmarks.md](benchmarks.md). It shows that the current full-tree load path
-is not viable at that scale; paged People rows, indexed search and focused
-graphs remain pending, and no public 1.4M claim is made yet.
+The Phase 8 1.4M-person validation is recorded in
+[benchmarks.md](benchmarks.md). It confirms the supported large-tree
+workflows: import/export, indexed search, paged browsing and focused graphs.
+The full in-memory path remains for smaller trees, and the full All graph is
+not supported at 1.4M.
 
 ## Cross-cutting work
 
@@ -261,6 +264,10 @@ graphs remain pending, and no public 1.4M claim is made yet.
 - No network access unless a feature is explicitly enabled.
 - Performance budgets for 10,000+ person trees in layout, search and
   rendering.
+- Large-tree budgets: overview in under 0.5 s, indexed search under 0.2 s,
+  first People page under 0.5 s, focused graph under 0.5 s and browsing peak
+  RSS under 1 GiB at 1.4M people; measured values live in
+  [benchmarks.md](benchmarks.md).
 - Reproducible large-tree baselines through
   `scripts/generate_large_tree.py` and the ignored
   `tests/large_tree_benchmark.rs` harness.
