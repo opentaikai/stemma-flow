@@ -23,7 +23,8 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
   saves, backups and share bundles. No account, no cloud.
 - **GEDCOM 5.5.1 and 7.0:** tolerant import with automatic version detection,
   recoverable warnings and encoding fallbacks; deterministic 5.5.1 export
-  remains the default, with an opt-in 7.0 export profile.
+  remains the default, with an opt-in 7.0 export profile. Imports and exports
+  report progress and can be cancelled, and export streams directly to disk.
 - **Multiple parentage:** birth, adoptive, foster, step and sealing child
   links, editable in the inspector and round-tripped through GEDCOM `PEDI`.
 - **Graph-first editing:** pan and zoom the canvas, switch between All,
