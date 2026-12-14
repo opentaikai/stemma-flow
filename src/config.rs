@@ -22,12 +22,16 @@ pub enum ThemeMode {
     System,
 }
 
+/// Default interface font size in points.
+pub const DEFAULT_FONT_SIZE: f32 = 18.0;
+
 /// User preferences persisted to `stemma-flow/config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AppConfig {
     pub theme: ThemeMode,
-    /// Rendered font size in points; the baseline of 14.0 maps to zoom 1.0.
+    /// Rendered font size in points; the default is 18.0 and the baseline of
+    /// 14.0 maps to zoom 1.0.
     pub font_size: f32,
     /// Show comma-separated place names from largest to smallest in
     /// read-only displays. Stored places and GEDCOM keep the original order.
@@ -65,7 +69,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Light,
-            font_size: 14.0,
+            font_size: DEFAULT_FONT_SIZE,
             reverse_place_names: false,
             allow_online_geocoding: false,
             allow_online_map_tiles: false,
@@ -250,7 +254,7 @@ impl AppConfig {
 
     fn sanitize(&mut self) {
         if !self.font_size.is_finite() || !(10.0..=24.0).contains(&self.font_size) {
-            self.font_size = 14.0;
+            self.font_size = DEFAULT_FONT_SIZE;
         }
         if !crate::i18n::is_supported(&self.language) {
             self.language = "en".to_string();
@@ -465,17 +469,18 @@ mod tests {
     }
 
     #[test]
-    fn insane_font_sizes_reset_to_the_baseline() {
+    fn insane_font_sizes_reset_to_the_default() {
         let dir = temp_dir("sanitize");
         let path = dir.join("config.toml");
+        assert_eq!(AppConfig::default().font_size, DEFAULT_FONT_SIZE);
         fs::write(&path, "font_size = -3.0\n").expect("write");
-        assert_eq!(AppConfig::load_from(&path).font_size, 14.0);
+        assert_eq!(AppConfig::load_from(&path).font_size, DEFAULT_FONT_SIZE);
 
         fs::write(&path, "font_size = nan\n").expect("write");
-        assert_eq!(AppConfig::load_from(&path).font_size, 14.0);
+        assert_eq!(AppConfig::load_from(&path).font_size, DEFAULT_FONT_SIZE);
 
         fs::write(&path, "font_size = 900.0\n").expect("write");
-        assert_eq!(AppConfig::load_from(&path).font_size, 14.0);
+        assert_eq!(AppConfig::load_from(&path).font_size, DEFAULT_FONT_SIZE);
 
         fs::write(&path, "font_size = 20.5\n").expect("write");
         assert_eq!(AppConfig::load_from(&path).font_size, 20.5);

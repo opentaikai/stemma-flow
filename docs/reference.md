@@ -1229,8 +1229,9 @@ default is off, in which case the bundled database has `audit_logs` and
   review.
 - **Theme** — Light, Dark or System; System follows the OS dark/light
   preference through egui's `ThemePreference`.
-- **Font size** — a 10–24pt slider driving `ctx.set_zoom_factor` (14pt
-  maps to 1.0), so every tab, panel and window rescales in real time.
+- **Font size** — a 10–24pt slider driving `ctx.set_zoom_factor` (18pt
+  default; 14pt maps to 1.0), so every tab, panel and window rescales in real
+  time.
 - **Places** — **Reverse place-name order** shows comma-separated place
   components largest-first in read-only displays; editors and GEDCOM keep
   the stored order. **Allow online place lookups** opts in to OpenStreetMap
@@ -1318,7 +1319,7 @@ released, and its number input commits only on Enter or when focus moves
 away (Escape cancels) — so neither dragging nor typing makes the
 interface jump (one disk write per commit instead of one per drag frame).
 `src/config.rs` creates
-the file on first launch, resets insane font sizes to the 14pt baseline,
+the file on first launch, resets insane font sizes to the 18pt default,
 and writes atomically through a temporary file plus rename. A corrupt or
 invalid-UTF-8 file is renamed to `config.toml.corrupt-<timestamp>` before
 defaults are written, and the status bar reports the backup path; if the
