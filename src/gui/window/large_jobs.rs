@@ -13,10 +13,11 @@ use std::thread;
 
 use rusqlite::{Connection, InterruptHandle};
 
-use crate::db::find::{FindPhase, FindResults, HITS_PER_KIND, find_everywhere_with_progress};
+use crate::db::find::{FindPhase, FindResults, HITS_PER_KIND, find_people_by_name};
 use crate::db::focused::{FocusedMode, PersonContext, load_focused_tree, load_person_context};
 use crate::db::people::VitalDates;
 use crate::db::people_page::{PeoplePage, PeoplePageRequest, load_people_page};
+use crate::db::records::{RecordPage, RecordPageRequest, load_record_page};
 use crate::db::{self, DbError, FamilyTree};
 
 /// A completed result or progress update from a large-tree worker.
@@ -43,6 +44,10 @@ pub(super) enum LargeTreeResponse {
         token: u64,
         result: Box<Result<Option<PersonContext>, String>>,
     },
+    RecordsPage {
+        token: u64,
+        result: Result<RecordPage, String>,
+    },
     Cancelled {
         token: u64,
     },
@@ -56,6 +61,7 @@ impl LargeTreeResponse {
             | Self::PeoplePage { token, .. }
             | Self::FocusedTree { token, .. }
             | Self::PersonContext { token, .. }
+            | Self::RecordsPage { token, .. }
             | Self::Cancelled { token } => *token,
         }
     }
@@ -87,6 +93,7 @@ pub(in crate::gui) struct LargeTreeJobs {
     people: Option<ActiveJob>,
     focused: Option<ActiveJob>,
     context: Option<ActiveJob>,
+    records: Option<ActiveJob>,
 }
 
 impl Default for LargeTreeJobs {
@@ -100,6 +107,7 @@ impl Default for LargeTreeJobs {
             people: None,
             focused: None,
             context: None,
+            records: None,
         }
     }
 }
@@ -126,24 +134,19 @@ impl LargeTreeJobs {
         let (token, conn, cancel, interrupt) = self.next_control(path)?;
         let tx = self.tx.clone();
         let cancel_for_thread = cancel.clone();
-        let progress_cancel = cancel_for_thread.clone();
         thread::spawn(move || {
             let progress_tx = tx.clone();
-            let result = find_everywhere_with_progress(
-                &conn,
-                &query,
-                surname_first,
-                HITS_PER_KIND,
-                move |phase, done, total| {
-                    let _ = progress_tx.send(LargeTreeResponse::SearchProgress {
-                        token,
-                        phase,
-                        done,
-                        total,
-                    });
-                    !progress_cancel.load(Ordering::Relaxed)
-                },
-            );
+            let _ = progress_tx.send(LargeTreeResponse::SearchProgress {
+                token,
+                phase: FindPhase::People,
+                done: 0,
+                total: 1,
+            });
+            let result = if cancel_for_thread.load(Ordering::Relaxed) {
+                Err(DbError::Cancelled)
+            } else {
+                find_people_by_name(&conn, &query, surname_first, HITS_PER_KIND)
+            };
             let response = match result {
                 Ok(results) => LargeTreeResponse::Search {
                     token,
@@ -281,6 +284,40 @@ impl LargeTreeJobs {
         Ok(token)
     }
 
+    pub(super) fn begin_records_page(
+        &mut self,
+        path: &Path,
+        request: RecordPageRequest,
+    ) -> Result<u64, String> {
+        self.cancel_records();
+        let (token, conn, cancel, interrupt) = self.next_control(path)?;
+        let cancel_for_thread = cancel.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = load_record_page(&conn, &request).map_err(|error| error.to_string());
+            let response = match result {
+                Ok(page) => LargeTreeResponse::RecordsPage {
+                    token,
+                    result: Ok(page),
+                },
+                Err(_) if cancel_for_thread.load(Ordering::Relaxed) => {
+                    LargeTreeResponse::Cancelled { token }
+                }
+                Err(error) => LargeTreeResponse::RecordsPage {
+                    token,
+                    result: Err(error),
+                },
+            };
+            let _ = tx.send(response);
+        });
+        self.records = Some(ActiveJob {
+            token,
+            cancel,
+            interrupt,
+        });
+        Ok(token)
+    }
+
     pub(super) fn poll(&mut self) -> Vec<LargeTreeResponse> {
         let mut responses = Vec::new();
         loop {
@@ -311,6 +348,9 @@ impl LargeTreeJobs {
         if self.context.as_ref().is_some_and(|job| job.token == token) {
             self.context = None;
         }
+        if self.records.as_ref().is_some_and(|job| job.token == token) {
+            self.records = None;
+        }
     }
 
     pub(super) fn cancel_search(&mut self) {
@@ -337,10 +377,17 @@ impl LargeTreeJobs {
         }
     }
 
+    pub(super) fn cancel_records(&mut self) {
+        if let Some(job) = self.records.take() {
+            job.cancel();
+        }
+    }
+
     pub(super) fn cancel_all(&mut self) {
         self.cancel_search();
         self.cancel_people();
         self.cancel_focused();
         self.cancel_context();
+        self.cancel_records();
     }
 }

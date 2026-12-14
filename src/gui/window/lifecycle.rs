@@ -393,6 +393,8 @@ impl TreeWindow {
             state.search_progress = None;
             state.people.token = None;
             state.people.loading = false;
+            state.records.token = None;
+            state.records.loading = false;
             if let Some(graph) = state.graph.as_mut() {
                 graph.tree_token = None;
                 graph.context_token = None;
@@ -425,6 +427,7 @@ impl TreeWindow {
                 state.root_person_id = root_person_id;
                 state.bookmarks = bookmarks;
                 state.people.dirty = true;
+                state.records.dirty = true;
                 if let Some(graph) = state.graph.as_mut() {
                     graph.dirty = true;
                     graph.context_dirty = true;
