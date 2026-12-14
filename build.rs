@@ -12,8 +12,10 @@ fn main() {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "toml")
+            path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "toml")
         })
         .collect();
     files.sort();

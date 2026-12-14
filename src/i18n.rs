@@ -322,31 +322,173 @@ pub(crate) mod tests {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let english = catalogs().get("en").expect("English");
-        let german = catalogs().get("de").expect("German");
-        let mut en_keys: Vec<_> = english.strings.keys().collect();
-        let mut de_keys: Vec<_> = german.strings.keys().collect();
-        en_keys.sort();
-        de_keys.sort();
-        assert_eq!(en_keys, de_keys, "locale key sets differ");
-        for key in english.strings.keys() {
+        for (code, catalog) in catalogs() {
+            if *code == "en" {
+                continue;
+            }
+            assert_catalog_matches(english, catalog, code);
+        }
+    }
+
+    fn assert_catalog_matches(english: &Catalog, catalog: &Catalog, code: &str) {
+        for (key, source) in &english.strings {
+            if let Some(category) = plural_category_of(key)
+                && !required_plural_categories(code).contains(&category)
+            {
+                continue;
+            }
+            let translated = catalog
+                .strings
+                .get(key)
+                .unwrap_or_else(|| panic!("missing {code} key {key}"));
             assert!(
-                !german
-                    .strings
-                    .get(key)
-                    .expect("German key")
-                    .trim()
-                    .is_empty(),
-                "empty German translation for {key}"
+                !translated.trim().is_empty(),
+                "empty {code} translation for {key}"
             );
-            let mut en_placeholders = placeholders(english.strings.get(key).expect("English"));
-            let mut de_placeholders = placeholders(german.strings.get(key).expect("German"));
-            en_placeholders.sort();
-            de_placeholders.sort();
+            let mut source_placeholders = placeholders(source);
+            let mut translated_placeholders = placeholders(translated);
+            source_placeholders.sort();
+            translated_placeholders.sort();
             assert_eq!(
-                en_placeholders, de_placeholders,
-                "placeholder mismatch for {key}"
+                source_placeholders, translated_placeholders,
+                "placeholder mismatch for {code}.{key}"
             );
         }
+        for key in catalog.strings.keys() {
+            if english.strings.contains_key(key) {
+                continue;
+            }
+            let base = key
+                .strip_suffix("_few")
+                .or_else(|| key.strip_suffix("_many"))
+                .unwrap_or_else(|| panic!("unexpected {code} key {key}"));
+            assert!(
+                english.strings.contains_key(&format!("{base}_one"))
+                    || english.strings.contains_key(&format!("{base}_other")),
+                "unexpected plural key {code}.{key}"
+            );
+        }
+        let mut plural_bases = Vec::new();
+        for key in english.strings.keys() {
+            if let Some(base) = key
+                .strip_suffix("_one")
+                .or_else(|| key.strip_suffix("_other"))
+            {
+                plural_bases.push(base);
+            }
+        }
+        plural_bases.sort_unstable();
+        plural_bases.dedup();
+        for base in plural_bases {
+            for category in required_plural_categories(code) {
+                assert!(
+                    catalog.strings.contains_key(&format!("{base}_{category}")),
+                    "missing {code} plural form {base}_{category}"
+                );
+            }
+        }
+    }
+
+    fn required_plural_categories(code: &str) -> &'static [&'static str] {
+        match code {
+            "ru" => &["one", "few", "many", "other"],
+            "it" => &["one", "many", "other"],
+            "zh-Hans" => &["other"],
+            _ => &["one", "other"],
+        }
+    }
+
+    fn plural_category_of(key: &str) -> Option<&'static str> {
+        ["one", "few", "many", "other"]
+            .into_iter()
+            .find(|category| key.ends_with(&format!("_{category}")))
+    }
+
+    #[test]
+    fn locale_metadata_matches_embedded_codes() {
+        for (code, text) in EMBEDDED_LOCALES {
+            let value: toml::Value = toml::from_str(text).expect("locale TOML");
+            let language = value
+                .get("language")
+                .and_then(toml::Value::as_table)
+                .expect("language table");
+            assert_eq!(
+                language.get("code").and_then(toml::Value::as_str),
+                Some(*code),
+                "language.code must match the filename"
+            );
+            assert!(
+                language
+                    .get("name")
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|name| !name.trim().is_empty()),
+                "language.name must be present"
+            );
+        }
+    }
+
+    #[test]
+    fn plural_categories_follow_locale_rules() {
+        for count in [0, 1, 2, 5, 21, 22, 25, 1_000_000] {
+            assert_eq!(
+                plural_category("es", count),
+                if count == 1 { "one" } else { "other" }
+            );
+            assert_eq!(
+                plural_category("fr", count),
+                if count <= 1 { "one" } else { "other" }
+            );
+            let italian = if count == 1 {
+                "one"
+            } else if count != 0 && count % 1_000_000 == 0 {
+                "many"
+            } else {
+                "other"
+            };
+            assert_eq!(plural_category("it", count), italian);
+            let russian = if count % 10 == 1 && count % 100 != 11 {
+                "one"
+            } else if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) {
+                "few"
+            } else {
+                "many"
+            };
+            assert_eq!(plural_category("ru", count), russian);
+            assert_eq!(plural_category("zh-Hans", count), "other");
+        }
+    }
+
+    #[test]
+    fn localized_plurals_use_locale_forms() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let cases = [
+            ("es", 1, "1 enlace"),
+            ("es", 2, "2 enlaces"),
+            ("fr", 0, "0 lien"),
+            ("fr", 1, "1 lien"),
+            ("fr", 2, "2 liens"),
+            ("it", 1, "1 collegamento"),
+            ("it", 2, "2 collegamenti"),
+            ("ru", 1, "1 ссылка"),
+            ("ru", 2, "2 ссылки"),
+            ("ru", 5, "5 ссылок"),
+            ("ru", 21, "21 ссылка"),
+            ("ru", 22, "22 ссылки"),
+            ("ru", 25, "25 ссылок"),
+            ("ru", 1_000_000, "1000000 ссылок"),
+            ("zh-Hans", 1, "1 个链接"),
+            ("zh-Hans", 2, "2 个链接"),
+        ];
+        for (code, count, expected) in cases {
+            assert_eq!(
+                with_language(code, || trn("media.links", count)),
+                expected,
+                "plural mismatch for {code} at {count}"
+            );
+        }
+        assert_eq!(trn("media.links", 1), "1 link");
     }
 
     #[test]
@@ -477,8 +619,12 @@ pub(crate) mod tests {
     #[test]
     fn language_metadata_is_available() {
         let languages = available_languages();
-        assert!(languages.iter().any(|language| language.code == "en"));
-        assert!(languages.iter().any(|language| language.code == "de"));
+        for (code, _) in EMBEDDED_LOCALES {
+            assert!(
+                languages.iter().any(|language| language.code == *code),
+                "missing language metadata for {code}"
+            );
+        }
     }
 
     #[test]
