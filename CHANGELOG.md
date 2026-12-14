@@ -1,3 +1,125 @@
+## [0.5.0] - 2026-12-14
+
+### Bug Fixes
+
+- *(config)* Back up corrupt config before restoring defaults
+- *(config)* Surface configuration warnings in the status bar
+- *(i18n)* Repair missing date calculator labels
+- *(gedcom)* Reject three-digit dual years
+- *(gedcom)* Scope source continuations to their field
+- *(gui)* Migrate to egui 0.38
+- *(config)* Increase default font size to 18pt
+
+### Documentation
+
+- Describe corrupt-config recovery
+- Describe multi-calendar support
+- Describe image metadata editing
+- Describe EXIF orientation and cleanup
+- Describe tree-local media copies
+- Describe citation dates
+- Describe repository contact fields
+- Describe event comparison
+- Describe semantic database repair
+- Describe LDS ordinances
+- Describe the events category view
+- Describe GEDCOM 7.0 support
+- Describe report output formats
+- Credit Material Symbols icons
+- Document Unicode font fallback
+- Document large-tree benchmark workflow
+- *(roadmap)* Record 1.4M benchmark baseline
+- Move large-tree benchmark results to dedicated page
+- Document the large-tree safety guard
+- Document the paged People list
+- Document focused large-tree graphs
+- Document large-tree background loading
+- Document indexed search and record lists
+- Document streaming transfer and large website warning
+- Document database tuning
+- *(benchmarks)* Record 1.4M large-tree validation
+- Update the large-tree support claim
+- Document supported locales and font guidance
+
+### Features
+
+- *(calendar)* Add multi-calendar conversion engine
+- *(date)* Parse and preserve GEDCOM calendar escapes
+- *(gui)* Add multi-calendar conversion and picker
+- *(media)* View and edit image EXIF metadata
+- *(media)* Apply EXIF orientation to thumbnails
+- *(media)* Remove GPS and all EXIF metadata
+- *(media)* Add tree-local media copy helper
+- *(media)* Choose link or copy when saving media
+- *(citations)* Add citation date field
+- *(repositories)* Add contact fields
+- *(gedcom)* Round-trip repository contacts
+- *(events)* Load all events for one person
+- *(events)* Compare two people's events
+- *(db)* Add semantic database check and repair
+- *(gui)* Add semantic check and repair workflow
+- *(lds)* Model ordinance details
+- *(gedcom)* Round-trip LDS ordinance details
+- *(gui)* Add LDS ordinance editor
+- *(events)* Load the global event list
+- *(gui)* Add the events category view
+- *(gedcom)* Import GEDCOM 7.0
+- *(gedcom)* Export GEDCOM 7.0
+- *(gui)* Choose the GEDCOM export version
+- *(report)* Add document writers for report output
+- *(report)* Dispatch report output by file format
+- *(gui)* Choose the report output format
+- *(gui)* Use Material Symbols for toolbar icons
+- *(gui)* Enable system font fallback
+- *(db)* Validate trees and measure scale without loading rows
+- *(gui)* Open large trees in search-first mode
+- *(db)* Add keyset-paginated People queries
+- *(gui)* Add SQL-backed paged People tab
+- *(db)* Load focused neighborhoods and relative context
+- *(gui)* Add large-tree focused graph and inspector
+- *(db)* Report progress and cancellation in Find Everywhere
+- *(gui)* Run large-tree queries in the background
+- *(db)* Index large-tree name search
+- *(db)* Add paged global record lists
+- *(gui)* Browse records and search names in large trees
+- *(gedcom)* Stream exports and report transfer progress
+- *(app)* Show import/export progress and allow cancellation
+- *(gui)* Confirm large website exports
+- *(db)* Add vital-event indexes and connection tuning
+- *(i18n)* Support locale plural categories
+- *(i18n)* Add Spanish locale
+- *(i18n)* Add French locale
+- *(i18n)* Add Italian locale
+- *(i18n)* Add Russian locale
+- *(i18n)* Add Simplified Chinese locale
+
+### Miscellaneous Tasks
+
+- *(i18n)* Add translation status tooling
+
+### Performance
+
+- *(db)* Reuse participant buffers in fact loading
+- *(db)* Refresh query plans after imports
+
+### Refactor
+
+- *(reports)* Share the HTML escaper
+- *(backup)* Format timestamps with chrono
+- *(app)* Mark scene changes in event writes
+- *(db)* Normalize person details in place
+- *(gedcom)* Bundle event export lookups
+- *(gedcom)* Move event import helpers onto the session
+- *(gui)* Extract modal dispatch from ui
+
+### Testing
+
+- *(scripts)* Add deterministic large-tree GEDCOM generator
+- *(bench)* Add large-tree baseline harness
+- *(bench)* Bound relationship row build at large scale
+- *(bench)* Measure large-tree People pages
+- *(bench)* Validate large-tree mode at 1.4M
+- *(i18n)* Validate every locale catalog
 ## [0.4.0] - 2026-12-09
 
 ### Bug Fixes
@@ -20,6 +142,10 @@
 - *(places)* Edit hierarchy, types, dates and alternate names
 - *(gedcom)* Round-trip hierarchical place metadata
 - *(places)* Preserve hierarchy through cleanup and search
+
+### Miscellaneous Tasks
+
+- Release stemma-flow version 0.4.0
 
 ### Performance
 
