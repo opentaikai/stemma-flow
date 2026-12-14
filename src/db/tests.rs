@@ -43,12 +43,14 @@ const TABLES: [&str; 31] = [
     "person_drafts",
     "place_names",
 ];
-const INDEXES: [&str; 55] = [
+const INDEXES: [&str; 57] = [
     "idx_families_husband",
     "idx_families_wife",
     "idx_family_children_child",
     "idx_events_person",
+    "idx_events_person_vital",
     "idx_events_family",
+    "idx_events_family_type",
     "idx_events_place",
     "idx_citations_source",
     "idx_citations_event",
@@ -206,6 +208,22 @@ fn test_schema_initialization() -> rusqlite::Result<()> {
             "re-running init_db must not duplicate {table}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn open_connection_tunes_cache_and_mmap() -> rusqlite::Result<()> {
+    let path =
+        std::env::temp_dir().join(format!("stemma-flow-pragmas-{}.db", uuid::Uuid::new_v4()));
+    let conn = open_connection(&path)?;
+    let cache: i64 = conn.query_row("PRAGMA cache_size", [], |row| row.get(0))?;
+    assert_eq!(cache, -65536, "connections use a 64 MiB page cache");
+    let mmap: i64 = conn.query_row("PRAGMA mmap_size", [], |row| row.get(0))?;
+    assert!(mmap >= 0, "mmap_size must be accepted");
+    drop(conn);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
     Ok(())
 }
 
@@ -726,6 +744,20 @@ fn writers_wait_for_a_concurrent_lock() -> rusqlite::Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
     }
+    Ok(())
+}
+
+#[test]
+fn v28_migration_adds_the_vital_event_indexes() -> rusqlite::Result<()> {
+    let conn = setup_test_db()?;
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS idx_events_person_vital;
+         DROP INDEX IF EXISTS idx_events_family_type;
+         PRAGMA user_version = 27;",
+    )?;
+    init_db(&conn)?;
+    assert_eq!(index_count(&conn, "idx_events_person_vital")?, 1);
+    assert_eq!(index_count(&conn, "idx_events_family_type")?, 1);
     Ok(())
 }
 

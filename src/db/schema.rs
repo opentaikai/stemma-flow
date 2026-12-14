@@ -8,7 +8,7 @@
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Current schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 27;
+pub const SCHEMA_VERSION: i64 = 28;
 
 /// Tables shared by fresh databases and migrations.
 pub(super) const CORE_TABLES_SQL: &str = r#"
@@ -199,7 +199,9 @@ CREATE INDEX IF NOT EXISTS idx_families_husband ON families(husband_id);
 CREATE INDEX IF NOT EXISTS idx_families_wife ON families(wife_id);
 CREATE INDEX IF NOT EXISTS idx_family_children_child ON family_children(child_id);
 CREATE INDEX IF NOT EXISTS idx_events_person ON events(person_id);
+CREATE INDEX IF NOT EXISTS idx_events_person_vital ON events(person_id, event_type) WHERE event_type IN ('BIRTH', 'DEATH');
 CREATE INDEX IF NOT EXISTS idx_events_family ON events(family_id);
+CREATE INDEX IF NOT EXISTS idx_events_family_type ON events(family_id, event_type);
 CREATE INDEX IF NOT EXISTS idx_events_place ON events(place_id);
 CREATE INDEX IF NOT EXISTS idx_citations_source ON citations(source_id);
 CREATE INDEX IF NOT EXISTS idx_citations_event ON citations(event_id);
@@ -621,7 +623,9 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v23_to_v24(conn)?;
         super::migrations::migrate_v24_to_v25(conn)?;
         super::migrations::migrate_v25_to_v26(conn)?;
-        return super::migrations::migrate_v26_to_v27(conn);
+        super::migrations::migrate_v26_to_v27(conn)?;
+        super::migrations::migrate_v27_to_v28(conn)?;
+        return optimize(conn);
     }
     if version < SCHEMA_VERSION {
         if version < 2 {
@@ -681,9 +685,15 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         super::migrations::migrate_v23_to_v24(conn)?;
         super::migrations::migrate_v24_to_v25(conn)?;
         super::migrations::migrate_v25_to_v26(conn)?;
-        return super::migrations::migrate_v26_to_v27(conn);
+        super::migrations::migrate_v26_to_v27(conn)?;
+        super::migrations::migrate_v27_to_v28(conn)?;
+        return optimize(conn);
     }
     ensure_v16(conn)
+}
+
+fn optimize(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA optimize;")
 }
 
 fn create_v2(conn: &Connection) -> rusqlite::Result<()> {

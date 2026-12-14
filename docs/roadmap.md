@@ -233,6 +233,7 @@ long research sessions.
 | Indexed large-tree name search | done | P1 | Prefix search over indexed surname and given-name columns; FTS5 across notes, places and facts remains future work |
 | Paged global record lists | done | P1 | Events, places, sources, repositories, tasks, groups and media page by rowid with server-side filters instead of loading whole tables |
 | Streaming GEDCOM transfer | done | P1 | Export streams directly to the destination file; import/export report progress and can be cancelled; website export asks for confirmation above 50,000 people |
+| Database tuning and indexes | done | P1 | Partial BIRTH/DEATH and typed family-event indexes, 64 MiB page cache, 256 MiB mmap, PRAGMA optimize after migrations/imports, and REINDEX/ANALYZE maintenance |
 | Virtualized lists and charts | planned | P1 | Avoid rendering off-screen rows and nodes |
 | Internationalisation | partial | P2 | External TOML catalogs, English/German core UI; remaining editor strings pending |
 | Accessibility and keyboard navigation | deferred | P2 | Focus order, labels, KeyTips |

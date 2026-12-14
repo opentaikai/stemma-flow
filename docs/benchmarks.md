@@ -87,8 +87,10 @@ graph. Phase 4 moves large-tree search, page loads and focused neighborhoods
 onto worker connections with cancellable progress. Phase 5 replaces the
 full-scan person search with indexed name-prefix search and adds paged global
 record lists. Phase 6 streams GEDCOM export to disk and adds import/export
-progress and cancellation; large website exports require confirmation. The
-public "10,000+" claim stays unchanged until the remaining work lands.
+progress and cancellation; large website exports require confirmation. Phase 7
+adds targeted vital/family-event indexes, larger connection caches and
+post-migration/post-import query-plan optimisation. The public "10,000+" claim
+stays unchanged until the remaining work lands.
 
 ## Reproduction
 
