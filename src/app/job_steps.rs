@@ -22,24 +22,45 @@ use crate::report::audit::{self as audit_report, AuditReport};
 use crate::report::website::WebsiteReport;
 
 use super::report_jobs::ReportPayload;
-use super::{JobEvent, perform_export, perform_import};
+use super::{JobEvent, perform_export_with_progress, perform_import_with_progress};
+use crate::error::AppError;
 
-pub(super) fn run_import(db_path: Option<PathBuf>, source: PathBuf) -> JobEvent {
+pub(super) fn run_import(
+    db_path: Option<PathBuf>,
+    source: PathBuf,
+    cancel: Arc<AtomicBool>,
+    tx: &Sender<JobEvent>,
+) -> JobEvent {
     let Some(db_path) = db_path else {
         return JobEvent::Failed("No tree is open".to_string());
     };
-    match perform_import(&db_path, &source) {
+    let progress_tx = tx.clone();
+    match perform_import_with_progress(&db_path, &source, move |records| {
+        let _ = progress_tx.send(JobEvent::ImportProgress { records });
+        !cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }) {
         Ok(report) => JobEvent::Imported(report),
+        Err(AppError::Cancelled) => JobEvent::Cancelled,
         Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
 
-pub(super) fn run_import_new(source: PathBuf, target: PathBuf) -> JobEvent {
-    match perform_import(&target, &source) {
+pub(super) fn run_import_new(
+    source: PathBuf,
+    target: PathBuf,
+    cancel: Arc<AtomicBool>,
+    tx: &Sender<JobEvent>,
+) -> JobEvent {
+    let progress_tx = tx.clone();
+    match perform_import_with_progress(&target, &source, move |records| {
+        let _ = progress_tx.send(JobEvent::ImportProgress { records });
+        !cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }) {
         Ok(report) => JobEvent::TreeReady {
             report,
             path: target,
         },
+        Err(AppError::Cancelled) => JobEvent::Cancelled,
         Err(error) => JobEvent::Failed(error.to_string()),
     }
 }
@@ -48,12 +69,19 @@ pub(super) fn run_export(
     db_path: Option<PathBuf>,
     options: ExportOptions,
     dest: PathBuf,
+    cancel: Arc<AtomicBool>,
+    tx: &Sender<JobEvent>,
 ) -> JobEvent {
     let Some(db_path) = db_path else {
         return JobEvent::Failed("No tree is open".to_string());
     };
-    match perform_export(&db_path, &dest, &options) {
+    let progress_tx = tx.clone();
+    match perform_export_with_progress(&db_path, &dest, &options, move |done, total| {
+        let _ = progress_tx.send(JobEvent::ExportProgress { done, total });
+        !cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }) {
         Ok(bytes) => JobEvent::Exported { bytes, path: dest },
+        Err(AppError::Cancelled) => JobEvent::Cancelled,
         Err(error) => JobEvent::Failed(error.to_string()),
     }
 }

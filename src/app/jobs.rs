@@ -21,17 +21,33 @@ use crate::error::AppError;
 impl StemmaApp {
     /// Streams `source` into the active tree on a worker thread.
     pub(crate) fn begin_import(&mut self, source: PathBuf) {
-        if self.tree.active_db.is_none() {
+        if self.tree.active_db.is_none() || self.jobs.busy {
             return;
         }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.jobs.import_cancel = Some(cancel.clone());
+        self.jobs.import_progress = None;
         self.jobs
-            .begin(Job::Import { source }, self.tree.active_db.clone());
+            .begin(Job::Import { source, cancel }, self.tree.active_db.clone());
     }
 
     /// Imports `source` into a brand-new `target` database on a worker thread;
     /// the resulting tree becomes active.
     pub(crate) fn begin_import_new(&mut self, source: PathBuf, target: PathBuf) {
-        self.jobs.begin(Job::ImportNew { source, target }, None);
+        if self.jobs.busy {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.jobs.import_cancel = Some(cancel.clone());
+        self.jobs.import_progress = None;
+        self.jobs.begin(
+            Job::ImportNew {
+                source,
+                target,
+                cancel,
+            },
+            None,
+        );
     }
 
     /// Runs a database maintenance operation on a worker thread.
@@ -192,11 +208,44 @@ impl StemmaApp {
 
     /// Writes the active database as GEDCOM to `dest` on a worker thread.
     pub(crate) fn begin_export_with_options(&mut self, options: ExportOptions, dest: PathBuf) {
-        if self.tree.active_db.is_none() {
+        if self.tree.active_db.is_none() || self.jobs.busy {
             return;
         }
-        self.jobs
-            .begin(Job::Export { options, dest }, self.tree.active_db.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.jobs.export_cancel = Some(cancel.clone());
+        self.jobs.export_progress = None;
+        self.jobs.begin(
+            Job::Export {
+                options,
+                dest,
+                cancel,
+            },
+            self.tree.active_db.clone(),
+        );
+    }
+
+    /// Requests cancellation of the running GEDCOM import.
+    pub(crate) fn cancel_import(&mut self) {
+        if let Some(cancel) = &self.jobs.import_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Requests cancellation of the running GEDCOM export.
+    pub(crate) fn cancel_export(&mut self) {
+        if let Some(cancel) = &self.jobs.export_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Records processed by the running import.
+    pub(crate) fn import_progress(&self) -> Option<usize> {
+        self.jobs.import_progress
+    }
+
+    /// Visible people processed by the running export.
+    pub(crate) fn export_progress(&self) -> Option<(usize, usize)> {
+        self.jobs.export_progress
     }
 
     /// Applies every job event that arrived since the last frame.
@@ -209,6 +258,14 @@ impl StemmaApp {
         let mut applied = false;
         loop {
             match rx.try_recv() {
+                Ok(JobEvent::ImportProgress { records }) => {
+                    self.jobs.import_progress = Some(records);
+                    applied = true;
+                }
+                Ok(JobEvent::ExportProgress { done, total }) => {
+                    self.jobs.export_progress = Some((done, total));
+                    applied = true;
+                }
                 Ok(event) => {
                     self.apply_event(event);
                     applied = true;
@@ -232,13 +289,28 @@ impl StemmaApp {
 
     /// Applies a single job event to the presentation state.
     pub(crate) fn apply_event(&mut self, event: JobEvent) {
-        if let JobEvent::GeocodeProgress { done, total } = event {
-            self.jobs.geocode_progress = Some((done, total));
-            return;
+        match event {
+            JobEvent::GeocodeProgress { done, total } => {
+                self.jobs.geocode_progress = Some((done, total));
+                return;
+            }
+            JobEvent::ImportProgress { records } => {
+                self.jobs.import_progress = Some(records);
+                return;
+            }
+            JobEvent::ExportProgress { done, total } => {
+                self.jobs.export_progress = Some((done, total));
+                return;
+            }
+            _ => {}
         }
         let was_maintenance = self.jobs.maintenance;
         let was_geocoding = self.jobs.geocode_cancel.is_some();
         let was_semantic = self.jobs.semantic;
+        self.jobs.import_progress = None;
+        self.jobs.export_progress = None;
+        self.jobs.import_cancel = None;
+        self.jobs.export_cancel = None;
         self.jobs.busy = false;
         self.jobs.maintenance = false;
         self.jobs.semantic = false;
@@ -353,6 +425,7 @@ impl StemmaApp {
                 }
                 UiStatus::Error(message)
             }
+            JobEvent::ImportProgress { .. } | JobEvent::ExportProgress { .. } => UiStatus::Idle,
         };
     }
 
@@ -482,9 +555,17 @@ impl Job {
         report_format: ReportFormat,
     ) -> JobEvent {
         match self {
-            Job::Import { source } => job_steps::run_import(db_path, source),
-            Job::ImportNew { source, target } => job_steps::run_import_new(source, target),
-            Job::Export { options, dest } => job_steps::run_export(db_path, options, dest),
+            Job::Import { source, cancel } => job_steps::run_import(db_path, source, cancel, tx),
+            Job::ImportNew {
+                source,
+                target,
+                cancel,
+            } => job_steps::run_import_new(source, target, cancel, tx),
+            Job::Export {
+                options,
+                dest,
+                cancel,
+            } => job_steps::run_export(db_path, options, dest, cancel, tx),
             Job::Backup => job_steps::run_backup(db_path),
             Job::Restore => job_steps::run_restore(),
             Job::Report { payload } => job_steps::run_report(payload, db_path, report_format),

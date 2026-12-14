@@ -26,6 +26,9 @@ pub enum AppError {
     #[error("Another operation is running")]
     JobBusy,
 
+    #[error("Operation cancelled")]
+    Cancelled,
+
     #[error("{0}")]
     Validation(String),
 
