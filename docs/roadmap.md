@@ -48,7 +48,7 @@ Priority:
 | Date validation and canonical GEDCOM dates | done | P0 | GEDCOM, ISO and calendar-escape input |
 | First-or-last-name requirement on manual saves | done | P0 | Drafts may exist until named |
 | Theme and font scaling settings | done | P2 | Persisted config |
-| Localized interface (English/German) | partial | P2 | Core editors, status messages and dialogs localized; report jobs use the UI language; blocking GUI localization audit in CI; generated report labels still pending |
+| Localized interface | partial | P2 | English/German shipped; Spanish/French/Italian/Russian/Simplified Chinese shipped as machine translations pending native review; report jobs use the UI language; generated report labels still pending |
 | Background import and export jobs | done | P1 | UI stays responsive |
 | Sources and citations | partial | P0 | Source and citation editors, reusable citations and source merge |
 | Facts and events | partial | P0 | Read-only facts with witness editing; generic editor pending |
@@ -237,7 +237,7 @@ long research sessions.
 | Database tuning and indexes | done | P1 | Partial BIRTH/DEATH and typed family-event indexes, 64 MiB page cache, 256 MiB mmap, PRAGMA optimize after migrations/imports, and REINDEX/ANALYZE maintenance |
 | Full All-tree graph at 1.4M | deferred | P2 | Not practical or useful at that scale; focused pedigree, family and descendant views are the supported path |
 | Virtualized lists and charts | planned | P1 | Avoid rendering off-screen rows and nodes |
-| Internationalisation | partial | P2 | External TOML catalogs, English/German core UI; remaining editor strings pending |
+| Internationalisation | partial | P2 | External TOML catalogs; 7 locales shipped, 5 pending native review, remaining editor strings pending |
 | Accessibility and keyboard navigation | deferred | P2 | Focus order, labels, KeyTips |
 | High-contrast themes and text scaling | partial | P2 | Font scaling exists, themes extend |
 | Unicode system-font fallback | done | P1 | CJK, Arabic, Hebrew, emoji and other scripts when the OS provides fonts |

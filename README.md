@@ -49,7 +49,10 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
 - **Privacy controls:** living and private people can be filtered from
   reports and exports; audit history stays out of GEDCOM and website exports
   and is opt-in for share bundles.
-- **English and German interface:** switch languages at runtime in Settings.
+- **Seven interface languages:** English, Deutsch, Español, Français, Italiano,
+  Русский and 简体中文; switch languages at runtime in Settings. The Spanish,
+  French, Italian, Russian and Simplified Chinese catalogs are machine
+  translated and await native-speaker review.
 - **Unicode text:** CJK, Arabic, Hebrew and emoji display through the
   operating system's installed fonts.
 
@@ -348,6 +351,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 python3 scripts/i18n_audit.py --strict
+python3 scripts/i18n_status.py --strict
 ```
 
 See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the full workflow,

@@ -4,7 +4,7 @@ use egui::{Context, ThemePreference};
 
 use crate::config::AppConfig;
 
-/// The font size that maps to zoom 1.0; matches `AppConfig::default()`.
+/// The font size that maps to zoom 1.0.
 pub const BASELINE_FONT_SIZE: f32 = 14.0;
 
 /// UI zoom factor for a configured font size (14.0pt -> 1.0).
@@ -35,6 +35,11 @@ mod tests {
         assert_eq!(zoom_for(14.0), 1.0);
         assert_eq!(zoom_for(21.0), 1.5);
         assert!((zoom_for(10.0) - 10.0 / 14.0).abs() < f32::EPSILON);
+        assert!(
+            (zoom_for(crate::config::DEFAULT_FONT_SIZE) - crate::config::DEFAULT_FONT_SIZE / 14.0)
+                .abs()
+                < f32::EPSILON
+        );
     }
 
     #[test]
