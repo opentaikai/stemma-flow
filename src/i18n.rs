@@ -256,10 +256,46 @@ fn substitute<V: AsRef<str>>(template: &str, args: &[(&str, V)]) -> String {
 
 /// Resolves a plural key and replaces additional placeholders.
 pub fn trn_args(key: &str, count: i64, args: &[(&str, String)]) -> String {
-    let suffix = if count == 1 { "one" } else { "other" };
+    let suffix = plural_category(&current_catalog().code, count);
     let mut values = args.to_vec();
     values.push(("count", count.to_string()));
-    tr_args(&format!("{key}_{suffix}"), &values)
+    for candidate in plural_candidates(suffix) {
+        let key = format!("{key}_{candidate}");
+        if let Some(template) = lookup(&key) {
+            return substitute(template, &values);
+        }
+    }
+    tr_args(&format!("{key}_other"), &values)
+}
+
+fn plural_category(code: &str, count: i64) -> &'static str {
+    let count = count.unsigned_abs();
+    match code {
+        "ru" => {
+            if count % 10 == 1 && count % 100 != 11 {
+                "one"
+            } else if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) {
+                "few"
+            } else {
+                "many"
+            }
+        }
+        "fr" if count <= 1 => "one",
+        "it" if count == 1 => "one",
+        "it" if count != 0 && count.is_multiple_of(1_000_000) => "many",
+        "zh-Hans" => "other",
+        _ if count == 1 => "one",
+        _ => "other",
+    }
+}
+
+fn plural_candidates(category: &str) -> &'static [&'static str] {
+    match category {
+        "one" => &["one", "other"],
+        "few" => &["few", "other"],
+        "many" => &["many", "other"],
+        _ => &["other"],
+    }
 }
 
 /// Resolves a plural key (`key_one` or `key_other`).
