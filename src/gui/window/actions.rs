@@ -11,6 +11,7 @@ use crate::db::merge::MergeDraft;
 use crate::db::notes::NoteOwner;
 use crate::db::people::PersonDetails;
 use crate::db::people_page::PeoplePageRequest;
+use crate::db::records::page_request;
 use crate::db::search_replace::ReplaceSelection;
 use crate::db::sources::SourceDraft;
 use crate::db::tasks::TaskOwner;
@@ -76,6 +77,7 @@ use super::large_jobs::LargeTreeResponse;
 use super::large_tree::{LargeTreeAction, LargeTreePreview, LargeTreeView};
 use super::loading::{load_error, pan_centering};
 use super::paged_people::{self, PAGE_SIZE};
+use super::records_browser::{self, RecordsAction};
 
 use super::TreeWindow;
 
@@ -232,6 +234,7 @@ impl TreeWindow {
         match view {
             LargeTreeView::Overview => self.large_tree_landing(ui),
             LargeTreeView::People => self.large_tree_people(ui),
+            LargeTreeView::Records => self.records_view(ui),
             LargeTreeView::Graph => self.focused_graph_view(ui),
         }
     }
@@ -256,6 +259,12 @@ impl TreeWindow {
                 if let Some(state) = self.large_tree.as_mut() {
                     state.view = LargeTreeView::People;
                     state.people.dirty = true;
+                }
+            }
+            Some(LargeTreeAction::BrowseRecords) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.view = LargeTreeView::Records;
+                    state.records.dirty = true;
                 }
             }
             Some(LargeTreeAction::OpenPerson(person_id)) => {
@@ -348,6 +357,70 @@ impl TreeWindow {
                     state.people.error = Some(error);
                 }
             }
+        }
+    }
+
+    /// Dispatches the current global record page when dirty.
+    pub(super) fn ensure_records_page(&mut self) {
+        let Some(path) = self.app.active_db().map(Path::to_path_buf) else {
+            return;
+        };
+        let request = {
+            let Some(state) = self.large_tree.as_ref() else {
+                return;
+            };
+            if !state.records.dirty {
+                return;
+            }
+            let after = state
+                .records
+                .cursors
+                .get(state.records.page)
+                .copied()
+                .flatten();
+            page_request(state.records.kind, &state.records.submitted_filter, after)
+        };
+        match self.large_jobs.begin_records_page(&path, request) {
+            Ok(token) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.records.token = Some(token);
+                    state.records.loading = true;
+                    state.records.dirty = false;
+                    state.records.error = None;
+                }
+            }
+            Err(error) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.records.token = None;
+                    state.records.loading = false;
+                    state.records.dirty = false;
+                    state.records.error = Some(error);
+                }
+            }
+        }
+    }
+
+    /// Renders the paged global record lists.
+    pub(super) fn records_view(&mut self, ui: &mut Ui) {
+        self.ensure_records_page();
+        let action = match self.large_tree.as_mut() {
+            Some(state) => records_browser::show(ui, &mut state.records),
+            None => return,
+        };
+        match action {
+            Some(RecordsAction::BackToOverview) => {
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.view = LargeTreeView::Overview;
+                }
+            }
+            Some(RecordsAction::Cancel) => {
+                self.large_jobs.cancel_records();
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.records.token = None;
+                    state.records.loading = false;
+                }
+            }
+            None => {}
         }
     }
 
@@ -654,6 +727,25 @@ impl TreeWindow {
                         Err(error) => graph.error = Some(error),
                     }
                 }
+                LargeTreeResponse::RecordsPage { token, result } => {
+                    let Some(state) = self.large_tree.as_mut() else {
+                        continue;
+                    };
+                    if state.records.token != Some(token) {
+                        continue;
+                    }
+                    state.records.token = None;
+                    state.records.loading = false;
+                    match result {
+                        Ok(page) => {
+                            state.records.rows = page.rows;
+                            state.records.total = page.total;
+                            state.records.next = page.next;
+                            state.records.error = None;
+                        }
+                        Err(error) => state.records.error = Some(error),
+                    }
+                }
                 LargeTreeResponse::PersonContext { token, result } => {
                     let Some(state) = self.large_tree.as_mut() else {
                         continue;
@@ -697,6 +789,10 @@ impl TreeWindow {
                         if state.people.token == Some(token) {
                             state.people.token = None;
                             state.people.loading = false;
+                        }
+                        if state.records.token == Some(token) {
+                            state.records.token = None;
+                            state.records.loading = false;
                         }
                         if let Some(graph) = state.graph.as_mut() {
                             if graph.tree_token == Some(token) {

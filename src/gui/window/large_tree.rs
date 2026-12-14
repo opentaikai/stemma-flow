@@ -9,12 +9,14 @@ use crate::model::tree_scale::TreeScale;
 
 use super::focused_graph::FocusedGraphState;
 use super::paged_people::PagedPeopleState;
+use super::records_browser::RecordsState;
 
 /// Which large-tree view is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::gui) enum LargeTreeView {
     Overview,
     People,
+    Records,
     Graph,
 }
 
@@ -24,6 +26,7 @@ pub(super) enum LargeTreeAction {
     Search,
     CancelSearch,
     BrowsePeople,
+    BrowseRecords,
     OpenPerson(String),
     OpenGraph(String),
 }
@@ -52,6 +55,7 @@ pub(in crate::gui) struct LargeTreeState {
     pub error: Option<String>,
     pub preview: Option<LargeTreePreview>,
     pub people: PagedPeopleState,
+    pub records: RecordsState,
     pub graph: Option<FocusedGraphState>,
 }
 
@@ -72,6 +76,7 @@ impl LargeTreeState {
             error: None,
             preview: None,
             people: PagedPeopleState::default(),
+            records: RecordsState::default(),
             graph: None,
         }
     }
@@ -116,6 +121,9 @@ pub(super) fn show(ui: &mut Ui, state: &mut LargeTreeState) -> Option<LargeTreeA
         }
         if ui.button(tr("large_tree.browse_people")).clicked() {
             action = Some(LargeTreeAction::BrowsePeople);
+        }
+        if ui.button(tr("large_tree.browse_records")).clicked() {
+            action = Some(LargeTreeAction::BrowseRecords);
         }
     });
 

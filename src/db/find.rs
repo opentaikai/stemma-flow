@@ -144,6 +144,69 @@ pub fn find_everywhere(
     find_everywhere_with_progress(conn, query, surname_first, limit, |_, _, _| true)
 }
 
+/// Searches people by name prefixes using the name indexes.
+///
+/// This is the fast path used by large-tree search. Every whitespace-separated
+/// term must prefix-match the surname or given name, so "ada kin" finds
+/// "Ada King" without scanning every person.
+pub fn find_people_by_name(
+    conn: &Connection,
+    query: &str,
+    surname_first: bool,
+    limit: usize,
+) -> DbResult<FindResults> {
+    let terms: Vec<&str> = query.split_whitespace().collect();
+    if terms.is_empty() {
+        return Ok(FindResults::default());
+    }
+    let limit = limit.max(1);
+    let mut conditions = Vec::with_capacity(terms.len());
+    let mut values = Vec::with_capacity(terms.len() + 1);
+    for term in terms {
+        let index = values.len() + 1;
+        conditions.push(format!(
+            "(surname LIKE ?{index} ESCAPE '\\' OR given_name LIKE ?{index} ESCAPE '\\')"
+        ));
+        values.push(rusqlite::types::Value::Text(format!(
+            "{}%",
+            escape_like(term)
+        )));
+    }
+    values.push(rusqlite::types::Value::Integer((limit + 1) as i64));
+    let sql = format!(
+        "SELECT p.id,
+                p.name_prefix, p.given_name, p.middle_name, p.surname,
+                p.name_suffix, p.nickname,
+                (SELECT e.date FROM events e
+                 WHERE e.person_id = p.id AND e.event_type = 'BIRTH'
+                 ORDER BY e.rowid LIMIT 1),
+                (SELECT e.date FROM events e
+                 WHERE e.person_id = p.id AND e.event_type = 'DEATH'
+                 ORDER BY e.rowid LIMIT 1)
+         FROM people p
+         WHERE {}
+         ORDER BY p.surname COLLATE NOCASE, p.given_name COLLATE NOCASE, p.rowid
+         LIMIT ?{}",
+        conditions.join(" AND "),
+        values.len()
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), |row| {
+        person_hit(row, surname_first)
+    })?;
+    let (hits, truncated) = collect_hits(rows, limit)?;
+    let groups = group(FindKind::Person, hits, truncated)
+        .into_iter()
+        .collect();
+    Ok(FindResults { groups })
+}
+
+fn escape_like(term: &str) -> String {
+    term.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 /// Searches every supported record type while reporting each phase.
 ///
 /// `progress` returns `false` to cancel before the next record kind starts.
@@ -331,39 +394,43 @@ fn search_people(
     let limit_plus = limit.saturating_add(1) as i64;
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map(params![needle, limit_plus], |row| {
-        let name = format_name(
-            &row.get::<_, String>(1)?,
-            &row.get::<_, String>(2)?,
-            &row.get::<_, String>(3)?,
-            &row.get::<_, String>(4)?,
-            &row.get::<_, String>(5)?,
-            surname_first,
-        );
-        let birth: Option<String> = row.get(7)?;
-        let death: Option<String> = row.get(8)?;
-        Ok(FindHit {
-            title: if name.trim().is_empty() {
-                "(unnamed)".to_string()
-            } else {
-                name
-            },
-            context: context(&[
-                birth
-                    .as_deref()
-                    .map(|date| format!("b. {date}"))
-                    .as_deref()
-                    .unwrap_or(""),
-                death
-                    .as_deref()
-                    .map(|date| format!("d. {date}"))
-                    .as_deref()
-                    .unwrap_or(""),
-            ]),
-            target: FindTarget::Person(row.get(0)?),
-        })
+        person_hit(row, surname_first)
     })?;
     let (hits, truncated) = collect_hits(rows, limit)?;
     Ok(group(FindKind::Person, hits, truncated))
+}
+
+fn person_hit(row: &rusqlite::Row<'_>, surname_first: bool) -> rusqlite::Result<FindHit> {
+    let name = format_name(
+        &row.get::<_, String>(1)?,
+        &row.get::<_, String>(2)?,
+        &row.get::<_, String>(3)?,
+        &row.get::<_, String>(4)?,
+        &row.get::<_, String>(5)?,
+        surname_first,
+    );
+    let birth: Option<String> = row.get(7)?;
+    let death: Option<String> = row.get(8)?;
+    Ok(FindHit {
+        title: if name.trim().is_empty() {
+            "(unnamed)".to_string()
+        } else {
+            name
+        },
+        context: context(&[
+            birth
+                .as_deref()
+                .map(|date| format!("b. {date}"))
+                .as_deref()
+                .unwrap_or(""),
+            death
+                .as_deref()
+                .map(|date| format!("d. {date}"))
+                .as_deref()
+                .unwrap_or(""),
+        ]),
+        target: FindTarget::Person(row.get(0)?),
+    })
 }
 
 fn search_families(
@@ -799,6 +866,23 @@ mod tests {
         let results = find_everywhere(&conn, "   ", false, 25).expect("search");
         assert!(results.is_empty());
         assert_eq!(results.total(), 0);
+    }
+
+    #[test]
+    fn indexed_name_search_matches_prefixes_and_requires_all_terms() {
+        let conn = connection();
+        let results = find_people_by_name(&conn, "ada", false, 25).expect("ada");
+        assert_eq!(results.total(), 1);
+        assert_eq!(results.groups[0].kind, FindKind::Person);
+
+        let results = find_people_by_name(&conn, "kin", false, 25).expect("king prefix");
+        assert_eq!(results.total(), 1);
+
+        let results = find_people_by_name(&conn, "ada kin", false, 25).expect("two terms");
+        assert_eq!(results.total(), 1);
+
+        let results = find_people_by_name(&conn, "ovelace", false, 25).expect("not a prefix");
+        assert!(results.is_empty());
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod lifecycle;
 mod loading;
 mod paged_people;
 mod panels;
+mod records_browser;
 mod reports;
 mod tree_session;
 
@@ -499,6 +500,7 @@ mod tests {
             let busy = window.large_tree.as_ref().is_some_and(|state| {
                 state.search_token.is_some()
                     || state.people.token.is_some()
+                    || state.records.token.is_some()
                     || state.graph.as_ref().is_some_and(|graph| {
                         graph.tree_token.is_some() || graph.context_token.is_some()
                     })
@@ -693,6 +695,11 @@ mod tests {
                 )
                 .expect("fixture person");
             db::bookmarks::toggle_bookmark(&conn, &person_id).expect("bookmark fixture person");
+            conn.execute(
+                "INSERT INTO places (id, name) VALUES ('pl-test', 'Test Place')",
+                [],
+            )
+            .expect("fixture place");
             person_id
         };
 
@@ -759,6 +766,24 @@ mod tests {
         assert_eq!(state.people.total, 1);
         assert_eq!(state.people.rows.len(), 1);
         assert_eq!(state.people.rows[0].given_name, "Johan");
+
+        if let Some(state) = window.large_tree.as_mut() {
+            state.view = super::large_tree::LargeTreeView::Records;
+            state.records.kind = db::records::RecordKind::Place;
+            state.records.dirty = true;
+        }
+        window.ensure_records_page();
+        wait_for_large_jobs(&mut window);
+        let state = window.large_tree.as_ref().expect("large-tree mode");
+        assert_eq!(state.records.total, 1);
+        assert_eq!(state.records.rows[0].title, "Test Place");
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            window.large_tree_view(ui);
+        });
+        output.textures_delta.clear();
+        assert!(!output.shapes.is_empty(), "the records view paints");
 
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {

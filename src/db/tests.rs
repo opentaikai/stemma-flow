@@ -43,7 +43,7 @@ const TABLES: [&str; 31] = [
     "person_drafts",
     "place_names",
 ];
-const INDEXES: [&str; 54] = [
+const INDEXES: [&str; 55] = [
     "idx_families_husband",
     "idx_families_wife",
     "idx_family_children_child",
@@ -54,6 +54,7 @@ const INDEXES: [&str; 54] = [
     "idx_citations_event",
     "idx_people_names",
     "idx_people_names_nocase",
+    "idx_people_given_names_nocase",
     "idx_people_gender_names",
     "idx_people_updated",
     "idx_places_name",
