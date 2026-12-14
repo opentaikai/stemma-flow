@@ -34,14 +34,16 @@ pub(crate) fn perform_import_with_progress(
     let mut conn = db::open_connection(db_path)?;
     db::init_db(&conn)?;
     let file = std::fs::File::open(source)?;
-    import_gedcom_with_bases_progress(
+    let report = import_gedcom_with_bases_progress(
         &mut conn,
         std::io::BufReader::new(file),
         source.parent(),
         db_path.parent(),
         progress,
     )
-    .map_err(transfer_error)
+    .map_err(transfer_error)?;
+    let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(PASSIVE);");
+    Ok(report)
 }
 
 /// Serializes the database at `db_path` into a UTF-8 GEDCOM file at `dest`.
