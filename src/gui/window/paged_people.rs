@@ -16,6 +16,7 @@ const ROW_HEIGHT: f32 = 24.0;
 pub(super) enum PagedPeopleAction {
     OpenPerson(String),
     BackToOverview,
+    Cancel,
 }
 
 /// Cursor and result state for one paged People view.
@@ -31,6 +32,8 @@ pub(in crate::gui) struct PagedPeopleState {
     pub total: usize,
     pub next: Option<PeopleCursor>,
     pub dirty: bool,
+    pub loading: bool,
+    pub token: Option<u64>,
     pub error: Option<String>,
     pub selected: Option<String>,
 }
@@ -48,6 +51,8 @@ impl Default for PagedPeopleState {
             total: 0,
             next: None,
             dirty: true,
+            loading: false,
+            token: None,
             error: None,
             selected: None,
         }
@@ -149,9 +154,15 @@ pub(super) fn show(ui: &mut Ui, state: &mut PagedPeopleState) -> Option<PagedPeo
         }
         ui.heading(tr("paged_people.title"));
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+            if state.loading {
+                ui.spinner();
+                if ui.button(tr("common.cancel")).clicked() {
+                    action = Some(PagedPeopleAction::Cancel);
+                }
+            }
             if ui
                 .add_enabled(
-                    state.next.is_some(),
+                    state.next.is_some() && !state.loading,
                     egui::Button::new(tr("paged_people.next")),
                 )
                 .clicked()
@@ -160,7 +171,7 @@ pub(super) fn show(ui: &mut Ui, state: &mut PagedPeopleState) -> Option<PagedPeo
             }
             if ui
                 .add_enabled(
-                    state.page > 0,
+                    state.page > 0 && !state.loading,
                     egui::Button::new(tr("paged_people.previous")),
                 )
                 .clicked()
@@ -198,7 +209,12 @@ pub(super) fn show(ui: &mut Ui, state: &mut PagedPeopleState) -> Option<PagedPeo
         ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
     }
     if state.rows.is_empty() {
-        ui.label(RichText::new(tr("paged_people.empty")).weak().size(13.0));
+        if state.loading {
+            ui.spinner();
+            ui.label(RichText::new(tr("paged_people.loading")).weak().size(13.0));
+        } else {
+            ui.label(RichText::new(tr("paged_people.empty")).weak().size(13.0));
+        }
         return action;
     }
 

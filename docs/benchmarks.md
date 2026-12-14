@@ -83,8 +83,9 @@ keyset-paginated People list that loads 100 rows at a time; unfiltered pages
 take about 0.1 s at 1.4M people, while a name filter scans the name columns and
 took 3.6 s. Phase 3 adds focused ancestor, family and descendant neighborhoods
 with an on-demand relative inspector, so large trees no longer need the All
-graph. The public "10,000+" claim stays unchanged until the remaining work
-lands.
+graph. Phase 4 moves large-tree search, page loads and focused neighborhoods
+onto worker connections with cancellable progress. The public "10,000+" claim
+stays unchanged until the remaining work lands.
 
 ## Reproduction
 

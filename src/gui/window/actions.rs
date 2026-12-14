@@ -4,13 +4,13 @@ use crate::app;
 use crate::app::UiStatus;
 use crate::db::dataclean::DataCleanSelection;
 use crate::db::find::{FindResults, FindTarget};
-use crate::db::focused::{self as focused_store, FocusedMode};
+use crate::db::focused::FocusedMode;
 use crate::db::groups::GroupSummary;
 use crate::db::media::{MediaDraft, MediaOwner};
 use crate::db::merge::MergeDraft;
 use crate::db::notes::NoteOwner;
 use crate::db::people::PersonDetails;
-use crate::db::people_page::{PeoplePageRequest, load_people_page};
+use crate::db::people_page::PeoplePageRequest;
 use crate::db::search_replace::ReplaceSelection;
 use crate::db::sources::SourceDraft;
 use crate::db::tasks::TaskOwner;
@@ -72,6 +72,7 @@ use std::path::{Path, PathBuf};
 use super::RECENT_TREES_KEY;
 use super::RelationshipCache;
 use super::focused_graph::{self, FocusedGraphAction, FocusedGraphState};
+use super::large_jobs::LargeTreeResponse;
 use super::large_tree::{LargeTreeAction, LargeTreePreview, LargeTreeView};
 use super::loading::{load_error, pan_centering};
 use super::paged_people::{self, PAGE_SIZE};
@@ -243,6 +244,14 @@ impl TreeWindow {
         };
         match action {
             Some(LargeTreeAction::Search) => self.run_large_tree_search(),
+            Some(LargeTreeAction::CancelSearch) => {
+                self.large_jobs.cancel_search();
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.search_token = None;
+                    state.search_phase = None;
+                    state.search_progress = None;
+                }
+            }
             Some(LargeTreeAction::BrowsePeople) => {
                 if let Some(state) = self.large_tree.as_mut() {
                     state.view = LargeTreeView::People;
@@ -285,13 +294,23 @@ impl TreeWindow {
                     state.view = LargeTreeView::Overview;
                 }
             }
+            Some(paged_people::PagedPeopleAction::Cancel) => {
+                self.large_jobs.cancel_people();
+                if let Some(state) = self.large_tree.as_mut() {
+                    state.people.token = None;
+                    state.people.loading = false;
+                }
+            }
             None => {}
         }
     }
 
-    /// Loads the current People page from SQLite when the view is dirty.
+    /// Dispatches the current People page when the view is dirty.
     pub(super) fn ensure_paged_people(&mut self) {
-        let (request, surname_first) = {
+        let Some(path) = self.app.active_db().map(Path::to_path_buf) else {
+            return;
+        };
+        let request = {
             let Some(state) = self.large_tree.as_ref() else {
                 return;
             };
@@ -304,49 +323,29 @@ impl TreeWindow {
                 .get(state.people.page)
                 .cloned()
                 .flatten();
-            let request = PeoplePageRequest {
+            PeoplePageRequest {
                 filter: state.people.submitted_query.clone(),
                 sort: state.people.sort,
                 ascending: state.people.ascending,
                 after,
                 limit: PAGE_SIZE,
-            };
-            (request, self.session.tree_settings.surname_first)
+            }
         };
-        let loaded = self.app.with_conn(|conn| {
-            let page = load_people_page(conn, &request)?;
-            let ids: Vec<String> = page.people.iter().map(|person| person.id.clone()).collect();
-            let vitals = crate::db::people::load_vital_dates_for_ids(conn, &ids)?;
-            Ok((page, vitals))
-        });
-        match loaded {
-            Ok((page, vitals)) => {
+        match self.large_jobs.begin_people_page(&path, request) {
+            Ok(token) => {
                 if let Some(state) = self.large_tree.as_mut() {
-                    state.people.rows = page
-                        .people
-                        .iter()
-                        .map(|person| {
-                            watchlist::person_row(
-                                person,
-                                vitals.get(&person.id),
-                                None,
-                                &[],
-                                None,
-                                surname_first,
-                                None,
-                            )
-                        })
-                        .collect();
-                    state.people.total = page.total;
-                    state.people.next = page.next;
+                    state.people.token = Some(token);
+                    state.people.loading = true;
                     state.people.dirty = false;
                     state.people.error = None;
                 }
             }
             Err(error) => {
                 if let Some(state) = self.large_tree.as_mut() {
-                    state.people.error = Some(super::error_text(&error));
+                    state.people.token = None;
+                    state.people.loading = false;
                     state.people.dirty = false;
+                    state.people.error = Some(error);
                 }
             }
         }
@@ -378,6 +377,22 @@ impl TreeWindow {
             Some(FocusedGraphAction::Back) => {
                 if let Some(state) = self.large_tree.as_mut() {
                     state.view = LargeTreeView::Overview;
+                }
+            }
+            Some(FocusedGraphAction::Cancel) => {
+                self.large_jobs.cancel_focused();
+                self.large_jobs.cancel_context();
+                if let Some(graph) = self
+                    .large_tree
+                    .as_mut()
+                    .and_then(|state| state.graph.as_mut())
+                {
+                    graph.tree_token = None;
+                    graph.context_token = None;
+                    graph.loading = false;
+                    graph.context_loading = false;
+                    graph.dirty = false;
+                    graph.context_dirty = false;
                 }
             }
             Some(FocusedGraphAction::SelectPerson(person_id)) => {
@@ -412,9 +427,12 @@ impl TreeWindow {
         }
     }
 
-    /// Loads the focused subset and rebuilds its scene when needed.
+    /// Dispatches the focused subset load when needed.
     pub(super) fn ensure_focused_graph(&mut self) {
-        let (root_id, mode, generations, surname_first) = {
+        let Some(path) = self.app.active_db().map(Path::to_path_buf) else {
+            return;
+        };
+        let (root_id, mode, generations) = {
             let Some(graph) = self
                 .large_tree
                 .as_ref()
@@ -425,44 +443,22 @@ impl TreeWindow {
             if !graph.dirty {
                 return;
             }
-            (
-                graph.root_id.clone(),
-                graph.mode,
-                graph.generations,
-                self.session.tree_settings.surname_first,
-            )
+            (graph.root_id.clone(), graph.mode, graph.generations)
         };
-        let loaded = self
-            .app
-            .with_conn(|conn| focused_store::load_focused_tree(conn, &root_id, mode, generations));
-        match loaded {
-            Ok(tree) => {
-                let scene = match mode {
-                    FocusedMode::Pedigree => {
-                        build_pedigree_scene(&tree, &root_id, generations, surname_first)
-                    }
-                    FocusedMode::Family | FocusedMode::Descendants => {
-                        build_scene(&tree, surname_first)
-                    }
-                };
+        match self
+            .large_jobs
+            .begin_focused_tree(&path, root_id, mode, generations)
+        {
+            Ok(token) => {
                 if let Some(graph) = self
                     .large_tree
                     .as_mut()
                     .and_then(|state| state.graph.as_mut())
                 {
-                    graph.tree = tree;
-                    graph.canvas.replace_scene(scene);
-                    graph.canvas.pending_framing = true;
+                    graph.tree_token = Some(token);
+                    graph.loading = true;
                     graph.dirty = false;
                     graph.error = None;
-                    if graph
-                        .selected
-                        .as_deref()
-                        .is_none_or(|id| !graph.tree.people.iter().any(|person| person.id == id))
-                    {
-                        graph.selected = Some(graph.root_id.clone());
-                        graph.context_dirty = true;
-                    }
                 }
             }
             Err(error) => {
@@ -471,15 +467,20 @@ impl TreeWindow {
                     .as_mut()
                     .and_then(|state| state.graph.as_mut())
                 {
-                    graph.error = Some(super::error_text(&error));
+                    graph.tree_token = None;
+                    graph.loading = false;
                     graph.dirty = false;
+                    graph.error = Some(error);
                 }
             }
         }
     }
 
-    /// Loads the selected person's immediate relatives for the inspector.
+    /// Dispatches the selected person's immediate relatives when needed.
     pub(super) fn ensure_focused_context(&mut self) {
+        let Some(path) = self.app.active_db().map(Path::to_path_buf) else {
+            return;
+        };
         let selected = {
             let Some(graph) = self
                 .large_tree
@@ -500,46 +501,26 @@ impl TreeWindow {
                 .and_then(|state| state.graph.as_mut())
             {
                 graph.context = None;
+                graph.context_loading = false;
                 graph.context_dirty = false;
             }
             return;
         };
         let surname_first = self.session.tree_settings.surname_first;
-        let loaded = self
-            .app
-            .with_conn(|conn| focused_store::load_person_context(conn, &person_id, surname_first));
-        match loaded {
-            Ok(Some(context)) => {
-                let root_name = crate::model::name::format_name(
-                    &context.person.name_prefix,
-                    &context.person.given_name,
-                    &context.person.middle_name,
-                    &context.person.surname,
-                    &context.person.name_suffix,
-                    surname_first,
-                );
+        match self
+            .large_jobs
+            .begin_person_context(&path, person_id, surname_first)
+        {
+            Ok(token) => {
                 if let Some(graph) = self
                     .large_tree
                     .as_mut()
                     .and_then(|state| state.graph.as_mut())
-                    && graph.selected.as_deref() == Some(context.person.id.as_str())
                 {
-                    if graph.root_id == context.person.id {
-                        graph.root_name = root_name;
-                    }
-                    graph.context = Some(context);
+                    graph.context_token = Some(token);
+                    graph.context_loading = true;
                     graph.context_dirty = false;
                     graph.error = None;
-                }
-            }
-            Ok(None) => {
-                if let Some(graph) = self
-                    .large_tree
-                    .as_mut()
-                    .and_then(|state| state.graph.as_mut())
-                {
-                    graph.context = None;
-                    graph.context_dirty = false;
                 }
             }
             Err(error) => {
@@ -548,10 +529,193 @@ impl TreeWindow {
                     .as_mut()
                     .and_then(|state| state.graph.as_mut())
                 {
-                    graph.error = Some(super::error_text(&error));
+                    graph.context_token = None;
+                    graph.context_loading = false;
                     graph.context_dirty = false;
+                    graph.error = Some(error);
                 }
             }
+        }
+    }
+
+    /// Applies completed large-tree worker responses.
+    pub(super) fn poll_large_tree_jobs(&mut self) {
+        let responses = self.large_jobs.poll();
+        if responses.is_empty() {
+            return;
+        }
+        let surname_first = self.session.tree_settings.surname_first;
+        let mut reload_context = false;
+        for response in responses {
+            match response {
+                LargeTreeResponse::SearchProgress {
+                    token,
+                    phase,
+                    done,
+                    total,
+                } => {
+                    if let Some(state) = self.large_tree.as_mut()
+                        && state.search_token == Some(token)
+                    {
+                        state.search_phase = Some(phase);
+                        state.search_progress = Some((done, total));
+                    }
+                }
+                LargeTreeResponse::Search { token, result } => {
+                    let Some(state) = self.large_tree.as_mut() else {
+                        continue;
+                    };
+                    if state.search_token != Some(token) {
+                        continue;
+                    }
+                    match result {
+                        Ok(results) => {
+                            state.results = results;
+                            state.searched = true;
+                            state.preview = None;
+                            state.error = None;
+                        }
+                        Err(error) => state.error = Some(error),
+                    }
+                    state.search_token = None;
+                    state.search_phase = None;
+                    state.search_progress = None;
+                }
+                LargeTreeResponse::PeoplePage { token, result } => {
+                    let Some(state) = self.large_tree.as_mut() else {
+                        continue;
+                    };
+                    if state.people.token != Some(token) {
+                        continue;
+                    }
+                    state.people.token = None;
+                    state.people.loading = false;
+                    match result {
+                        Ok((page, vitals)) => {
+                            state.people.rows = page
+                                .people
+                                .iter()
+                                .map(|person| {
+                                    watchlist::person_row(
+                                        person,
+                                        vitals.get(&person.id),
+                                        None,
+                                        &[],
+                                        None,
+                                        surname_first,
+                                        None,
+                                    )
+                                })
+                                .collect();
+                            state.people.total = page.total;
+                            state.people.next = page.next;
+                            state.people.error = None;
+                        }
+                        Err(error) => state.people.error = Some(error),
+                    }
+                }
+                LargeTreeResponse::FocusedTree { token, result } => {
+                    let Some(state) = self.large_tree.as_mut() else {
+                        continue;
+                    };
+                    let Some(graph) = state.graph.as_mut() else {
+                        continue;
+                    };
+                    if graph.tree_token != Some(token) {
+                        continue;
+                    }
+                    graph.tree_token = None;
+                    graph.loading = false;
+                    match result {
+                        Ok(tree) => {
+                            let scene = match graph.mode {
+                                FocusedMode::Pedigree => build_pedigree_scene(
+                                    &tree,
+                                    &graph.root_id,
+                                    graph.generations,
+                                    surname_first,
+                                ),
+                                FocusedMode::Family | FocusedMode::Descendants => {
+                                    build_scene(&tree, surname_first)
+                                }
+                            };
+                            graph.tree = tree;
+                            graph.canvas.replace_scene(scene);
+                            graph.canvas.pending_framing = true;
+                            graph.error = None;
+                            if graph.selected.as_deref().is_none_or(|id| {
+                                !graph.tree.people.iter().any(|person| person.id == id)
+                            }) {
+                                graph.selected = Some(graph.root_id.clone());
+                                graph.context_dirty = true;
+                            }
+                            reload_context |= graph.context_dirty;
+                        }
+                        Err(error) => graph.error = Some(error),
+                    }
+                }
+                LargeTreeResponse::PersonContext { token, result } => {
+                    let Some(state) = self.large_tree.as_mut() else {
+                        continue;
+                    };
+                    let Some(graph) = state.graph.as_mut() else {
+                        continue;
+                    };
+                    if graph.context_token != Some(token) {
+                        continue;
+                    }
+                    graph.context_token = None;
+                    graph.context_loading = false;
+                    match *result {
+                        Ok(Some(context)) => {
+                            if graph.selected.as_deref() == Some(context.person.id.as_str()) {
+                                if graph.root_id == context.person.id {
+                                    graph.root_name = crate::model::name::format_name(
+                                        &context.person.name_prefix,
+                                        &context.person.given_name,
+                                        &context.person.middle_name,
+                                        &context.person.surname,
+                                        &context.person.name_suffix,
+                                        surname_first,
+                                    );
+                                }
+                                graph.context = Some(context);
+                                graph.error = None;
+                            }
+                        }
+                        Ok(None) => graph.context = None,
+                        Err(error) => graph.error = Some(error),
+                    }
+                }
+                LargeTreeResponse::Cancelled { token } => {
+                    if let Some(state) = self.large_tree.as_mut() {
+                        if state.search_token == Some(token) {
+                            state.search_token = None;
+                            state.search_phase = None;
+                            state.search_progress = None;
+                        }
+                        if state.people.token == Some(token) {
+                            state.people.token = None;
+                            state.people.loading = false;
+                        }
+                        if let Some(graph) = state.graph.as_mut() {
+                            if graph.tree_token == Some(token) {
+                                graph.tree_token = None;
+                                graph.loading = false;
+                                graph.dirty = false;
+                            }
+                            if graph.context_token == Some(token) {
+                                graph.context_token = None;
+                                graph.context_loading = false;
+                                graph.context_dirty = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if reload_context {
+            self.ensure_focused_context();
         }
     }
 
@@ -561,30 +725,42 @@ impl TreeWindow {
         };
         let query = state.query.trim().to_string();
         if query.is_empty() {
+            self.large_jobs.cancel_search();
             if let Some(state) = self.large_tree.as_mut() {
                 state.submitted_query.clear();
                 state.results = FindResults::default();
                 state.searched = false;
+                state.search_token = None;
+                state.search_phase = None;
+                state.search_progress = None;
                 state.error = None;
             }
             return;
         }
+        let Some(path) = self.app.active_db().map(Path::to_path_buf) else {
+            return;
+        };
+        let surname_first = self.session.tree_settings.surname_first;
+        self.large_jobs.cancel_search();
         match self
-            .app
-            .find_everywhere(&query, self.session.tree_settings.surname_first)
+            .large_jobs
+            .begin_search(&path, query.clone(), surname_first)
         {
-            Ok(results) => {
+            Ok(token) => {
                 if let Some(state) = self.large_tree.as_mut() {
                     state.submitted_query = query;
-                    state.results = results;
-                    state.searched = true;
+                    state.search_token = Some(token);
+                    state.search_phase = None;
+                    state.search_progress = None;
                     state.error = None;
-                    state.preview = None;
                 }
             }
             Err(error) => {
                 if let Some(state) = self.large_tree.as_mut() {
-                    state.error = Some(super::error_text(&error));
+                    state.search_token = None;
+                    state.search_phase = None;
+                    state.search_progress = None;
+                    state.error = Some(error);
                 }
             }
         }

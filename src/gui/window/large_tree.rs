@@ -2,7 +2,7 @@
 
 use egui::{Key, RichText, ScrollArea, Ui};
 
-use crate::db::find::{FindKind, FindResults, FindTarget};
+use crate::db::find::{FindKind, FindPhase, FindResults, FindTarget};
 use crate::db::people::PersonDetails;
 use crate::i18n::{tr, tr_args};
 use crate::model::tree_scale::TreeScale;
@@ -22,6 +22,7 @@ pub(in crate::gui) enum LargeTreeView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LargeTreeAction {
     Search,
+    CancelSearch,
     BrowsePeople,
     OpenPerson(String),
     OpenGraph(String),
@@ -45,6 +46,9 @@ pub(in crate::gui) struct LargeTreeState {
     pub submitted_query: String,
     pub results: FindResults,
     pub searched: bool,
+    pub search_token: Option<u64>,
+    pub search_phase: Option<FindPhase>,
+    pub search_progress: Option<(usize, usize)>,
     pub error: Option<String>,
     pub preview: Option<LargeTreePreview>,
     pub people: PagedPeopleState,
@@ -62,6 +66,9 @@ impl LargeTreeState {
             submitted_query: String::new(),
             results: FindResults::default(),
             searched: false,
+            search_token: None,
+            search_phase: None,
+            search_progress: None,
             error: None,
             preview: None,
             people: PagedPeopleState::default(),
@@ -134,10 +141,30 @@ pub(super) fn show(ui: &mut Ui, state: &mut LargeTreeState) -> Option<LargeTreeA
             egui::TextEdit::singleline(&mut state.query).hint_text(tr("large_tree.search_hint")),
         );
         let enter = response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        if ui.button(tr("common.search")).clicked() || enter {
+        let searching = state.search_token.is_some();
+        if ui
+            .add_enabled(!searching, egui::Button::new(tr("common.search")))
+            .clicked()
+            || (enter && !searching)
+        {
             action = Some(LargeTreeAction::Search);
         }
-        if ui
+        if searching {
+            ui.spinner();
+            if let Some(phase) = state.search_phase {
+                ui.label(
+                    RichText::new(crate::i18n::tr_args(
+                        "large_tree.searching",
+                        &[("kind", tr(phase.label_key()).to_string())],
+                    ))
+                    .weak()
+                    .small(),
+                );
+            }
+            if ui.button(tr("common.cancel")).clicked() {
+                action = Some(LargeTreeAction::CancelSearch);
+            }
+        } else if ui
             .add_enabled(
                 !state.query.is_empty(),
                 egui::Button::new(tr("common.clear")),
@@ -151,6 +178,15 @@ pub(super) fn show(ui: &mut Ui, state: &mut LargeTreeState) -> Option<LargeTreeA
 
     if let Some(error) = &state.error {
         ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+    }
+    if let Some((done, total)) = state.search_progress
+        && total > 0
+    {
+        ui.add(
+            egui::ProgressBar::new(done as f32 / total as f32)
+                .desired_width(220.0)
+                .show_percentage(),
+        );
     }
     if state.searched {
         ui.add_space(6.0);
