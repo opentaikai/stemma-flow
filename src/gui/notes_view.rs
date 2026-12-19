@@ -258,8 +258,7 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
                             record.updated_at.as_str()
                         };
                         let response = ui.add(
-                            egui::Label::new(RichText::new(updated).weak().small())
-                                .sense(Sense::click()),
+                            egui::Label::new(RichText::new(updated).weak()).sense(Sense::click()),
                         );
                         if response.clicked() {
                             new_selected = Some(record.id.clone());
@@ -329,11 +328,7 @@ fn note_detail(ui: &mut Ui, state: &NotesViewState, event: &mut Option<NotesView
             } else {
                 record.updated_at.as_str()
             };
-            ui.label(
-                RichText::new(format!("{}: {updated}", tr("notes.column_updated")))
-                    .weak()
-                    .small(),
-            );
+            ui.label(RichText::new(format!("{}: {updated}", tr("notes.column_updated"))).weak());
             ui.separator();
             ui.add(egui::Label::new(RichText::new(&record.body)).wrap());
             ui.add_space(4.0);
