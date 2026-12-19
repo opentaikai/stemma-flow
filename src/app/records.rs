@@ -9,7 +9,7 @@ use crate::db::groups::{self as group_store, GroupDraft, GroupMember, GroupRecor
 use crate::db::labels::{
     self as label_store, LabelDraft, LabelMember, LabelRecord, LabelSummary, PersonLabel,
 };
-use crate::db::notes::{self as note_store, Note, NoteOwner};
+use crate::db::notes::{self as note_store, Note, NoteListRow, NoteOwner};
 use crate::db::settings::{self as settings_store};
 use crate::db::sources::{
     self as source_store, SourceDraft, SourceMergeReport, SourceOverview, SourceRecord,
@@ -486,6 +486,12 @@ impl StemmaApp {
     pub(crate) fn list_notes(&self, owner: &NoteOwner) -> Result<Vec<Note>, AppError> {
         let conn = self.tree.conn()?;
         Ok(note_store::list_notes(&conn, owner)?)
+    }
+
+    /// Lists every note in the tree with its owning record.
+    pub(crate) fn list_all_notes(&self, surname_first: bool) -> Result<Vec<NoteListRow>, AppError> {
+        let conn = self.tree.conn()?;
+        Ok(note_store::list_all_notes(&conn, surname_first)?)
     }
 
     /// Adds a note to one record.

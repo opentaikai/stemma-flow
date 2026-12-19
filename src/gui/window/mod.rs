@@ -39,6 +39,7 @@ use super::map;
 use super::media;
 use super::media_repair;
 use super::merge as merge_dialog;
+use super::notes_view;
 use super::pedigree;
 use super::place_clean;
 use super::places;
@@ -121,6 +122,7 @@ pub struct TreeWindow {
     pub(super) map: map::MapState,
     pub(super) media: media::MediaState,
     pub(super) events: events::EventsState,
+    pub(super) notes: notes_view::NotesViewState,
     pub(super) media_repair: media_repair::MediaRepairState,
     pub(super) media_attach: Option<media::MediaAttachState>,
     pub(super) research: research::ResearchState,
@@ -188,6 +190,7 @@ impl TreeWindow {
             map: map::MapState::default(),
             media: media::MediaState::default(),
             events: events::EventsState::default(),
+            notes: notes_view::NotesViewState::default(),
             media_repair: media_repair::MediaRepairState::default(),
             media_attach: None,
             research: research::ResearchState::default(),
@@ -397,6 +400,7 @@ impl App for TreeWindow {
                         tabs::AppTab::Map => self.map_tab(ui),
                         tabs::AppTab::Media => self.media_tab(ui),
                         tabs::AppTab::Events => self.events_tab(ui),
+                        tabs::AppTab::Notes => self.notes_tab(ui),
                         tabs::AppTab::Research => self.research_tab(ui),
                         tabs::AppTab::FactTypes => self.fact_types_tab(ui),
                         tabs::AppTab::Sources => self.sources_tab(ui),
@@ -4310,6 +4314,64 @@ mod tests {
         let note_id = window.inspector.notes.notes[0].id.clone();
         window.app.delete_note(&note_id).expect("note deletes");
         assert!(window.app.list_notes(&owner).expect("list").is_empty());
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn notes_tab_loads_and_opens_the_edit_dialog() {
+        let db_file = temp_path("db");
+        import_people(&db_file, "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n0 TRLR\n");
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let person_id = window.session.rows.first().expect("one person").id.clone();
+        let owner = crate::db::notes::NoteOwner::Person(person_id.clone());
+        window
+            .app
+            .add_note(&owner, "Research note")
+            .expect("note saves");
+        window.notes.loaded = false;
+        window.reload_notes();
+        assert_eq!(window.notes.notes.len(), 1);
+        assert_eq!(window.notes.notes[0].owner_label, "Ada King");
+        let note_id = window.notes.notes[0].id.clone();
+
+        window.open_notes_for_edit(owner.clone(), "Notes — Ada King".to_string(), &note_id);
+        assert_eq!(
+            window.inspector.notes.editing.as_deref(),
+            Some(note_id.as_str())
+        );
+        assert_eq!(window.inspector.notes.draft, "Research note");
+
+        window.apply_notes_event(crate::gui::notes_view::NotesViewEvent::OpenOwner {
+            owner: owner.clone(),
+            citation_source_id: None,
+        });
+        assert_eq!(window.tab, tabs::AppTab::Graph);
+        assert_eq!(window.app.selected_person_id(), Some(person_id.as_str()));
+
+        let place_id = window
+            .app
+            .save_place(&PlaceDraft {
+                name: "Uppsala".to_string(),
+                ..PlaceDraft::default()
+            })
+            .expect("place saves");
+        let place_owner = crate::db::notes::NoteOwner::Place(place_id.clone());
+        window
+            .app
+            .add_note(&place_owner, "Place note")
+            .expect("place note saves");
+        window.reload_notes();
+        assert_eq!(window.notes.notes.len(), 2);
+        window.apply_notes_event(crate::gui::notes_view::NotesViewEvent::OpenOwner {
+            owner: place_owner,
+            citation_source_id: None,
+        });
+        assert_eq!(window.tab, tabs::AppTab::Places);
+        assert_eq!(window.places.selected.as_deref(), Some(place_id.as_str()));
 
         let _ = std::fs::remove_file(&db_file);
     }

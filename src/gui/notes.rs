@@ -40,6 +40,21 @@ impl NotesState {
         self.notes = notes;
     }
 
+    /// Opens the dialog with one note already in edit mode.
+    pub fn open_editing(
+        &mut self,
+        target: NoteOwner,
+        title: String,
+        notes: Vec<Note>,
+        note_id: &str,
+    ) {
+        let note = notes.iter().find(|note| note.id == note_id).cloned();
+        self.open(target, title, notes);
+        if let Some(note) = &note {
+            self.begin_edit(note);
+        }
+    }
+
     pub fn begin_add(&mut self) {
         self.adding = true;
         self.editing = None;
@@ -108,7 +123,7 @@ fn notes_list(ui: &mut Ui, state: &mut NotesState, outcome: &mut Option<NotesOut
         ui.push_id(&note.id, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(&note.body).small());
+                    ui.label(&note.body);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                     if ui.small_button(tr("common.delete")).clicked() {
@@ -170,6 +185,19 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    #[test]
+    fn open_editing_selects_an_existing_note() {
+        let mut state = NotesState::default();
+        state.open_editing(
+            NoteOwner::Person("p1".to_string()),
+            "Notes — Ada King".to_string(),
+            vec![note("n1", "First note")],
+            "n1",
+        );
+        assert_eq!(state.editing.as_deref(), Some("n1"));
+        assert_eq!(state.draft, "First note");
     }
 
     #[test]

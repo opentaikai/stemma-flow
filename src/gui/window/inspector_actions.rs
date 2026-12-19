@@ -806,6 +806,16 @@ impl TreeWindow {
         }
     }
 
+    pub(super) fn open_notes_for_edit(&mut self, owner: NoteOwner, title: String, note_id: &str) {
+        match self.app.list_notes(&owner) {
+            Ok(notes) => self
+                .inspector
+                .notes
+                .open_editing(owner, title, notes, note_id),
+            Err(error) => self.app.set_status(super::error_status(error)),
+        }
+    }
+
     pub(super) fn show_notes(&mut self, ctx: &egui::Context) {
         let Some(outcome) = notes_dialog::show(ctx, &mut self.inspector.notes) else {
             return;
@@ -823,6 +833,7 @@ impl TreeWindow {
         match result {
             Ok(()) => {
                 self.inspector.notes.finish_edit();
+                self.notes.loaded = false;
                 match self.app.list_notes(&owner) {
                     Ok(notes) => self.inspector.notes.replace_notes(notes),
                     Err(error) => self.inspector.notes.error = Some(super::error_text(&error)),

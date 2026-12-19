@@ -32,8 +32,8 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
 - **Graph-first editing:** pan and zoom the canvas, switch between All,
   Pedigree, Family and Descendants views, and double-click a person to edit.
 - **Evidence and research:** sources, citations and reusable citation links;
-  facts and events with witnesses; notes, tasks, groups, labels and
-  bookmarks.
+  facts and events with witnesses; notes with a global Notes view, tasks,
+  groups, labels and bookmarks.
 - **Places and maps:** hierarchical place records with types, enclosed-by
   links, alternate names and date ranges; optional OpenStreetMap geocoding
   and raster tiles, and gazetteer search.

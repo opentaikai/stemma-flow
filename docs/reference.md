@@ -176,7 +176,7 @@ cancelled.
   filter and surname/gender/updated sorting. Relationship, notes, count and
   fact-text columns are disabled in this mode.
 - **Records** provides paged lists for events, places, sources, repositories,
-  tasks, groups and media with server-side filters.
+  tasks, groups, media and notes with server-side filters.
 - **Focused graphs** load only the selected ancestor, family or descendant
   neighborhood and reuse the normal canvas layout and connectors. The full
   All graph, the relationship-to-root column and tree-wide reports remain
@@ -561,6 +561,31 @@ and custom facts.
 - The view is read-only. Editing remains in the person/family editors and the
   place-usage event editor; this tab does not create or delete events.
 
+## Notes view
+
+The **Notes** tab lists every first-class note in the tree in a virtualized,
+filterable table. Source, repository and media note fields remain in their
+own editors and are not included.
+
+- The text filter searches note bodies, owner labels, owner details and owner
+  type. The type combo filters Person, Family, Event, Citation and Place
+  notes.
+- Type, owner, note and updated columns are sortable, and the table shows the
+  visible and total note counts. Header labels are plain text; the active
+  sort is shown in bold. Column widths adapt to the available space so larger
+  fonts and zoom levels keep the right-hand columns visible.
+- The table shows a one-line preview; clicking a row selects the note and
+  opens its full wrapped text, owner details and timestamps in the detail pane
+  below the table. Long notes scroll inside the pane.
+- Notes attached to private owners are marked **private** and can be hidden
+  with **Show private**.
+- Clicking the owner opens that record: people focus in Graph View, families
+  open Family view, events open the event editor, places open the Places
+  editor and citations open their source in the Sources tab.
+- **Edit** in the row or detail pane opens the shared notes dialog with that
+  note already selected for editing; adding and deleting notes stays in the
+  same dialog. Saving or deleting a note refreshes the list.
+
 ## Date calculator and calendar
 
 **Tools > Date Calculator…** opens a modeless date tool with two modes:
@@ -708,8 +733,9 @@ are removed, and families with no visible member are not exported.
 
 ## Graph View, People, Couples, Associations, Places, Media, Research, Fact Types, Sources & inspector
 
-With a tree open the `eframe` window (1200x800) shows a tab bar with ten
-views (the app always launches on Graph View):
+With a tree open the `eframe` window (1200x800) shows a tab bar of the main
+views, wrapping onto another row when the window or font size is too narrow
+(the app always launches on Graph View):
 
 - **Graph View** — the interactive canvas: opening (or reloading) a tree
   **fits the whole scene** inside the viewport, then **Pan** with the
@@ -793,7 +819,8 @@ views (the app always launches on Graph View):
 - **Notes** — one reusable dialog lists a record's notes and supports
   adding, editing and deleting them. It opens from the person **Notes**
   card, the **Families** card, vital and other fact rows, each citation and
-  the place editor. Notes are plain text and save independently of the
+  the place editor. The **Notes** tab also aggregates every plain-text note
+  in the tree; see **Notes view** below. Notes save independently of the
   person form.
 - **Places** — a filterable, sortable grid of the tree's shared place
   records with type, parent, event counts, notes, latitude and longitude.

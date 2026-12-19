@@ -16,6 +16,7 @@ pub enum AppTab {
     Map,
     Media,
     Events,
+    Notes,
     Research,
     FactTypes,
     Sources,
@@ -24,7 +25,7 @@ pub enum AppTab {
 
 /// Renders the tab row and updates `active` when a tab is clicked.
 pub fn show(ui: &mut Ui, active: &mut AppTab) {
-    ui.horizontal(|ui| buttons(ui, active));
+    ui.horizontal_wrapped(|ui| buttons(ui, active));
 }
 
 /// Draws only the tab buttons, for embedding in an existing toolbar row.
@@ -37,6 +38,7 @@ pub fn buttons(ui: &mut Ui, active: &mut AppTab) {
     ui.selectable_value(active, AppTab::Map, tr("tabs.map"));
     ui.selectable_value(active, AppTab::Media, tr("tabs.media"));
     ui.selectable_value(active, AppTab::Events, tr("tabs.events"));
+    ui.selectable_value(active, AppTab::Notes, tr("tabs.notes"));
     ui.selectable_value(active, AppTab::Research, tr("tabs.research"));
     ui.selectable_value(active, AppTab::FactTypes, tr("tabs.fact_types"));
     ui.selectable_value(active, AppTab::Sources, tr("tabs.sources"));
