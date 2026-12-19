@@ -363,8 +363,9 @@ def translate_batch(engine, texts: list[str], code: str) -> list[str]:
             lines = output.split("\n")
             if len(lines) == len(texts):
                 return lines
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - retry translator transport failures
+            time.sleep(2 * (attempt + 1))
+            continue
         time.sleep(2 * (attempt + 1))
     results = []
     for text in texts:
@@ -373,7 +374,7 @@ def translate_batch(engine, texts: list[str], code: str) -> list[str]:
             try:
                 translated = request(engine, text, code)
                 break
-            except Exception:
+            except Exception:  # noqa: BLE001 - retry translator transport failures
                 time.sleep(2 * (attempt + 1))
         results.append(translated)
     return results
@@ -389,7 +390,10 @@ def main() -> int:
     try:
         import translators as ts
     except ImportError:
-        print("translators is not installed; run: pip install translators", file=sys.stderr)
+        print(
+            "translators is not installed; run: pip install translators",
+            file=sys.stderr,
+        )
         return 1
 
     with (LOCALES / "en.toml").open("rb") as handle:
