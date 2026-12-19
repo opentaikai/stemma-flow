@@ -9,7 +9,7 @@ use crate::db::associations::AssociationRecord;
 use crate::db::groups::GroupSummary;
 use crate::db::labels::LabelSummary;
 use crate::db::media::MediaOwner;
-use crate::db::notes::NoteOwner;
+use crate::db::notes::{Note, NoteOwner};
 use crate::db::tasks::TaskOwner;
 use crate::i18n::{tr, tr_args};
 
@@ -231,9 +231,21 @@ pub(super) fn notes_card(
     ui: &mut Ui,
     person: &Person,
     surname_first: bool,
+    notes: &[Note],
 ) -> Option<InspectorAction> {
     let mut action = None;
     card(ui, tr("inspector.card_notes"), |ui| {
+        if notes.is_empty() {
+            ui.label(RichText::new(tr("notes.empty")).weak());
+        } else {
+            for (index, note) in notes.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
+                ui.add(egui::Label::new(RichText::new(&note.body)).wrap());
+            }
+            ui.add_space(2.0);
+        }
         if ui.button(tr("inspector.edit_notes")).clicked() {
             action = Some(InspectorAction::OpenNotes {
                 owner: NoteOwner::Person(person.id.clone()),

@@ -4299,6 +4299,8 @@ mod tests {
         window.open_notes(owner.clone(), "Notes — Ada King".to_string());
         assert!(window.inspector.notes.notes.is_empty());
         assert_eq!(window.inspector.notes.target.as_ref(), Some(&owner));
+        assert_eq!(window.inspector.notes.editing, None);
+        assert!(window.inspector.notes.draft.is_empty());
 
         window
             .app
@@ -4310,9 +4312,28 @@ mod tests {
             window.inspector.notes.notes[0].body,
             "First line\nSecond line"
         );
-
         let note_id = window.inspector.notes.notes[0].id.clone();
+        assert_eq!(
+            window.inspector.notes.editing.as_deref(),
+            Some(note_id.as_str())
+        );
+        assert_eq!(window.inspector.notes.draft, "First line\nSecond line");
+
+        window
+            .app
+            .add_note(&owner, "Second note")
+            .expect("second note saves");
+        window.open_notes(owner.clone(), "Notes — Ada King".to_string());
+        assert_eq!(window.inspector.notes.notes.len(), 2);
+        assert_eq!(window.inspector.notes.editing, None);
+        assert!(window.inspector.notes.draft.is_empty());
+        let second_id = window.inspector.notes.notes[1].id.clone();
+
         window.app.delete_note(&note_id).expect("note deletes");
+        window
+            .app
+            .delete_note(&second_id)
+            .expect("second note deletes");
         assert!(window.app.list_notes(&owner).expect("list").is_empty());
 
         let _ = std::fs::remove_file(&db_file);
@@ -4372,6 +4393,49 @@ mod tests {
         });
         assert_eq!(window.tab, tabs::AppTab::Places);
         assert_eq!(window.places.selected.as_deref(), Some(place_id.as_str()));
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn inspector_shows_person_notes_and_editor_snapshot() {
+        let db_file = temp_path("db");
+        import_people(&db_file, "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n0 TRLR\n");
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let person_id = window.session.rows.first().expect("one person").id.clone();
+        let owner = crate::db::notes::NoteOwner::Person(person_id.clone());
+        window
+            .app
+            .add_note(&owner, "Visible note\nSecond line")
+            .expect("note saves");
+        window.app.set_selected_person(Some(person_id.clone()));
+        window.sync_inspector_form();
+        window.sync_person_notes();
+        assert_eq!(window.inspector.person_notes.len(), 1);
+        assert_eq!(
+            window.inspector.person_notes[0].body,
+            "Visible note\nSecond line"
+        );
+
+        window.open_person_editor(&person_id);
+        let editor = window
+            .inspector
+            .person_editor
+            .as_ref()
+            .expect("editor opens");
+        assert_eq!(editor.notes.len(), 1);
+        assert_eq!(editor.notes[0].body, "Visible note\nSecond line");
+        window.inspector.person_notes.clear();
+        window.inspector.person_notes_owner = None;
+        window.sync_person_notes();
+        assert_eq!(
+            window.inspector.person_notes.len(),
+            1,
+            "invalidated notes reload for the selected person"
+        );
 
         let _ = std::fs::remove_file(&db_file);
     }

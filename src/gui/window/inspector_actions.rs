@@ -130,6 +130,10 @@ impl TreeWindow {
             .app
             .list_labels_for_person(person_id)
             .unwrap_or_default();
+        let notes = self
+            .app
+            .list_notes(&NoteOwner::Person(person_id.to_string()))
+            .unwrap_or_default();
         Some(PersonEditor {
             person_id: person_id.to_string(),
             saved_form,
@@ -140,6 +144,7 @@ impl TreeWindow {
             citations,
             associations,
             associations_owner: Some(person_id.to_string()),
+            notes,
             privacy,
             groups,
             labels,
@@ -458,6 +463,7 @@ impl TreeWindow {
             .cloned()
             .unwrap_or_default();
         let associations = editor.associations.clone();
+        let notes = editor.notes.clone();
         let groups = editor.groups.clone();
         let dates = self.session.dates.get(&person_id).cloned();
         let root_relationship = self
@@ -489,6 +495,7 @@ impl TreeWindow {
                 labels: &editor.labels,
                 bookmarked: editor.bookmarked,
                 facts: &facts,
+                notes: &notes,
                 privacy: editor.privacy.as_ref(),
                 root_relationship: root_relationship.as_deref(),
                 is_root,
@@ -582,6 +589,7 @@ impl TreeWindow {
         self.sync_citations();
         self.sync_alternate_names();
         self.sync_associations();
+        self.sync_person_notes();
         let Some(person_id) = self.app.selected_person_id() else {
             return;
         };
@@ -605,6 +613,7 @@ impl TreeWindow {
             inspector::reverse_marriage_places(&mut connections);
         }
         let associations = &self.inspector.associations;
+        let person_notes = &self.inspector.person_notes;
         let is_root = self.session.tree_settings.root_person_id.as_deref() == Some(person_id);
         let audit_mode = self.session.tree_settings.audit_mode;
         let facts = self
@@ -623,6 +632,7 @@ impl TreeWindow {
             labels: &[],
             bookmarked,
             facts,
+            notes: person_notes,
             privacy: self.inspector.person_privacy.as_ref(),
             root_relationship: root_relationship.as_deref(),
             is_root,
@@ -801,7 +811,16 @@ impl TreeWindow {
 
     pub(super) fn open_notes(&mut self, owner: NoteOwner, title: String) {
         match self.app.list_notes(&owner) {
-            Ok(notes) => self.inspector.notes.open(owner, title, notes),
+            Ok(notes) => {
+                if matches!(&owner, NoteOwner::Person(_)) && notes.len() == 1 {
+                    let note_id = notes[0].id.clone();
+                    self.inspector
+                        .notes
+                        .open_editing(owner, title, notes, &note_id);
+                } else {
+                    self.inspector.notes.open(owner, title, notes);
+                }
+            }
             Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
@@ -834,18 +853,52 @@ impl TreeWindow {
             Ok(()) => {
                 self.inspector.notes.finish_edit();
                 self.notes.loaded = false;
-                match self.app.list_notes(&owner) {
-                    Ok(notes) => self.inspector.notes.replace_notes(notes),
-                    Err(error) => self.inspector.notes.error = Some(super::error_text(&error)),
-                }
+                let fresh_notes = match self.app.list_notes(&owner) {
+                    Ok(notes) => {
+                        self.inspector.notes.replace_notes(notes.clone());
+                        Some(notes)
+                    }
+                    Err(error) => {
+                        self.inspector.notes.error = Some(super::error_text(&error));
+                        None
+                    }
+                };
                 match owner {
                     NoteOwner::Place(_) => self.places.loaded = false,
                     NoteOwner::Citation(_) => self.inspector.citations.loaded = false,
                     NoteOwner::Event(_) => self.reload_scene_quiet(),
-                    NoteOwner::Person(_) | NoteOwner::Family(_) => {}
+                    NoteOwner::Person(person_id) => {
+                        self.inspector.person_notes_owner = None;
+                        if let Some(notes) = fresh_notes
+                            && let Some(editor) = &mut self.inspector.person_editor
+                            && editor.person_id == person_id
+                        {
+                            editor.notes = notes;
+                        }
+                    }
+                    NoteOwner::Family(_) => {}
                 }
             }
             Err(error) => self.inspector.notes.error = Some(super::error_text(&error)),
+        }
+    }
+
+    pub(super) fn sync_person_notes(&mut self) {
+        let current = self.app.selected_person_id().map(str::to_string);
+        if self.inspector.person_notes_owner == current {
+            return;
+        }
+        self.inspector.person_notes_owner = current.clone();
+        let Some(person_id) = current else {
+            self.inspector.person_notes.clear();
+            return;
+        };
+        match self.app.list_notes(&NoteOwner::Person(person_id)) {
+            Ok(notes) => self.inspector.person_notes = notes,
+            Err(error) => {
+                self.inspector.person_notes.clear();
+                self.app.set_status(super::error_status(error));
+            }
         }
     }
 

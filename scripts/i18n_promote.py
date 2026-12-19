@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
 from i18n_status import DRAFTS, LOCALES, check_catalog, load_catalog
 
@@ -40,7 +39,10 @@ def main() -> int:
     catalog = load_catalog(draft)
     errors = check_catalog(args.code, english, catalog)
     if errors:
-        print(f"{args.code}: {len(errors)} issue(s); fix before promotion", file=sys.stderr)
+        print(
+            f"{args.code}: {len(errors)} issue(s); fix before promotion",
+            file=sys.stderr,
+        )
         for error in errors:
             print(f"  {error}", file=sys.stderr)
         return 1

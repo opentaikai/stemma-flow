@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import csv
 import re
-import sys
 import tomllib
 from pathlib import Path
 
@@ -104,11 +103,7 @@ def check_catalog(
         if f"{base}_one" not in source and f"{base}_other" not in source:
             errors.append(f"unexpected plural key {key}")
 
-    bases = {
-        base
-        for key in source
-        if (base := plural_base(key)) is not None
-    }
+    bases = {base for key in source if (base := plural_base(key)) is not None}
     for base in sorted(bases):
         for category in required_categories(code):
             if f"{base}_{category}" not in target:
@@ -147,11 +142,7 @@ def main() -> int:
     german = load_catalog(german_path) if german_path.is_file() else {}
 
     directory = DRAFTS if args.drafts else LOCALES
-    catalogs = sorted(
-        path
-        for path in directory.glob("*.toml")
-        if path.stem != "en"
-    )
+    catalogs = sorted(path for path in directory.glob("*.toml") if path.stem != "en")
     if args.drafts:
         catalogs = sorted(DRAFTS.glob("*.toml"))
 

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::db::associations::AssociationRecord;
 use crate::db::facts::PersonFact;
+use crate::db::notes::Note;
 use crate::db::privacy::PersonPrivacy;
 use crate::gui::associations::AssociationForm;
 use crate::gui::audit::AuditDraft;
@@ -31,6 +32,8 @@ pub(in crate::gui) struct InspectorState {
     pub(super) person_editor: Option<PersonEditor>,
     pub(super) citations: CitationsState,
     pub(super) person_facts: HashMap<String, Vec<PersonFact>>,
+    pub(super) person_notes: Vec<Note>,
+    pub(super) person_notes_owner: Option<String>,
     pub(super) person_privacy: Option<PersonPrivacy>,
     pub(super) associations: Vec<AssociationRecord>,
     pub(super) associations_owner: Option<String>,
@@ -45,6 +48,8 @@ impl InspectorState {
         self.names = Default::default();
         self.citations = Default::default();
         self.person_privacy = None;
+        self.person_notes.clear();
+        self.person_notes_owner = None;
         self.notes = Default::default();
         self.person_editor = None;
         self.associations.clear();

@@ -158,8 +158,7 @@ def write_family(
     out.write(f"0 @F{family_id}@ FAM\n")
     out.write(f"1 HUSB @P{husband_id}@\n")
     out.write(f"1 WIFE @P{wife_id}@\n")
-    for child_id in children:
-        out.write(f"1 CHIL @P{child_id}@\n")
+    out.writelines(f"1 CHIL @P{child_id}@\n" for child_id in children)
 
 
 def write_person(

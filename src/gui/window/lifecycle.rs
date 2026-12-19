@@ -350,6 +350,7 @@ impl TreeWindow {
         self.map.loaded = false;
         self.events.loaded = false;
         self.notes.loaded = false;
+        self.inspector.person_notes_owner = None;
         self.media.albums_loaded = false;
         self.refresh_person_badges();
         self.reload_bookmarks();
