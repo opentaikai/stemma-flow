@@ -54,7 +54,7 @@ Priority:
 | Facts and events | partial | P0 | Read-only facts with witness editing; generic editor pending |
 | Places | partial | P0 | Place records in schema v2; no place page yet |
 | Names | done | P0 | Primary pieces, alternates and married names |
-| Notes | done | P1 | Plain text on people, families, facts, citations and places with a global category view; rich text deferred |
+| Notes | done | P1 | Plain text notes on people, families, facts, citations and places; person inspector previews notes and a global category view lists them all; rich text deferred |
 | Search | partial | P1 | Watch-list name filter and relation picker only |
 | Media, maps, tasks, groups, merge, reports, backups | partial | P1 | Media and research UI complete; albums, maps, merge and backups pending |
 | Online integrations, DNA, AI | deferred | P2 | Opt-in, later phases |
@@ -98,7 +98,7 @@ places, facts, alternate names and notes as first-class records.
 | Private facts and privacy suppression on export | done | P1 | Private people/facts, living detection and opt-in export |
 | Alternate names and name pieces (prefix, suffix) | done | P1 | Primary pieces, typed alternates and married names |
 | Surname-first display option | done | P2 | Per-tree View toggle across composed names |
-| Notes on person, family, fact, citation and place | done | P0 | First-class notes table; legacy person, citation and place notes migrate |
+| Notes on person, family, fact, citation and place | done | P0 | First-class notes table; person inspector previews notes; legacy person, citation and place notes migrate |
 | Associations (friends, associates, neighbours) | done | P2 | Directed links, relationship labels and person ASSO/RELA GEDCOM |
 | LDS ordinances | done | P1 | Five event types with temple, status and sealing-family fields; GEDCOM round-trip and person-centred editor |
 | Media records and links to people, families, facts, sources and places | done | P1 | Media tab, external paths, thumbnails, attachment dialog and OBJE round-trip |

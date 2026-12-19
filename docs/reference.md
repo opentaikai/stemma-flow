@@ -816,12 +816,13 @@ views, wrapping onto another row when the window or font size is too narrow
   names. The separate Given Name and Surname columns keep their normal
   order, and GEDCOM output stays canonical. The preference lives in the
   tree database, so reopening the file restores it.
-- **Notes** — one reusable dialog lists a record's notes and supports
-  adding, editing and deleting them. It opens from the person **Notes**
-  card, the **Families** card, vital and other fact rows, each citation and
-  the place editor. The **Notes** tab also aggregates every plain-text note
-  in the tree; see **Notes view** below. Notes save independently of the
-  person form.
+- **Notes** — the person inspector **Notes** card displays that person's
+  note text directly, wrapping long notes inside the scrollable panel, and
+  its **Edit notes…** button opens the reusable dialog for adding, editing
+  and deleting notes. The dialog also opens from the **Families** card,
+  vital and other fact rows, each citation and the place editor. The
+  **Notes** tab aggregates every plain-text note in the tree; see
+  **Notes view** below. Notes save independently of the person form.
 - **Places** — a filterable, sortable grid of the tree's shared place
   records with type, parent, event counts, notes, latitude and longitude.
   The editor changes the canonical name, place type, enclosed-by parent,
@@ -1105,10 +1106,11 @@ views, wrapping onto another row when the window or font size is too narrow
   every family the person belongs to, an **Associations** card lists
   directed links with relationship labels and opens a dialog to search
   people and add, edit or delete them, **Vital Facts** and **Other Facts**
-  expose their event notes and media, a **Media** card opens the attachment dialog and a **Tasks** card opens
-  the task linker; the **Notes** card opens a shared dialog for adding,
-  editing and deleting notes. Profile and vital fields still
-  commit together on save; notes save independently.
+  expose their event notes and media, a **Media** card opens the attachment
+  dialog and a **Tasks** card opens the task linker; the **Notes** card
+  previews the person's notes and opens the shared dialog for adding,
+  editing and deleting them. Profile and vital fields still commit together
+  on save; notes save independently.
 
 `src/gui` builds it from straight SQLite data each time an import or person
 mutation finishes; the three largest areas — `gui::layout`, `gui::window`
