@@ -54,7 +54,7 @@ Priority:
 | Facts and events | partial | P0 | Read-only facts with witness editing; generic editor pending |
 | Places | partial | P0 | Place records in schema v2; no place page yet |
 | Names | done | P0 | Primary pieces, alternates and married names |
-| Notes | done | P1 | Plain text on people, families, facts, citations and places; rich text deferred |
+| Notes | done | P1 | Plain text on people, families, facts, citations and places with a global category view; rich text deferred |
 | Search | partial | P1 | Watch-list name filter and relation picker only |
 | Media, maps, tasks, groups, merge, reports, backups | partial | P1 | Media and research UI complete; albums, maps, merge and backups pending |
 | Online integrations, DNA, AI | deferred | P2 | Opt-in, later phases |
@@ -120,6 +120,7 @@ places, facts, alternate names and notes as first-class records.
 | Couple list view | done | P2 | Sortable/filterable pairs with Family graph navigation |
 | Association view | done | P2 | Directed sortable/filterable list with edit/delete |
 | Global Events category view | done | P1 | Filterable, sortable all-events table with category filter, owner and place navigation |
+| Global Notes category view | done | P2 | Filterable, sortable all-notes table with owner-type filter, privacy toggle, owner navigation and shared edit dialog |
 | Root person and relationship-to-root display | done | P1 | Per-tree root; People column and inspector label |
 | Relationship calculator between any two people | done | P1 | Tools dialog with label, path and common ancestor |
 | Duplicate check while adding a person | done | P1 | Scored suggestions in the New Person and relation dialogs |
@@ -232,7 +233,7 @@ long research sessions.
 | Focused large-tree graphs | done | P1 | On-demand ancestor, family and descendant subsets reuse the existing layout and connectors; the inspector loads parents, spouses and children on demand, and bookmarks load names without the full tree |
 | Large-tree background loading | done | P1 | Search, People pages, focused neighborhoods and inspector context use worker connections with phase progress, cancellation and superseding requests; import/export already run as background jobs |
 | Indexed large-tree name search | done | P1 | Prefix search over indexed surname and given-name columns; FTS5 across notes, places and facts remains future work |
-| Paged global record lists | done | P1 | Events, places, sources, repositories, tasks, groups and media page by rowid with server-side filters instead of loading whole tables |
+| Paged global record lists | done | P1 | Events, places, sources, repositories, tasks, groups, media and notes page by rowid with server-side filters instead of loading whole tables |
 | Streaming GEDCOM transfer | done | P1 | Export streams directly to the destination file; import/export report progress and can be cancelled; website export asks for confirmation above 50,000 people |
 | Database tuning and indexes | done | P1 | Partial BIRTH/DEATH and typed family-event indexes, 64 MiB page cache, 256 MiB mmap, PRAGMA optimize after migrations/imports, and REINDEX/ANALYZE maintenance |
 | Full All-tree graph at 1.4M | deferred | P2 | Not practical or useful at that scale; focused pedigree, family and descendant views are the supported path |
