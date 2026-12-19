@@ -38,6 +38,7 @@ pub struct NotesViewState {
     pub kind: Option<NoteOwnerKind>,
     pub show_private: bool,
     pub sort: Option<(NoteSort, bool)>,
+    pub selected: Option<String>,
     pub loaded: bool,
     pub error: Option<String>,
 }
@@ -50,6 +51,7 @@ impl Default for NotesViewState {
             kind: None,
             show_private: true,
             sort: Some((NoteSort::Updated, false)),
+            selected: None,
             loaded: false,
             error: None,
         }
@@ -68,6 +70,27 @@ pub enum NotesViewEvent {
         note_id: String,
         owner_label: String,
     },
+}
+
+/// Computed widths for the fixed Notes table columns.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct NoteColumnWidths {
+    kind: f32,
+    owner: f32,
+    updated: f32,
+    actions: f32,
+}
+
+/// Sizes the non-remaining columns from the available table width so larger
+/// fonts and narrower windows never clip the right-hand columns.
+fn column_widths(available: f32) -> NoteColumnWidths {
+    let usable = (available - 48.0).max(40.0);
+    NoteColumnWidths {
+        kind: usable * 0.12,
+        owner: usable * 0.22,
+        updated: usable * 0.17,
+        actions: (usable * 0.11).clamp(50.0, 90.0).min(usable * 0.30),
+    }
 }
 
 /// Draws the Notes tab.
@@ -133,17 +156,30 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
         return event;
     }
 
+    if let Some(selected) = &state.selected
+        && !visible.iter().any(|&index| {
+            state
+                .notes
+                .get(index)
+                .is_some_and(|row| &row.id == selected)
+        })
+    {
+        state.selected = None;
+    }
+    let selected_id = state.selected.clone();
     let available = ui.available_height();
-    ui.allocate_ui(egui::vec2(ui.available_width(), available.max(0.0)), |ui| {
+    let grid_height = (available * 0.5).max(140.0).min(available.max(0.0));
+    let mut new_selected = None;
+    ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
+        let widths = column_widths(ui.available_width());
         let mut sort_clicked = None;
         TableBuilder::new(ui)
             .striped(true)
-            .resizable(true)
-            .column(Column::auto().at_least(100.0))
-            .column(Column::auto().at_least(180.0))
-            .column(Column::remainder().at_least(240.0))
-            .column(Column::auto().at_least(140.0))
-            .column(Column::auto().at_least(70.0))
+            .column(Column::initial(widths.kind).clip(true))
+            .column(Column::initial(widths.owner).clip(true))
+            .column(Column::remainder().clip(true))
+            .column(Column::initial(widths.updated).clip(true))
+            .column(Column::initial(widths.actions).clip(true))
             .header(22.0, |mut header| {
                 for column in [
                     NoteSort::Kind,
@@ -152,17 +188,8 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
                     NoteSort::Updated,
                 ] {
                     header.col(|ui| {
-                        let arrow = match state.sort {
-                            Some((active, true)) if active == column => {
-                                crate::gui::symbols::SORT_ASC
-                            }
-                            Some((active, false)) if active == column => {
-                                crate::gui::symbols::SORT_DESC
-                            }
-                            _ => "",
-                        };
                         let strong = state.sort.map(|(active, _)| active) == Some(column);
-                        let text = format!("{}{arrow}", tr(column.label()));
+                        let text = tr(column.label());
                         let label = egui::Label::new(if strong {
                             RichText::new(text).strong()
                         } else {
@@ -186,8 +213,15 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
                     let Some(record) = state.notes.get(index) else {
                         return;
                     };
+                    row.set_selected(selected_id.as_deref() == Some(record.id.as_str()));
                     row.col(|ui| {
-                        ui.label(tr(record.owner.kind().label_key()));
+                        let response = ui.add(
+                            egui::Label::new(tr(record.owner.kind().label_key()))
+                                .sense(Sense::click()),
+                        );
+                        if response.clicked() {
+                            new_selected = Some(record.id.clone());
+                        }
                     });
                     row.col(|ui| {
                         ui.horizontal(|ui| {
@@ -208,8 +242,12 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
                     });
                     row.col(|ui| {
                         let first = record.body.lines().next().unwrap_or_default();
-                        let response = ui.add(egui::Label::new(first).truncate());
-                        if record.body != first {
+                        let response =
+                            ui.add(egui::Label::new(first).truncate().sense(Sense::click()));
+                        if response.clicked() {
+                            new_selected = Some(record.id.clone());
+                        }
+                        if record.body.contains('\n') || record.body.chars().count() > 60 {
                             response.on_hover_text(&record.body);
                         }
                     });
@@ -219,7 +257,13 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
                         } else {
                             record.updated_at.as_str()
                         };
-                        ui.label(RichText::new(updated).weak().small());
+                        let response = ui.add(
+                            egui::Label::new(RichText::new(updated).weak().small())
+                                .sense(Sense::click()),
+                        );
+                        if response.clicked() {
+                            new_selected = Some(record.id.clone());
+                        }
                     });
                     row.col(|ui| {
                         if ui.small_button(tr("common.edit")).clicked() {
@@ -236,9 +280,72 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
             toggle_sort(state, column);
         }
     });
+    if let Some(id) = new_selected {
+        state.selected = Some(id);
+    }
+    ui.separator();
+    let detail_height = ui.available_height().max(0.0);
+    ui.allocate_ui(egui::vec2(ui.available_width(), detail_height), |ui| {
+        note_detail(ui, state, &mut event);
+    });
+    let remaining = ui.available_height();
+    if remaining > 0.1 {
+        ui.allocate_space(egui::vec2(ui.available_width(), remaining));
+    }
     event
 }
 
+fn note_detail(ui: &mut Ui, state: &NotesViewState, event: &mut Option<NotesViewEvent>) {
+    let Some(selected) = state.selected.as_deref() else {
+        ui.label(RichText::new(tr("notes.select_prompt")).weak().size(13.0));
+        return;
+    };
+    let Some(record) = state.notes.iter().find(|note| note.id == selected) else {
+        ui.label(RichText::new(tr("notes.select_prompt")).weak().size(13.0));
+        return;
+    };
+    egui::ScrollArea::vertical()
+        .id_salt("note_detail")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr(record.owner.kind().label_key())).strong());
+                let label = owner_display(record);
+                if ui.link(label).clicked() {
+                    *event = Some(NotesViewEvent::OpenOwner {
+                        owner: record.owner.clone(),
+                        citation_source_id: record.citation_source_id.clone(),
+                    });
+                }
+                if record.private {
+                    ui.label(RichText::new(tr("notes.private")).weak().small());
+                }
+                if !record.owner_detail.trim().is_empty() {
+                    ui.label(RichText::new(&record.owner_detail).weak().small());
+                }
+            });
+            let updated = if record.updated_at.trim().is_empty() {
+                "\u{2014}"
+            } else {
+                record.updated_at.as_str()
+            };
+            ui.label(
+                RichText::new(format!("{}: {updated}", tr("notes.column_updated")))
+                    .weak()
+                    .small(),
+            );
+            ui.separator();
+            ui.add(egui::Label::new(RichText::new(&record.body)).wrap());
+            ui.add_space(4.0);
+            if ui.button(tr("common.edit")).clicked() {
+                *event = Some(NotesViewEvent::EditNote {
+                    owner: record.owner.clone(),
+                    note_id: record.id.clone(),
+                    owner_label: owner_display(record).to_string(),
+                });
+            }
+        });
+}
 fn owner_display(record: &NoteListRow) -> &str {
     let label = record.owner_label.trim();
     if label.is_empty() {
@@ -397,5 +504,45 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(!output.shapes.is_empty());
+    }
+
+    #[test]
+    fn selected_note_renders_full_text_detail_headless() {
+        let ctx = Context::default();
+        let mut state = state();
+        state.notes[0].body = "First line\nSecond line".to_string();
+        state.selected = Some("n1".to_string());
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            assert!(show(ui, &mut state).is_none());
+        });
+        output.textures_delta.clear();
+        assert!(!output.shapes.is_empty());
+        assert_eq!(state.selected.as_deref(), Some("n1"));
+    }
+
+    #[test]
+    fn clears_selection_hidden_by_filter() {
+        let ctx = Context::default();
+        let mut state = state();
+        state.selected = Some("n2".to_string());
+        state.filter = "correspondent".to_string();
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            assert!(show(ui, &mut state).is_none());
+        });
+        output.textures_delta.clear();
+        assert_eq!(state.selected, None);
+    }
+
+    #[test]
+    fn column_widths_leave_room_for_note_and_fit_available_width() {
+        for available in [320.0, 520.0, 900.0, 1400.0] {
+            let widths = column_widths(available);
+            let fixed = widths.kind + widths.owner + widths.updated + widths.actions;
+            assert!(
+                fixed + 48.0 < available,
+                "fixed widths overflow at {available}"
+            );
+            assert!(widths.actions >= 30.0, "edit action stays visible");
+        }
     }
 }
