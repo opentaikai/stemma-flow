@@ -1,10 +1,13 @@
 //! Citation persistence, reusable citation links and Evidence Explained
 //! quality values.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::db::{DbError, DbResult};
+use crate::model::name::format_name;
 use crate::model::quality::{Certainty, EvidenceQuality, InformationQuality, SourceQuality};
 
 /// One citation attached to one of a person's events.
@@ -45,6 +48,41 @@ pub struct SourceCitation {
     pub quality_evidence: Option<EvidenceQuality>,
     pub quality_certainty: Option<Certainty>,
     pub usage: i64,
+}
+
+/// One linked event and owner for a citation in the global Citations view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitationListUse {
+    pub event_id: String,
+    pub event_type: String,
+    pub event_label: String,
+    pub event_date: Option<String>,
+    pub place_id: Option<String>,
+    pub place: Option<String>,
+    pub person_id: Option<String>,
+    pub family_id: Option<String>,
+    pub husband_id: Option<String>,
+    pub wife_id: Option<String>,
+    pub owner_label: String,
+    pub private: bool,
+}
+
+/// One canonical citation with all of its uses for the global Citations view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitationListRow {
+    pub id: String,
+    pub source_id: String,
+    pub source_title: String,
+    pub page: Option<String>,
+    pub data_date: Option<String>,
+    pub data_text: Option<String>,
+    pub media_type: Option<String>,
+    pub quality_source: Option<SourceQuality>,
+    pub quality_information: Option<InformationQuality>,
+    pub quality_evidence: Option<EvidenceQuality>,
+    pub quality_certainty: Option<Certainty>,
+    pub uses: Vec<CitationListUse>,
+    pub private: bool,
 }
 
 /// The editable parts of a citation.
@@ -118,6 +156,182 @@ pub fn list_person_citations(conn: &Connection, person_id: &str) -> DbResult<Vec
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+fn row_name(row: &Row<'_>, offset: usize, surname_first: bool) -> rusqlite::Result<String> {
+    let prefix: Option<String> = row.get(offset)?;
+    let given: Option<String> = row.get(offset + 1)?;
+    let middle: Option<String> = row.get(offset + 2)?;
+    let surname: Option<String> = row.get(offset + 3)?;
+    let suffix: Option<String> = row.get(offset + 4)?;
+    Ok(format_name(
+        prefix.as_deref().unwrap_or(""),
+        given.as_deref().unwrap_or(""),
+        middle.as_deref().unwrap_or(""),
+        surname.as_deref().unwrap_or(""),
+        suffix.as_deref().unwrap_or(""),
+        surname_first,
+    ))
+}
+
+/// Lists every citation in the tree with source details, quality fields and
+/// all linked events/owners.
+pub fn list_all_citations(
+    conn: &Connection,
+    surname_first: bool,
+) -> DbResult<Vec<CitationListRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.id, c.source_id, s.title, c.page_or_reference, c.data_date,
+                c.data_text, c.media_type,
+                c.quality_source, c.quality_information, c.quality_evidence,
+                c.quality_certainty,
+                cl.event_id, e.event_type, COALESCE(ft.label, e.event_type), e.date,
+                e.place_id, pl.name, e.private,
+                e.person_id, e.family_id, f.husband_id, f.wife_id,
+                p.name_prefix, p.given_name, p.middle_name, p.surname, p.name_suffix, p.private,
+                h.name_prefix, h.given_name, h.middle_name, h.surname, h.name_suffix, h.private,
+                w.name_prefix, w.given_name, w.middle_name, w.surname, w.name_suffix, w.private
+         FROM citations c
+         JOIN sources s ON s.id = c.source_id
+         LEFT JOIN citation_links cl ON cl.citation_id = c.id
+         LEFT JOIN events e ON e.id = cl.event_id
+         LEFT JOIN fact_types ft ON ft.key = e.event_type
+         LEFT JOIN places pl ON pl.id = e.place_id
+         LEFT JOIN families f ON f.id = e.family_id
+         LEFT JOIN people p ON p.id = e.person_id
+         LEFT JOIN people h ON h.id = f.husband_id
+         LEFT JOIN people w ON w.id = f.wife_id
+         ORDER BY c.rowid, cl.rowid",
+    )?;
+    struct RawRow {
+        citation: CitationListRow,
+        linked_event: Option<String>,
+        person_id: Option<String>,
+        family_id: Option<String>,
+        husband_id: Option<String>,
+        wife_id: Option<String>,
+        event_type: Option<String>,
+        event_label: Option<String>,
+        event_date: Option<String>,
+        place_id: Option<String>,
+        place: Option<String>,
+        event_private: bool,
+        person_label: String,
+        person_private: bool,
+        family_label: String,
+        family_private: bool,
+    }
+    let rows = stmt.query_map([], |row| {
+        let source_quality: Option<String> = row.get(7)?;
+        let information: Option<String> = row.get(8)?;
+        let evidence: Option<String> = row.get(9)?;
+        let certainty: Option<String> = row.get(10)?;
+        let event_private = row
+            .get::<_, Option<i64>>(17)?
+            .is_some_and(|value| value != 0);
+        let person_label = row_name(row, 22, surname_first)?;
+        let person_private = row
+            .get::<_, Option<i64>>(27)?
+            .is_some_and(|value| value != 0);
+        let husband_label = row_name(row, 28, surname_first)?;
+        let husband_private = row
+            .get::<_, Option<i64>>(33)?
+            .is_some_and(|value| value != 0);
+        let wife_label = row_name(row, 34, surname_first)?;
+        let wife_private = row
+            .get::<_, Option<i64>>(39)?
+            .is_some_and(|value| value != 0);
+        let family_label = match (husband_label.is_empty(), wife_label.is_empty()) {
+            (false, false) => format!("{husband_label} & {wife_label}"),
+            (false, true) => husband_label,
+            (true, false) => wife_label,
+            (true, true) => String::new(),
+        };
+        Ok(RawRow {
+            citation: CitationListRow {
+                id: row.get(0)?,
+                source_id: row.get(1)?,
+                source_title: row.get(2)?,
+                page: row.get(3)?,
+                data_date: row.get(4)?,
+                data_text: row.get(5)?,
+                media_type: row.get(6)?,
+                quality_source: source_quality.as_deref().and_then(SourceQuality::from_key),
+                quality_information: information
+                    .as_deref()
+                    .and_then(InformationQuality::from_key),
+                quality_evidence: evidence.as_deref().and_then(EvidenceQuality::from_key),
+                quality_certainty: parse_certainty(certainty),
+                uses: Vec::new(),
+                private: false,
+            },
+            linked_event: row.get(11)?,
+            person_id: row.get(18)?,
+            family_id: row.get(19)?,
+            husband_id: row.get(20)?,
+            wife_id: row.get(21)?,
+            event_type: row.get(12)?,
+            event_label: row.get(13)?,
+            event_date: row.get(14)?,
+            place_id: row.get(15)?,
+            place: row.get(16)?,
+            event_private,
+            person_label,
+            person_private,
+            family_label,
+            family_private: husband_private || wife_private,
+        })
+    })?;
+    let mut result: Vec<CitationListRow> = Vec::new();
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    for row in rows {
+        let raw = row?;
+        let index = if let Some(index) = index_by_id.get(&raw.citation.id) {
+            *index
+        } else {
+            let index = result.len();
+            index_by_id.insert(raw.citation.id.clone(), index);
+            result.push(raw.citation);
+            index
+        };
+        let Some(event_id) = raw.linked_event else {
+            continue;
+        };
+        let private = raw.event_private
+            || if raw.person_id.is_some() {
+                raw.person_private
+            } else {
+                raw.family_private
+            };
+        let owner_label = if raw.person_id.is_some() {
+            raw.person_label
+        } else {
+            raw.family_label
+        };
+        let event_type = raw.event_type.unwrap_or_default();
+        let event_label = raw
+            .event_label
+            .filter(|label| !label.trim().is_empty())
+            .unwrap_or_else(|| event_type.clone());
+        let use_ = CitationListUse {
+            event_id,
+            event_type,
+            event_label,
+            event_date: raw.event_date,
+            place_id: raw.place_id,
+            place: raw.place,
+            person_id: raw.person_id,
+            family_id: raw.family_id,
+            husband_id: raw.husband_id,
+            wife_id: raw.wife_id,
+            owner_label,
+            private,
+        };
+        let row = &mut result[index];
+        row.private |= use_.private;
+        row.uses.push(use_);
+    }
+    Ok(result)
 }
 
 /// Lists the events the inspector can attach a citation to: birth, death and
@@ -822,6 +1036,66 @@ mod tests {
         assert_eq!(choices[0].usage, 2);
         assert_eq!(choices[1].usage, 1);
         assert_eq!(choices[0].page.as_deref(), Some("12"));
+    }
+
+    #[test]
+    fn lists_all_citations_with_uses_owners_privacy_and_unlinked() {
+        let conn = connection();
+        person(&conn, "p1", "Ada");
+        person(&conn, "p2", "Bo");
+        source(&conn, "s1", "Parish Book");
+        conn.execute_batch(
+            "INSERT INTO families (id, husband_id, wife_id) VALUES ('f1', 'p1', 'p2');
+             INSERT INTO events (id, event_type, date, person_id) VALUES
+                 ('e1', 'BIRTH', '1900', 'p1');
+             INSERT INTO events (id, event_type, date, family_id, private) VALUES
+                 ('e2', 'MARRIAGE', '1920', 'f1', 1);
+             INSERT INTO events (id, event_type, date, person_id) VALUES
+                 ('e3', 'DEATH', '1980', 'p2');
+             INSERT INTO citations
+                 (id, source_id, page_or_reference, data_date, data_text, media_type,
+                  quality_source, quality_information, quality_evidence, quality_certainty)
+             VALUES
+                 ('c1', 's1', '12', '1900', 'Transcript', 'photo',
+                  'original', 'primary', 'direct', '3'),
+                 ('c2', 's1', '13', NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+                 ('c3', 's1', '99', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+             INSERT INTO citation_links (citation_id, event_id) VALUES
+                 ('c1', 'e1'), ('c1', 'e2'), ('c2', 'e3');",
+        )
+        .expect("citation fixtures");
+
+        let rows = list_all_citations(&conn, false).expect("all citations");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].id, "c1");
+        assert_eq!(rows[0].page.as_deref(), Some("12"));
+        assert_eq!(rows[0].data_date.as_deref(), Some("1900"));
+        assert_eq!(rows[0].data_text.as_deref(), Some("Transcript"));
+        assert_eq!(rows[0].media_type.as_deref(), Some("photo"));
+        assert_eq!(rows[0].quality_source, Some(SourceQuality::Original));
+        assert_eq!(
+            rows[0].quality_information,
+            Some(InformationQuality::Primary)
+        );
+        assert_eq!(rows[0].quality_evidence, Some(EvidenceQuality::Direct));
+        assert_eq!(rows[0].quality_certainty, Some(Certainty::Primary));
+        assert_eq!(rows[0].uses.len(), 2);
+        assert_eq!(rows[0].uses[0].owner_label, "Ada King");
+        assert_eq!(rows[0].uses[1].owner_label, "Ada King & Bo King");
+        assert_eq!(rows[0].uses[1].event_label, "Marriage");
+        assert!(rows[0].private);
+
+        assert_eq!(rows[1].id, "c2");
+        assert!(!rows[1].private);
+        assert_eq!(rows[1].uses[0].owner_label, "Bo King");
+
+        assert_eq!(rows[2].id, "c3");
+        assert!(rows[2].uses.is_empty());
+        assert!(!rows[2].private);
+
+        let reversed = list_all_citations(&conn, true).expect("surname first");
+        assert_eq!(reversed[0].uses[0].owner_label, "King, Ada");
+        assert_eq!(reversed[0].uses[1].owner_label, "King, Ada & King, Bo");
     }
 
     #[test]
