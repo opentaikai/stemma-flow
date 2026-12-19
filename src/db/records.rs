@@ -17,10 +17,11 @@ pub enum RecordKind {
     Task,
     Group,
     Media,
+    Note,
 }
 
 impl RecordKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Event,
         Self::Place,
         Self::Source,
@@ -28,6 +29,7 @@ impl RecordKind {
         Self::Task,
         Self::Group,
         Self::Media,
+        Self::Note,
     ];
 
     pub fn label_key(self) -> &'static str {
@@ -39,6 +41,7 @@ impl RecordKind {
             Self::Task => "records.kind_task",
             Self::Group => "records.kind_group",
             Self::Media => "records.kind_media",
+            Self::Note => "records.kind_note",
         }
     }
 }
@@ -216,6 +219,65 @@ fn select_sql(kind: RecordKind) -> &'static str {
              ORDER BY m.rowid
              LIMIT ?3"
         }
+        RecordKind::Note => {
+            "WITH note_rows AS (
+                SELECT n.rowid, n.id, n.body, n.updated_at,
+                       CASE
+                           WHEN n.person_id IS NOT NULL THEN 'Person'
+                           WHEN n.family_id IS NOT NULL THEN 'Family'
+                           WHEN n.event_id IS NOT NULL THEN 'Event'
+                           WHEN n.citation_id IS NOT NULL THEN 'Citation'
+                           ELSE 'Place'
+                       END AS owner_type,
+                       TRIM(COALESCE(
+                           (SELECT TRIM(
+                                    CASE WHEN COALESCE(p.name_prefix, '') <> ''
+                                         THEN p.name_prefix || ' ' ELSE '' END ||
+                                    p.given_name ||
+                                    CASE WHEN COALESCE(p.middle_name, '') <> ''
+                                         THEN ' ' || p.middle_name ELSE '' END ||
+                                    CASE WHEN p.surname <> ''
+                                         THEN ' ' || p.surname ELSE '' END ||
+                                    CASE WHEN COALESCE(p.name_suffix, '') <> ''
+                                         THEN ' ' || p.name_suffix ELSE '' END)
+                            FROM people p WHERE p.id = n.person_id),
+                           (SELECT TRIM(
+                                        TRIM(COALESCE(h.given_name, '') || ' ' || COALESCE(h.surname, '')) ||
+                                        CASE WHEN TRIM(COALESCE(h.given_name, '') || ' ' || COALESCE(h.surname, '')) <> ''
+                                                  AND TRIM(COALESCE(w.given_name, '') || ' ' || COALESCE(w.surname, '')) <> ''
+                                             THEN ' & ' ELSE '' END ||
+                                        TRIM(COALESCE(w.given_name, '') || ' ' || COALESCE(w.surname, '')))
+                            FROM families f
+                            LEFT JOIN people h ON h.id = f.husband_id
+                            LEFT JOIN people w ON w.id = f.wife_id
+                            WHERE f.id = n.family_id),
+                           (SELECT TRIM(COALESCE(ft.label, e.event_type) ||
+                                        CASE WHEN e.date IS NOT NULL AND e.date <> ''
+                                             THEN ' · ' || e.date ELSE '' END)
+                            FROM events e
+                            LEFT JOIN fact_types ft ON ft.key = e.event_type
+                            WHERE e.id = n.event_id),
+                           (SELECT TRIM(COALESCE(s.title, '') ||
+                                        CASE WHEN c.page_or_reference IS NOT NULL
+                                                  AND c.page_or_reference <> ''
+                                             THEN ' · ' || c.page_or_reference ELSE '' END)
+                            FROM citations c
+                            LEFT JOIN sources s ON s.id = c.source_id
+                            WHERE c.id = n.citation_id),
+                           (SELECT p.name FROM places p WHERE p.id = n.place_id)
+                       )) AS owner_label
+                FROM notes n
+             )
+             SELECT rowid, id, body, owner_label, updated_at
+             FROM note_rows
+             WHERE (?1 = '' OR instr(lower(
+                        body || ' ' || owner_label || ' ' || owner_type || ' ' ||
+                        COALESCE(updated_at, '')
+                    ), lower(?1)) > 0)
+               AND (?2 IS NULL OR rowid > ?2)
+             ORDER BY rowid
+             LIMIT ?3"
+        }
     }
 }
 
@@ -271,6 +333,61 @@ fn count_sql(kind: RecordKind) -> &'static str {
                         COALESCE(m.format, '') || ' ' || COALESCE(m.notes, '')
                     ), lower(?1)) > 0)"
         }
+        RecordKind::Note => {
+            "WITH note_rows AS (
+                SELECT n.rowid, n.body, n.updated_at,
+                       CASE
+                           WHEN n.person_id IS NOT NULL THEN 'Person'
+                           WHEN n.family_id IS NOT NULL THEN 'Family'
+                           WHEN n.event_id IS NOT NULL THEN 'Event'
+                           WHEN n.citation_id IS NOT NULL THEN 'Citation'
+                           ELSE 'Place'
+                       END AS owner_type,
+                       TRIM(COALESCE(
+                           (SELECT TRIM(
+                                    CASE WHEN COALESCE(p.name_prefix, '') <> ''
+                                         THEN p.name_prefix || ' ' ELSE '' END ||
+                                    p.given_name ||
+                                    CASE WHEN COALESCE(p.middle_name, '') <> ''
+                                         THEN ' ' || p.middle_name ELSE '' END ||
+                                    CASE WHEN p.surname <> ''
+                                         THEN ' ' || p.surname ELSE '' END ||
+                                    CASE WHEN COALESCE(p.name_suffix, '') <> ''
+                                         THEN ' ' || p.name_suffix ELSE '' END)
+                            FROM people p WHERE p.id = n.person_id),
+                           (SELECT TRIM(
+                                        TRIM(COALESCE(h.given_name, '') || ' ' || COALESCE(h.surname, '')) ||
+                                        CASE WHEN TRIM(COALESCE(h.given_name, '') || ' ' || COALESCE(h.surname, '')) <> ''
+                                                  AND TRIM(COALESCE(w.given_name, '') || ' ' || COALESCE(w.surname, '')) <> ''
+                                             THEN ' & ' ELSE '' END ||
+                                        TRIM(COALESCE(w.given_name, '') || ' ' || COALESCE(w.surname, '')))
+                            FROM families f
+                            LEFT JOIN people h ON h.id = f.husband_id
+                            LEFT JOIN people w ON w.id = f.wife_id
+                            WHERE f.id = n.family_id),
+                           (SELECT TRIM(COALESCE(ft.label, e.event_type) ||
+                                        CASE WHEN e.date IS NOT NULL AND e.date <> ''
+                                             THEN ' · ' || e.date ELSE '' END)
+                            FROM events e
+                            LEFT JOIN fact_types ft ON ft.key = e.event_type
+                            WHERE e.id = n.event_id),
+                           (SELECT TRIM(COALESCE(s.title, '') ||
+                                        CASE WHEN c.page_or_reference IS NOT NULL
+                                                  AND c.page_or_reference <> ''
+                                             THEN ' · ' || c.page_or_reference ELSE '' END)
+                            FROM citations c
+                            LEFT JOIN sources s ON s.id = c.source_id
+                            WHERE c.id = n.citation_id),
+                           (SELECT p.name FROM places p WHERE p.id = n.place_id)
+                       )) AS owner_label
+                FROM notes n
+             )
+             SELECT COUNT(*) FROM note_rows
+             WHERE (?1 = '' OR instr(lower(
+                        body || ' ' || owner_label || ' ' || owner_type || ' ' ||
+                        COALESCE(updated_at, '')
+                    ), lower(?1)) > 0)"
+        }
     }
 }
 
@@ -306,8 +423,11 @@ mod tests {
              INSERT INTO tasks (id, title, status, folder) VALUES ('t1', 'Find baptism', 'open', 'Research');
              INSERT INTO groups (id, name) VALUES ('g1', 'London families');
              INSERT INTO media (id, file_path, caption) VALUES ('m1', '/photos/ada.jpg', 'Ada portrait');
+             INSERT INTO people (id, given_name, surname, gender) VALUES ('p1', 'Ada', 'King', 'F');
              INSERT INTO events (id, event_type, date, description)
-             VALUES ('e1', 'BIRTH', '1 JAN 1900', 'Baptism note');",
+             VALUES ('e1', 'BIRTH', '1 JAN 1900', 'Baptism note');
+             INSERT INTO notes (id, body, person_id)
+             VALUES ('nt1', 'Research note', 'p1');",
         )?;
         Ok(conn)
     }
@@ -331,6 +451,24 @@ mod tests {
         let place = load_record_page(&conn, &request(RecordKind::Place))?;
         assert_eq!(place.rows[0].title, "London");
         assert!(place.rows[0].detail.contains("events"));
+        let note = load_record_page(&conn, &request(RecordKind::Note))?;
+        assert_eq!(note.rows[0].title, "Research note");
+        assert_eq!(note.rows[0].subtitle, "Ada King");
+        assert!(!note.rows[0].detail.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn filters_notes_by_body_and_owner() -> DbResult<()> {
+        let conn = setup()?;
+        let by_body = load_record_page(&conn, &page_request(RecordKind::Note, "research", None))?;
+        assert_eq!(by_body.total, 1);
+        let by_owner = load_record_page(&conn, &page_request(RecordKind::Note, "ada", None))?;
+        assert_eq!(by_owner.total, 1);
+        let by_kind = load_record_page(&conn, &page_request(RecordKind::Note, "person", None))?;
+        assert_eq!(by_kind.total, 1);
+        let missing = load_record_page(&conn, &page_request(RecordKind::Note, "parish", None))?;
+        assert_eq!(missing.total, 0);
         Ok(())
     }
 
