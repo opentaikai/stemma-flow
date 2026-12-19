@@ -349,6 +349,7 @@ impl TreeWindow {
         self.couples.mark_dirty();
         self.map.loaded = false;
         self.events.loaded = false;
+        self.notes.loaded = false;
         self.media.albums_loaded = false;
         self.refresh_person_badges();
         self.reload_bookmarks();
@@ -487,6 +488,7 @@ impl TreeWindow {
         self.inspector.reset();
         self.reports.reset();
         self.media = crate::gui::media::MediaState::default();
+        self.notes = crate::gui::notes_view::NotesViewState::default();
         self.media_repair = crate::gui::media_repair::MediaRepairState::default();
         self.media_attach = None;
         self.research = crate::gui::research::ResearchState::default();

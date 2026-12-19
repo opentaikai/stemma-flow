@@ -46,6 +46,7 @@ use crate::gui::media::{self as media_ui, MediaAttachOutcome, MediaAttachState, 
 use crate::gui::media_repair::{self as media_repair_ui, MediaRepairEvent};
 use crate::gui::merge as merge_dialog;
 use crate::gui::merge::MergeEvent;
+use crate::gui::notes_view::{self as notes_view_ui, NotesViewEvent};
 use crate::gui::pedigree;
 use crate::gui::place_clean as place_clean_ui;
 use crate::gui::places::{self, PlacesEvent};
@@ -1064,6 +1065,7 @@ impl TreeWindow {
                         self.inspector.associations_owner = None;
                         self.association_view.loaded = false;
                         self.places.loaded = false;
+                        self.notes.loaded = false;
                         self.inspector.names = crate::gui::names::NamesState::default();
                         self.media = crate::gui::media::MediaState::default();
                         self.media_attach = None;
@@ -1335,6 +1337,64 @@ impl TreeWindow {
             self.session.tree_settings.surname_first,
         ) {
             self.apply_events_event(event);
+        }
+    }
+
+    pub(super) fn notes_tab(&mut self, ui: &mut Ui) {
+        if !self.notes.loaded {
+            self.reload_notes();
+        }
+        if let Some(event) = notes_view_ui::show(ui, &mut self.notes) {
+            self.apply_notes_event(event);
+        }
+    }
+
+    pub(super) fn reload_notes(&mut self) {
+        match self
+            .app
+            .list_all_notes(self.session.tree_settings.surname_first)
+        {
+            Ok(notes) => {
+                self.notes.notes = notes;
+                self.notes.loaded = true;
+                self.notes.error = None;
+            }
+            Err(error) => {
+                self.notes.error = Some(super::error_text(&error));
+                self.notes.loaded = true;
+            }
+        }
+    }
+
+    pub(super) fn apply_notes_event(&mut self, event: NotesViewEvent) {
+        match event {
+            NotesViewEvent::OpenOwner {
+                owner,
+                citation_source_id,
+            } => match owner {
+                NoteOwner::Person(id) => self.focus_person(&id),
+                NoteOwner::Family(id) => self.open_couple_family(&id),
+                NoteOwner::Event(id) => self.open_event_editor(&id),
+                NoteOwner::Citation(_) => {
+                    if let Some(source_id) = citation_source_id {
+                        self.tab = tabs::AppTab::Sources;
+                        self.load_source_draft(&source_id);
+                    }
+                }
+                NoteOwner::Place(id) => {
+                    self.tab = tabs::AppTab::Places;
+                    self.load_place_draft(&id);
+                }
+            },
+            NotesViewEvent::EditNote {
+                owner,
+                note_id,
+                owner_label,
+            } => {
+                let title =
+                    crate::i18n::tr_args("inspector.notes_title", &[("label", owner_label)]);
+                self.open_notes_for_edit(owner, title, &note_id);
+            }
         }
     }
 
@@ -3583,6 +3643,7 @@ impl TreeWindow {
                 self.inspector.associations.clear();
                 self.inspector.associations_owner = None;
                 self.places.loaded = false;
+                self.notes.loaded = false;
                 self.research.tasks.loaded = false;
                 self.research.groups.loaded = false;
                 self.inspector.names = crate::gui::names::NamesState::default();
@@ -3657,6 +3718,7 @@ impl TreeWindow {
         match self.app.delete_person(person_id) {
             Ok(()) => {
                 self.places.loaded = false;
+                self.notes.loaded = false;
                 self.research.tasks.loaded = false;
                 self.research.groups.loaded = false;
                 self.apply_pending_changes();
@@ -3699,6 +3761,7 @@ impl TreeWindow {
                 self.session.tree_settings.surname_first = surname_first;
                 self.inspector.associations_owner = None;
                 self.places.loaded = false;
+                self.notes.loaded = false;
                 self.research.tasks.loaded = false;
                 self.research.groups.loaded = false;
                 self.inspector.pending_participants = None;

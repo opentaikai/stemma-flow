@@ -342,7 +342,7 @@ impl TreeWindow {
     }
 
     pub(super) fn workspace_toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let can_back = self.session.history.can_back();
             let back_tint = if can_back {
                 ui.visuals().text_color()
