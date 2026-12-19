@@ -4377,6 +4377,49 @@ mod tests {
     }
 
     #[test]
+    fn inspector_shows_person_notes_and_editor_snapshot() {
+        let db_file = temp_path("db");
+        import_people(&db_file, "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n0 TRLR\n");
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let person_id = window.session.rows.first().expect("one person").id.clone();
+        let owner = crate::db::notes::NoteOwner::Person(person_id.clone());
+        window
+            .app
+            .add_note(&owner, "Visible note\nSecond line")
+            .expect("note saves");
+        window.app.set_selected_person(Some(person_id.clone()));
+        window.sync_inspector_form();
+        window.sync_person_notes();
+        assert_eq!(window.inspector.person_notes.len(), 1);
+        assert_eq!(
+            window.inspector.person_notes[0].body,
+            "Visible note\nSecond line"
+        );
+
+        window.open_person_editor(&person_id);
+        let editor = window
+            .inspector
+            .person_editor
+            .as_ref()
+            .expect("editor opens");
+        assert_eq!(editor.notes.len(), 1);
+        assert_eq!(editor.notes[0].body, "Visible note\nSecond line");
+        window.inspector.person_notes.clear();
+        window.inspector.person_notes_owner = None;
+        window.sync_person_notes();
+        assert_eq!(
+            window.inspector.person_notes.len(),
+            1,
+            "invalidated notes reload for the selected person"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
     fn privacy_toggles_update_the_person_and_facts() {
         let db_file = temp_path("db");
         import_people(

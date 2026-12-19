@@ -10,6 +10,7 @@ use crate::db::associations::AssociationRecord;
 use crate::db::facts::PersonFact;
 use crate::db::groups::GroupSummary;
 use crate::db::labels::LabelSummary;
+use crate::db::notes::Note;
 use crate::db::people::VitalDates;
 use crate::db::privacy::PersonPrivacy;
 use crate::i18n::tr;
@@ -45,6 +46,7 @@ pub struct InspectorContext<'a> {
     pub labels: &'a [LabelSummary],
     pub bookmarked: bool,
     pub facts: &'a [PersonFact],
+    pub notes: &'a [Note],
     pub privacy: Option<&'a PersonPrivacy>,
     pub root_relationship: Option<&'a str>,
     pub is_root: bool,
@@ -134,7 +136,9 @@ pub fn show(
                 ctx.editor_mode,
             ));
             action = action.take().or(media_card(ui, person, ctx.surname_first));
-            action = action.take().or(notes_card(ui, person, ctx.surname_first));
+            action = action
+                .take()
+                .or(notes_card(ui, person, ctx.surname_first, ctx.notes));
         });
     if !ctx.audit_mode {
         action = action

@@ -1063,6 +1063,7 @@ impl TreeWindow {
                         self.inspector.inspected = None;
                         self.inspector.associations.clear();
                         self.inspector.associations_owner = None;
+                        self.inspector.person_notes_owner = None;
                         self.association_view.loaded = false;
                         self.places.loaded = false;
                         self.notes.loaded = false;
@@ -3423,6 +3424,7 @@ impl TreeWindow {
                     self.inspector.inspected = None;
                     self.inspector.associations.clear();
                     self.inspector.associations_owner = None;
+                    self.inspector.person_notes_owner = None;
                     self.places.loaded = false;
                     self.inspector.names = crate::gui::names::NamesState::default();
                     self.watch.mark_dirty();
@@ -3642,6 +3644,7 @@ impl TreeWindow {
                 self.inspector.inspected = None;
                 self.inspector.associations.clear();
                 self.inspector.associations_owner = None;
+                self.inspector.person_notes_owner = None;
                 self.places.loaded = false;
                 self.notes.loaded = false;
                 self.research.tasks.loaded = false;

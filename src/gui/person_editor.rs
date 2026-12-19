@@ -3,6 +3,7 @@
 use crate::db::associations::AssociationRecord;
 use crate::db::groups::GroupSummary;
 use crate::db::labels::LabelSummary;
+use crate::db::notes::Note;
 use crate::db::privacy::PersonPrivacy;
 use crate::gui::audit::AuditDraft;
 use crate::gui::citations::CitationsState;
@@ -27,6 +28,7 @@ pub struct PersonEditor {
     pub citations: CitationsState,
     pub associations: Vec<AssociationRecord>,
     pub associations_owner: Option<String>,
+    pub notes: Vec<Note>,
     pub privacy: Option<PersonPrivacy>,
     pub groups: Vec<GroupSummary>,
     pub labels: Vec<LabelSummary>,

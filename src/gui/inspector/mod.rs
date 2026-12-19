@@ -132,6 +132,7 @@ pub enum InspectorAction {
 mod tests {
     use super::*;
     use crate::db::facts::PersonFact;
+    use crate::db::notes::Note;
     use crate::db::people::{ParentRole, VitalDates};
     use crate::db::privacy::{EventPrivacy, PersonPrivacy};
     use crate::db::{FamilyTree, MarriageInfo, Person};
@@ -346,6 +347,12 @@ mod tests {
             principal_id: None,
             participants: Vec::new(),
         }];
+        let notes = [Note {
+            id: "n1".to_string(),
+            body: "First note\nSecond line".to_string(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }];
         let inspector_ctx = InspectorContext {
             person: Some(&person),
             dates: None,
@@ -355,6 +362,7 @@ mod tests {
             labels: &[],
             bookmarked: false,
             facts: &facts,
+            notes: &notes,
             privacy: None,
             root_relationship: None,
             is_root: false,
@@ -423,6 +431,7 @@ mod tests {
             labels: &[],
             bookmarked: false,
             facts: &[],
+            notes: &[],
             privacy: Some(&privacy),
             root_relationship: None,
             is_root: false,
