@@ -18,10 +18,11 @@ pub enum RecordKind {
     Group,
     Media,
     Note,
+    Citation,
 }
 
 impl RecordKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Event,
         Self::Place,
         Self::Source,
@@ -30,6 +31,7 @@ impl RecordKind {
         Self::Group,
         Self::Media,
         Self::Note,
+        Self::Citation,
     ];
 
     pub fn label_key(self) -> &'static str {
@@ -42,6 +44,7 @@ impl RecordKind {
             Self::Group => "records.kind_group",
             Self::Media => "records.kind_media",
             Self::Note => "records.kind_note",
+            Self::Citation => "records.kind_citation",
         }
     }
 }
@@ -278,6 +281,46 @@ fn select_sql(kind: RecordKind) -> &'static str {
              ORDER BY rowid
              LIMIT ?3"
         }
+        RecordKind::Citation => {
+            "SELECT c.rowid, c.id, COALESCE(s.title, ''),
+                    TRIM(COALESCE(c.page_or_reference, '') ||
+                         CASE WHEN COALESCE(c.page_or_reference, '') <> ''
+                                   AND COALESCE(c.data_date, '') <> ''
+                              THEN ' · ' ELSE '' END ||
+                         COALESCE(c.data_date, '')),
+                    CAST((SELECT COUNT(*) FROM citation_links cl
+                          WHERE cl.citation_id = c.id) AS TEXT) || ' uses'
+             FROM citations c
+             LEFT JOIN sources s ON s.id = c.source_id
+             WHERE (?1 = '' OR instr(lower(
+                        COALESCE(s.title, '') || ' ' ||
+                        COALESCE(c.page_or_reference, '') || ' ' ||
+                        COALESCE(c.data_date, '') || ' ' ||
+                        COALESCE(c.data_text, '') || ' ' ||
+                        COALESCE(c.quality_source, '') || ' ' ||
+                        COALESCE(c.quality_information, '') || ' ' ||
+                        COALESCE(c.quality_evidence, '') || ' ' ||
+                        COALESCE(c.quality_certainty, '') || ' ' ||
+                        COALESCE((SELECT group_concat(
+                            COALESCE(p.given_name, '') || ' ' || COALESCE(p.surname, '') || ' ' ||
+                            COALESCE(h.given_name, '') || ' ' || COALESCE(h.surname, '') || ' ' ||
+                            COALESCE(w.given_name, '') || ' ' || COALESCE(w.surname, '') || ' ' ||
+                            e.event_type || ' ' || COALESCE(ft.label, '') || ' ' ||
+                            COALESCE(e.date, '') || ' ' || COALESCE(pl.name, ''), ' ')
+                            FROM citation_links cl
+                            JOIN events e ON e.id = cl.event_id
+                            LEFT JOIN people p ON p.id = e.person_id
+                            LEFT JOIN families f ON f.id = e.family_id
+                            LEFT JOIN people h ON h.id = f.husband_id
+                            LEFT JOIN people w ON w.id = f.wife_id
+                            LEFT JOIN fact_types ft ON ft.key = e.event_type
+                            LEFT JOIN places pl ON pl.id = e.place_id
+                            WHERE cl.citation_id = c.id), '')
+                    ), lower(?1)) > 0)
+               AND (?2 IS NULL OR c.rowid > ?2)
+             ORDER BY c.rowid
+             LIMIT ?3"
+        }
     }
 }
 
@@ -388,6 +431,35 @@ fn count_sql(kind: RecordKind) -> &'static str {
                         COALESCE(updated_at, '')
                     ), lower(?1)) > 0)"
         }
+        RecordKind::Citation => {
+            "SELECT COUNT(*) FROM citations c
+             LEFT JOIN sources s ON s.id = c.source_id
+             WHERE (?1 = '' OR instr(lower(
+                        COALESCE(s.title, '') || ' ' ||
+                        COALESCE(c.page_or_reference, '') || ' ' ||
+                        COALESCE(c.data_date, '') || ' ' ||
+                        COALESCE(c.data_text, '') || ' ' ||
+                        COALESCE(c.quality_source, '') || ' ' ||
+                        COALESCE(c.quality_information, '') || ' ' ||
+                        COALESCE(c.quality_evidence, '') || ' ' ||
+                        COALESCE(c.quality_certainty, '') || ' ' ||
+                        COALESCE((SELECT group_concat(
+                            COALESCE(p.given_name, '') || ' ' || COALESCE(p.surname, '') || ' ' ||
+                            COALESCE(h.given_name, '') || ' ' || COALESCE(h.surname, '') || ' ' ||
+                            COALESCE(w.given_name, '') || ' ' || COALESCE(w.surname, '') || ' ' ||
+                            e.event_type || ' ' || COALESCE(ft.label, '') || ' ' ||
+                            COALESCE(e.date, '') || ' ' || COALESCE(pl.name, ''), ' ')
+                            FROM citation_links cl
+                            JOIN events e ON e.id = cl.event_id
+                            LEFT JOIN people p ON p.id = e.person_id
+                            LEFT JOIN families f ON f.id = e.family_id
+                            LEFT JOIN people h ON h.id = f.husband_id
+                            LEFT JOIN people w ON w.id = f.wife_id
+                            LEFT JOIN fact_types ft ON ft.key = e.event_type
+                            LEFT JOIN places pl ON pl.id = e.place_id
+                            WHERE cl.citation_id = c.id), '')
+                    ), lower(?1)) > 0)"
+        }
     }
 }
 
@@ -424,10 +496,13 @@ mod tests {
              INSERT INTO groups (id, name) VALUES ('g1', 'London families');
              INSERT INTO media (id, file_path, caption) VALUES ('m1', '/photos/ada.jpg', 'Ada portrait');
              INSERT INTO people (id, given_name, surname, gender) VALUES ('p1', 'Ada', 'King', 'F');
-             INSERT INTO events (id, event_type, date, description)
-             VALUES ('e1', 'BIRTH', '1 JAN 1900', 'Baptism note');
+             INSERT INTO events (id, event_type, date, description, person_id)
+             VALUES ('e1', 'BIRTH', '1 JAN 1900', 'Baptism note', 'p1');
              INSERT INTO notes (id, body, person_id)
-             VALUES ('nt1', 'Research note', 'p1');",
+             VALUES ('nt1', 'Research note', 'p1');
+             INSERT INTO citations (id, source_id, page_or_reference, data_date)
+             VALUES ('c1', 's1', '12', '1900');
+             INSERT INTO citation_links (citation_id, event_id) VALUES ('c1', 'e1');",
         )?;
         Ok(conn)
     }
@@ -455,6 +530,25 @@ mod tests {
         assert_eq!(note.rows[0].title, "Research note");
         assert_eq!(note.rows[0].subtitle, "Ada King");
         assert!(!note.rows[0].detail.is_empty());
+        let citation = load_record_page(&conn, &request(RecordKind::Citation))?;
+        assert_eq!(citation.rows[0].title, "Parish register");
+        assert!(citation.rows[0].subtitle.contains("12"));
+        assert!(citation.rows[0].subtitle.contains("1900"));
+        Ok(())
+    }
+
+    #[test]
+    fn filters_citations_by_page_owner_and_quality() -> DbResult<()> {
+        let conn = setup()?;
+        let by_page = load_record_page(&conn, &page_request(RecordKind::Citation, "12", None))?;
+        assert_eq!(by_page.total, 1);
+        let by_owner = load_record_page(&conn, &page_request(RecordKind::Citation, "ada", None))?;
+        assert_eq!(by_owner.total, 1);
+        let by_event = load_record_page(&conn, &page_request(RecordKind::Citation, "birth", None))?;
+        assert_eq!(by_event.total, 1);
+        let missing =
+            load_record_page(&conn, &page_request(RecordKind::Citation, "marriage", None))?;
+        assert_eq!(missing.total, 0);
         Ok(())
     }
 
