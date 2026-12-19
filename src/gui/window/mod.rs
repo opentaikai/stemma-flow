@@ -4299,6 +4299,8 @@ mod tests {
         window.open_notes(owner.clone(), "Notes — Ada King".to_string());
         assert!(window.inspector.notes.notes.is_empty());
         assert_eq!(window.inspector.notes.target.as_ref(), Some(&owner));
+        assert_eq!(window.inspector.notes.editing, None);
+        assert!(window.inspector.notes.draft.is_empty());
 
         window
             .app
@@ -4310,9 +4312,28 @@ mod tests {
             window.inspector.notes.notes[0].body,
             "First line\nSecond line"
         );
-
         let note_id = window.inspector.notes.notes[0].id.clone();
+        assert_eq!(
+            window.inspector.notes.editing.as_deref(),
+            Some(note_id.as_str())
+        );
+        assert_eq!(window.inspector.notes.draft, "First line\nSecond line");
+
+        window
+            .app
+            .add_note(&owner, "Second note")
+            .expect("second note saves");
+        window.open_notes(owner.clone(), "Notes — Ada King".to_string());
+        assert_eq!(window.inspector.notes.notes.len(), 2);
+        assert_eq!(window.inspector.notes.editing, None);
+        assert!(window.inspector.notes.draft.is_empty());
+        let second_id = window.inspector.notes.notes[1].id.clone();
+
         window.app.delete_note(&note_id).expect("note deletes");
+        window
+            .app
+            .delete_note(&second_id)
+            .expect("second note deletes");
         assert!(window.app.list_notes(&owner).expect("list").is_empty());
 
         let _ = std::fs::remove_file(&db_file);

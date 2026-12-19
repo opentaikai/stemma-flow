@@ -811,7 +811,16 @@ impl TreeWindow {
 
     pub(super) fn open_notes(&mut self, owner: NoteOwner, title: String) {
         match self.app.list_notes(&owner) {
-            Ok(notes) => self.inspector.notes.open(owner, title, notes),
+            Ok(notes) => {
+                if matches!(&owner, NoteOwner::Person(_)) && notes.len() == 1 {
+                    let note_id = notes[0].id.clone();
+                    self.inspector
+                        .notes
+                        .open_editing(owner, title, notes, &note_id);
+                } else {
+                    self.inspector.notes.open(owner, title, notes);
+                }
+            }
             Err(error) => self.app.set_status(super::error_status(error)),
         }
     }
