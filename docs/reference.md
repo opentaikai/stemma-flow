@@ -176,7 +176,7 @@ cancelled.
   filter and surname/gender/updated sorting. Relationship, notes, count and
   fact-text columns are disabled in this mode.
 - **Records** provides paged lists for events, places, sources, repositories,
-  tasks, groups, media and notes with server-side filters.
+  tasks, groups, media, notes and citations with server-side filters.
 - **Focused graphs** load only the selected ancestor, family or descendant
   neighborhood and reuse the normal canvas layout and connectors. The full
   All graph, the relationship-to-root column and tree-wide reports remain
@@ -581,10 +581,36 @@ own editors and are not included.
   with **Show private**.
 - Clicking the owner opens that record: people focus in Graph View, families
   open Family view, events open the event editor, places open the Places
-  editor and citations open their source in the Sources tab.
+  editor and citations open the selected citation in the Citations tab.
 - **Edit** in the row or detail pane opens the shared notes dialog with that
   note already selected for editing; adding and deleting notes stays in the
   same dialog. Saving or deleting a note refreshes the list.
+
+## Citations view
+
+The **Citations** tab lists every canonical citation in the tree in a
+filterable, virtualized table. Each citation appears once even when it is
+reused by multiple events, with the full set of uses shown in the detail pane.
+
+- The text filter searches source titles, page/reference, citation date,
+  data text, quality ratings, usage event labels, dates, places and owner
+  names. The source combo filters to citations of one source.
+- Source, owner, page, date and quality columns are sortable. Header labels
+  stay plain text with the active sort in bold, and column widths adapt to
+  the available space so larger fonts and zoom levels keep all columns
+  visible. Citation dates use GEDCOM-aware ordering with undated entries last.
+- Citations attached to private events or owners are marked **private** and
+  can be hidden with **Show private**. Citations with no event links appear
+  as unlinked.
+- Clicking a row selects it and opens the detail pane below: the source link
+  opens the Sources tab, every usage event opens the event editor, owner
+  names open the person or family, and the full page, date, quality fields
+  and any imported media type/data text are shown.
+- The page, citation date and source/information/evidence/certainty fields can
+  be edited in the detail pane and saved across every use. **Notes…** and
+  **Tasks…** reuse the shared dialogs for the selected citation.
+- Adding, attaching, reusing, detaching and deleting citations remain in the
+  inspector Citations card.
 
 ## Date calculator and calendar
 
@@ -1049,7 +1075,9 @@ views, wrapping onto another row when the window or font size is too narrow
   matching values, seeds title and author, and replaces free-form citation
   text with the template rendering; the live preview shows the result before
   saving. Citations are attached, reused and rated from the inspector's
-  Citations card, with page, citation date and evidence quality.
+  Citations card, with page, citation date and evidence quality; the
+  **Citations** tab provides the global list, usage detail and field editing
+  described above.
 - **Repositories** — a filterable, sortable grid of repositories with a type
   column and linked source counts, plus an editor for name, type, multiline
   address, email, website and notes and the linked sources (call number and
