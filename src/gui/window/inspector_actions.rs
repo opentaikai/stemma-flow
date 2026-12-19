@@ -158,7 +158,7 @@ impl TreeWindow {
         })
     }
 
-    fn fill_editor_citations(
+    pub(super) fn fill_editor_citations(
         &self,
         citations: &mut crate::gui::citations::CitationsState,
         person_id: &str,
@@ -347,6 +347,7 @@ impl TreeWindow {
                 Ok(_) => {
                     editor.citations.add_page.clear();
                     editor.citations.add_date.clear();
+                    self.citations_view.loaded = false;
                     self.fill_editor_citations(&mut editor.citations, &person_id);
                 }
                 Err(error) => editor.citations.error = Some(super::error_text(&error)),
@@ -355,19 +356,26 @@ impl TreeWindow {
                 citation_id,
                 target,
             } => match self.app.attach_citation(&citation_id, &person_id, &target) {
-                Ok(_) => self.fill_editor_citations(&mut editor.citations, &person_id),
+                Ok(_) => {
+                    self.citations_view.loaded = false;
+                    self.fill_editor_citations(&mut editor.citations, &person_id);
+                }
                 Err(error) => editor.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DetachCitation {
                 citation_id,
                 event_id,
             } => match self.app.detach_citation(&citation_id, &event_id) {
-                Ok(()) => self.fill_editor_citations(&mut editor.citations, &person_id),
+                Ok(()) => {
+                    self.citations_view.loaded = false;
+                    self.fill_editor_citations(&mut editor.citations, &person_id);
+                }
                 Err(error) => editor.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DeleteCitation(id) => match self.app.delete_citation(&id) {
                 Ok(()) => {
                     editor.citations.pending_delete = None;
+                    self.citations_view.loaded = false;
                     self.fill_editor_citations(&mut editor.citations, &person_id);
                 }
                 Err(error) => editor.citations.error = Some(super::error_text(&error)),
@@ -699,6 +707,7 @@ impl TreeWindow {
                 } else {
                     self.inspector.citations.dirty = false;
                     self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
                 }
             }
             InspectorAction::AddCitation {
@@ -717,6 +726,7 @@ impl TreeWindow {
                     self.inspector.citations.add_page.clear();
                     self.inspector.citations.add_date.clear();
                     self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
                 }
                 Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },
@@ -724,14 +734,20 @@ impl TreeWindow {
                 citation_id,
                 target,
             } => match self.app.attach_citation(&citation_id, person_id, &target) {
-                Ok(_) => self.inspector.citations.loaded = false,
+                Ok(_) => {
+                    self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
+                }
                 Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DetachCitation {
                 citation_id,
                 event_id,
             } => match self.app.detach_citation(&citation_id, &event_id) {
-                Ok(()) => self.inspector.citations.loaded = false,
+                Ok(()) => {
+                    self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
+                }
                 Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },
             InspectorAction::DeleteCitation(id) => match self.app.delete_citation(&id) {
@@ -739,6 +755,7 @@ impl TreeWindow {
                     self.research.tasks.loaded = false;
                     self.inspector.citations.pending_delete = None;
                     self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
                 }
                 Err(error) => self.inspector.citations.error = Some(super::error_text(&error)),
             },

@@ -11,6 +11,7 @@ pub mod audit_report;
 pub mod calendar_report;
 pub mod canvas;
 pub mod citations;
+pub mod citations_view;
 pub mod cleanup_report;
 pub mod connectors;
 pub mod couples;

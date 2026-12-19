@@ -3,7 +3,8 @@
 use crate::db::associations::{self, AssociationDraft, AssociationRecord, AssociationViewRow};
 use crate::db::bookmarks::{self as bookmark_store, BookmarkPerson};
 use crate::db::citations::{
-    self as citation_store, CitationEdit, CitationRecord, CitationTarget, SourceCitation,
+    self as citation_store, CitationEdit, CitationListRow, CitationRecord, CitationTarget,
+    SourceCitation,
 };
 use crate::db::groups::{self as group_store, GroupDraft, GroupMember, GroupRecord, GroupSummary};
 use crate::db::labels::{
@@ -33,6 +34,15 @@ impl StemmaApp {
     ) -> Result<Vec<CitationRecord>, AppError> {
         let conn = self.tree.conn()?;
         Ok(citation_store::list_person_citations(&conn, person_id)?)
+    }
+
+    /// Lists every citation in the tree with owners and usage.
+    pub(crate) fn list_all_citations(
+        &self,
+        surname_first: bool,
+    ) -> Result<Vec<CitationListRow>, AppError> {
+        let conn = self.tree.conn()?;
+        Ok(citation_store::list_all_citations(&conn, surname_first)?)
     }
 
     /// Updates a citation's page and quality values.

@@ -21,6 +21,7 @@ use loading::loadable;
 use super::about;
 use super::advanced_search;
 use super::associations_view;
+use super::citations_view;
 use super::couples;
 use super::database_tools;
 use super::dataclean as dataclean_ui;
@@ -123,6 +124,7 @@ pub struct TreeWindow {
     pub(super) media: media::MediaState,
     pub(super) events: events::EventsState,
     pub(super) notes: notes_view::NotesViewState,
+    pub(super) citations_view: citations_view::CitationsViewState,
     pub(super) media_repair: media_repair::MediaRepairState,
     pub(super) media_attach: Option<media::MediaAttachState>,
     pub(super) research: research::ResearchState,
@@ -191,6 +193,7 @@ impl TreeWindow {
             media: media::MediaState::default(),
             events: events::EventsState::default(),
             notes: notes_view::NotesViewState::default(),
+            citations_view: citations_view::CitationsViewState::default(),
             media_repair: media_repair::MediaRepairState::default(),
             media_attach: None,
             research: research::ResearchState::default(),
@@ -401,6 +404,7 @@ impl App for TreeWindow {
                         tabs::AppTab::Media => self.media_tab(ui),
                         tabs::AppTab::Events => self.events_tab(ui),
                         tabs::AppTab::Notes => self.notes_tab(ui),
+                        tabs::AppTab::Citations => self.citations_tab(ui),
                         tabs::AppTab::Research => self.research_tab(ui),
                         tabs::AppTab::FactTypes => self.fact_types_tab(ui),
                         tabs::AppTab::Sources => self.sources_tab(ui),
@@ -4335,6 +4339,104 @@ mod tests {
             .delete_note(&second_id)
             .expect("second note deletes");
         assert!(window.app.list_notes(&owner).expect("list").is_empty());
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn citations_view_loads_edits_and_navigates() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Johan /Ahlberg/\n0 TRLR\n",
+        );
+
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let person_id = window.session.rows.first().expect("one person").id.clone();
+        let source_id = window
+            .app
+            .save_source(&SourceDraft {
+                title: "Parish Book".to_string(),
+                ..SourceDraft::default()
+            })
+            .expect("source saves");
+        let citation_id = window
+            .app
+            .add_citation(&source_id, &person_id, "BIRTH", Some("12"), None)
+            .expect("citation adds");
+
+        window.citations_view.loaded = false;
+        window.reload_citations_view();
+        assert_eq!(window.citations_view.citations.len(), 1);
+        assert_eq!(
+            window.citations_view.citations[0].source_title,
+            "Parish Book"
+        );
+        assert_eq!(
+            window.citations_view.citations[0].uses[0].owner_label,
+            "Johan Ahlberg"
+        );
+
+        window.citations_view.select(Some(&citation_id));
+        assert_eq!(
+            window
+                .citations_view
+                .draft
+                .as_ref()
+                .map(|draft| draft.page.as_str()),
+            Some("12")
+        );
+        window.apply_citations_view_event(crate::gui::citations_view::CitationsViewEvent::Save(
+            crate::db::citations::CitationEdit {
+                id: citation_id.clone(),
+                page: Some("14".to_string()),
+                data_date: Some("1900".to_string()),
+                quality_source: Some(SourceQuality::Original),
+                quality_information: None,
+                quality_evidence: None,
+                quality_certainty: None,
+            },
+        ));
+        assert_eq!(
+            window.citations_view.citations[0].page.as_deref(),
+            Some("14")
+        );
+        assert_eq!(
+            window
+                .citations_view
+                .draft
+                .as_ref()
+                .map(|draft| draft.page.as_str()),
+            Some("14")
+        );
+        assert!(!window.inspector.citations.loaded);
+        window.app.set_selected_person(Some(person_id.clone()));
+        window.sync_citations();
+        assert_eq!(window.inspector.citations.citations[0].page, "14");
+
+        let owner = crate::db::notes::NoteOwner::Citation(citation_id.clone());
+        window
+            .app
+            .add_note(&owner, "Citation note")
+            .expect("citation note saves");
+        window.reload_notes();
+        window.apply_notes_event(crate::gui::notes_view::NotesViewEvent::OpenOwner {
+            owner,
+            citation_source_id: None,
+        });
+        assert_eq!(window.tab, tabs::AppTab::Citations);
+        assert_eq!(
+            window.citations_view.selected.as_deref(),
+            Some(citation_id.as_str())
+        );
+
+        window.apply_citations_view_event(
+            crate::gui::citations_view::CitationsViewEvent::OpenSource(source_id.clone()),
+        );
+        assert_eq!(window.tab, tabs::AppTab::Sources);
+        assert_eq!(window.sources.selected.as_deref(), Some(source_id.as_str()));
 
         let _ = std::fs::remove_file(&db_file);
     }

@@ -17,6 +17,7 @@ pub enum AppTab {
     Media,
     Events,
     Notes,
+    Citations,
     Research,
     FactTypes,
     Sources,
@@ -39,6 +40,7 @@ pub fn buttons(ui: &mut Ui, active: &mut AppTab) {
     ui.selectable_value(active, AppTab::Media, tr("tabs.media"));
     ui.selectable_value(active, AppTab::Events, tr("tabs.events"));
     ui.selectable_value(active, AppTab::Notes, tr("tabs.notes"));
+    ui.selectable_value(active, AppTab::Citations, tr("tabs.citations"));
     ui.selectable_value(active, AppTab::Research, tr("tabs.research"));
     ui.selectable_value(active, AppTab::FactTypes, tr("tabs.fact_types"));
     ui.selectable_value(active, AppTab::Sources, tr("tabs.sources"));

@@ -350,6 +350,7 @@ impl TreeWindow {
         self.map.loaded = false;
         self.events.loaded = false;
         self.notes.loaded = false;
+        self.citations_view.loaded = false;
         self.inspector.person_notes_owner = None;
         self.media.albums_loaded = false;
         self.refresh_person_badges();
@@ -490,6 +491,7 @@ impl TreeWindow {
         self.reports.reset();
         self.media = crate::gui::media::MediaState::default();
         self.notes = crate::gui::notes_view::NotesViewState::default();
+        self.citations_view = crate::gui::citations_view::CitationsViewState::default();
         self.media_repair = crate::gui::media_repair::MediaRepairState::default();
         self.media_attach = None;
         self.research = crate::gui::research::ResearchState::default();

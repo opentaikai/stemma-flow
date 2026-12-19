@@ -19,6 +19,7 @@ use crate::geocode::GazetteerHit;
 use crate::gui::advanced_search::{self as advanced_search_ui, AdvancedSearchEvent};
 use crate::gui::associations::{self as associations_dialog};
 use crate::gui::associations_view::{self as association_view_ui, AssociationViewEvent};
+use crate::gui::citations_view::{self as citations_view_ui, CitationsViewEvent};
 use crate::gui::couples::{self as couples_ui, CouplesEvent};
 use crate::gui::database_tools::{self as database_tools_ui, DatabaseToolsEvent};
 use crate::gui::dataclean::{self as dataclean_ui, DataCleanEvent};
@@ -1067,6 +1068,7 @@ impl TreeWindow {
                         self.association_view.loaded = false;
                         self.places.loaded = false;
                         self.notes.loaded = false;
+                        self.citations_view.loaded = false;
                         self.inspector.names = crate::gui::names::NamesState::default();
                         self.media = crate::gui::media::MediaState::default();
                         self.media_attach = None;
@@ -1263,6 +1265,7 @@ impl TreeWindow {
                     self.sources.selected = Some(id);
                     self.sources.error = None;
                     self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
                     self.repositories.loaded = false;
                     self.reload_sources();
                 }
@@ -1282,6 +1285,7 @@ impl TreeWindow {
                     self.sources.merge_open = false;
                     self.sources.merge_target = None;
                     self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
                     self.repositories.loaded = false;
                     self.reload_sources();
                 }
@@ -1296,6 +1300,7 @@ impl TreeWindow {
                     self.sources.merge_open = false;
                     self.sources.merge_target = None;
                     self.inspector.citations.loaded = false;
+                    self.citations_view.loaded = false;
                     self.repositories.loaded = false;
                     self.reload_sources();
                 }
@@ -1367,20 +1372,76 @@ impl TreeWindow {
         }
     }
 
+    pub(super) fn citations_tab(&mut self, ui: &mut Ui) {
+        if !self.citations_view.loaded {
+            self.reload_citations_view();
+        }
+        if let Some(event) = citations_view_ui::show(ui, &mut self.citations_view) {
+            self.apply_citations_view_event(event);
+        }
+    }
+
+    pub(super) fn reload_citations_view(&mut self) {
+        match self
+            .app
+            .list_all_citations(self.session.tree_settings.surname_first)
+        {
+            Ok(citations) => {
+                self.citations_view.citations = citations;
+                self.citations_view.loaded = true;
+                self.citations_view.error = None;
+                self.citations_view.sync_selection();
+            }
+            Err(error) => {
+                self.citations_view.error = Some(super::error_text(&error));
+                self.citations_view.loaded = true;
+            }
+        }
+    }
+
+    pub(super) fn apply_citations_view_event(&mut self, event: CitationsViewEvent) {
+        match event {
+            CitationsViewEvent::Save(edit) => match self.app.save_citation(&edit) {
+                Ok(()) => {
+                    self.inspector.citations.loaded = false;
+                    if let Some(mut editor) = self.inspector.person_editor.take() {
+                        let person_id = editor.person_id.clone();
+                        self.fill_editor_citations(&mut editor.citations, &person_id);
+                        self.inspector.person_editor = Some(editor);
+                    }
+                    self.citations_view.dirty = false;
+                    self.citations_view.error = None;
+                    self.reload_citations_view();
+                }
+                Err(error) => {
+                    self.citations_view.error = Some(super::error_text(&error));
+                }
+            },
+            CitationsViewEvent::OpenSource(source_id) => {
+                self.tab = tabs::AppTab::Sources;
+                self.load_source_draft(&source_id);
+            }
+            CitationsViewEvent::OpenPerson(person_id) => self.focus_person(&person_id),
+            CitationsViewEvent::OpenFamily(family_id) => self.open_couple_family(&family_id),
+            CitationsViewEvent::OpenEvent(event_id) => self.open_event_editor(&event_id),
+            CitationsViewEvent::Notes { citation_id, title } => {
+                self.open_notes(NoteOwner::Citation(citation_id), title);
+            }
+            CitationsViewEvent::Tasks { citation_id, title } => {
+                self.open_tasks(TaskOwner::Citation(citation_id), title);
+            }
+        }
+    }
+
     pub(super) fn apply_notes_event(&mut self, event: NotesViewEvent) {
         match event {
-            NotesViewEvent::OpenOwner {
-                owner,
-                citation_source_id,
-            } => match owner {
+            NotesViewEvent::OpenOwner { owner, .. } => match owner {
                 NoteOwner::Person(id) => self.focus_person(&id),
                 NoteOwner::Family(id) => self.open_couple_family(&id),
                 NoteOwner::Event(id) => self.open_event_editor(&id),
-                NoteOwner::Citation(_) => {
-                    if let Some(source_id) = citation_source_id {
-                        self.tab = tabs::AppTab::Sources;
-                        self.load_source_draft(&source_id);
-                    }
+                NoteOwner::Citation(id) => {
+                    self.citations_view.select(Some(&id));
+                    self.tab = tabs::AppTab::Citations;
                 }
                 NoteOwner::Place(id) => {
                     self.tab = tabs::AppTab::Places;
@@ -3647,6 +3708,7 @@ impl TreeWindow {
                 self.inspector.person_notes_owner = None;
                 self.places.loaded = false;
                 self.notes.loaded = false;
+                self.citations_view.loaded = false;
                 self.research.tasks.loaded = false;
                 self.research.groups.loaded = false;
                 self.inspector.names = crate::gui::names::NamesState::default();
@@ -3722,6 +3784,7 @@ impl TreeWindow {
             Ok(()) => {
                 self.places.loaded = false;
                 self.notes.loaded = false;
+                self.citations_view.loaded = false;
                 self.research.tasks.loaded = false;
                 self.research.groups.loaded = false;
                 self.apply_pending_changes();
@@ -3765,6 +3828,7 @@ impl TreeWindow {
                 self.inspector.associations_owner = None;
                 self.places.loaded = false;
                 self.notes.loaded = false;
+                self.citations_view.loaded = false;
                 self.research.tasks.loaded = false;
                 self.research.groups.loaded = false;
                 self.inspector.pending_participants = None;

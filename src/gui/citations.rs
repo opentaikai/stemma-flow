@@ -467,7 +467,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
     requested
 }
 
-fn event_label(event_type: &str) -> String {
+pub(crate) fn event_label(event_type: &str) -> String {
     match event_type {
         "DEATH" => tr("citations.death").to_string(),
         "MARRIAGE" => tr("citations.marriage").to_string(),
@@ -476,7 +476,7 @@ fn event_label(event_type: &str) -> String {
     }
 }
 
-fn use_label(event_type: &str, date: Option<&str>) -> String {
+pub(crate) fn use_label(event_type: &str, date: Option<&str>) -> String {
     let label = event_label(event_type);
     match date.map(str::trim).filter(|date| !date.is_empty()) {
         Some(date) => format!("{label} ({date})"),
@@ -484,7 +484,7 @@ fn use_label(event_type: &str, date: Option<&str>) -> String {
     }
 }
 
-fn quality_source_label(value: SourceQuality) -> &'static str {
+pub(crate) fn quality_source_label(value: SourceQuality) -> &'static str {
     tr(match value {
         SourceQuality::Original => "citations.quality.original",
         SourceQuality::Derivative => "citations.quality.derivative",
@@ -492,7 +492,7 @@ fn quality_source_label(value: SourceQuality) -> &'static str {
     })
 }
 
-fn quality_information_label(value: InformationQuality) -> &'static str {
+pub(crate) fn quality_information_label(value: InformationQuality) -> &'static str {
     tr(match value {
         InformationQuality::Primary => "citations.information_quality.primary",
         InformationQuality::Secondary => "citations.information_quality.secondary",
@@ -500,7 +500,7 @@ fn quality_information_label(value: InformationQuality) -> &'static str {
     })
 }
 
-fn quality_evidence_label(value: EvidenceQuality) -> &'static str {
+pub(crate) fn quality_evidence_label(value: EvidenceQuality) -> &'static str {
     tr(match value {
         EvidenceQuality::Direct => "citations.evidence_quality.direct",
         EvidenceQuality::Indirect => "citations.evidence_quality.indirect",
@@ -508,7 +508,7 @@ fn quality_evidence_label(value: EvidenceQuality) -> &'static str {
     })
 }
 
-fn certainty_label(value: Certainty) -> &'static str {
+pub(crate) fn certainty_label(value: Certainty) -> &'static str {
     tr(match value {
         Certainty::Unreliable => "citations.certainty_level_unreliable",
         Certainty::Questionable => "citations.certainty_level_questionable",
@@ -517,7 +517,7 @@ fn certainty_label(value: Certainty) -> &'static str {
     })
 }
 
-fn certainty_description(value: Certainty) -> &'static str {
+pub(crate) fn certainty_description(value: Certainty) -> &'static str {
     tr(match value {
         Certainty::Unreliable => "citations.certainty_hint_unreliable",
         Certainty::Questionable => "citations.certainty_hint_questionable",
@@ -526,17 +526,22 @@ fn certainty_description(value: Certainty) -> &'static str {
     })
 }
 
-fn quality_summary(citation: &SourceCitation) -> String {
+pub(crate) fn citation_quality_summary(
+    quality_source: Option<SourceQuality>,
+    quality_information: Option<InformationQuality>,
+    quality_evidence: Option<EvidenceQuality>,
+    quality_certainty: Option<Certainty>,
+) -> String {
     let mut parts: Vec<String> = [
-        citation.quality_source.map(quality_source_label),
-        citation.quality_information.map(quality_information_label),
-        citation.quality_evidence.map(quality_evidence_label),
+        quality_source.map(quality_source_label),
+        quality_information.map(quality_information_label),
+        quality_evidence.map(quality_evidence_label),
     ]
     .into_iter()
     .flatten()
     .map(str::to_string)
     .collect();
-    if let Some(certainty) = citation.quality_certainty {
+    if let Some(certainty) = quality_certainty {
         parts.push(tr_args(
             "citations.certainty_prefix",
             &[("certainty", certainty_label(certainty).to_string())],
@@ -549,7 +554,16 @@ fn quality_summary(citation: &SourceCitation) -> String {
     }
 }
 
-fn source_combo(ui: &mut egui::Ui, value: &mut Option<SourceQuality>) -> bool {
+fn quality_summary(citation: &SourceCitation) -> String {
+    citation_quality_summary(
+        citation.quality_source,
+        citation.quality_information,
+        citation.quality_evidence,
+        citation.quality_certainty,
+    )
+}
+
+pub(crate) fn source_combo(ui: &mut egui::Ui, value: &mut Option<SourceQuality>) -> bool {
     let mut changed = false;
     egui::ComboBox::from_id_salt("citation_quality_source")
         .selected_text(
@@ -578,7 +592,7 @@ fn source_combo(ui: &mut egui::Ui, value: &mut Option<SourceQuality>) -> bool {
     changed
 }
 
-fn information_combo(ui: &mut egui::Ui, value: &mut Option<InformationQuality>) -> bool {
+pub(crate) fn information_combo(ui: &mut egui::Ui, value: &mut Option<InformationQuality>) -> bool {
     let mut changed = false;
     egui::ComboBox::from_id_salt("citation_quality_information")
         .selected_text(
@@ -607,7 +621,7 @@ fn information_combo(ui: &mut egui::Ui, value: &mut Option<InformationQuality>) 
     changed
 }
 
-fn evidence_combo(ui: &mut egui::Ui, value: &mut Option<EvidenceQuality>) -> bool {
+pub(crate) fn evidence_combo(ui: &mut egui::Ui, value: &mut Option<EvidenceQuality>) -> bool {
     let mut changed = false;
     egui::ComboBox::from_id_salt("citation_quality_evidence")
         .selected_text(
@@ -636,7 +650,7 @@ fn evidence_combo(ui: &mut egui::Ui, value: &mut Option<EvidenceQuality>) -> boo
     changed
 }
 
-fn certainty_combo(ui: &mut egui::Ui, value: &mut Option<Certainty>) -> bool {
+pub(crate) fn certainty_combo(ui: &mut egui::Ui, value: &mut Option<Certainty>) -> bool {
     let mut changed = false;
     let selected = value
         .map(|certainty| format!("{} ({})", certainty_label(certainty), certainty.value()))
