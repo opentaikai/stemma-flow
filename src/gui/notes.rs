@@ -123,7 +123,7 @@ fn notes_list(ui: &mut Ui, state: &mut NotesState, outcome: &mut Option<NotesOut
         ui.push_id(&note.id, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(&note.body).small());
+                    ui.label(&note.body);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                     if ui.small_button(tr("common.delete")).clicked() {
