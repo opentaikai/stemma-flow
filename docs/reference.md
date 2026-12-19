@@ -819,10 +819,13 @@ views, wrapping onto another row when the window or font size is too narrow
 - **Notes** — the person inspector **Notes** card displays that person's
   note text directly, wrapping long notes inside the scrollable panel, and
   its **Edit notes…** button opens the reusable dialog for adding, editing
-  and deleting notes. The dialog also opens from the **Families** card,
-  vital and other fact rows, each citation and the place editor. The
-  **Notes** tab aggregates every plain-text note in the tree; see
-  **Notes view** below. Notes save independently of the person form.
+  and deleting notes. If the person has exactly one note, **Edit notes…**
+  opens that note directly in edit mode; with multiple notes it opens the
+  list so one can be selected. The dialog also opens from the
+  **Families** card, vital and other fact rows, each citation and the
+  place editor. The **Notes** tab aggregates every plain-text note in the
+  tree; see **Notes view** below. Notes save independently of the person
+  form.
 - **Places** — a filterable, sortable grid of the tree's shared place
   records with type, parent, event counts, notes, latitude and longitude.
   The editor changes the canonical name, place type, enclosed-by parent,
