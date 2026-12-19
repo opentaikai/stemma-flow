@@ -120,7 +120,7 @@ places, facts, alternate names and notes as first-class records.
 | Couple list view | done | P2 | Sortable/filterable pairs with Family graph navigation |
 | Association view | done | P2 | Directed sortable/filterable list with edit/delete |
 | Global Events category view | done | P1 | Filterable, sortable all-events table with category filter, owner and place navigation |
-| Global Notes category view | done | P2 | Filterable, sortable all-notes table with owner-type filter, privacy toggle, owner navigation and shared edit dialog |
+| Global Notes category view | done | P2 | Filterable, sortable all-notes table with full-text detail pane, responsive columns, owner-type filter, privacy toggle, owner navigation and shared edit dialog |
 | Root person and relationship-to-root display | done | P1 | Per-tree root; People column and inspector label |
 | Relationship calculator between any two people | done | P1 | Tools dialog with label, path and common ancestor |
 | Duplicate check while adding a person | done | P1 | Scored suggestions in the New Person and relation dialogs |

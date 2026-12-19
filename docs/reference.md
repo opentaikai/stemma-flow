@@ -571,15 +571,20 @@ own editors and are not included.
   type. The type combo filters Person, Family, Event, Citation and Place
   notes.
 - Type, owner, note and updated columns are sortable, and the table shows the
-  visible and total note counts.
+  visible and total note counts. Header labels are plain text; the active
+  sort is shown in bold. Column widths adapt to the available space so larger
+  fonts and zoom levels keep the right-hand columns visible.
+- The table shows a one-line preview; clicking a row selects the note and
+  opens its full wrapped text, owner details and timestamps in the detail pane
+  below the table. Long notes scroll inside the pane.
 - Notes attached to private owners are marked **private** and can be hidden
   with **Show private**.
 - Clicking the owner opens that record: people focus in Graph View, families
   open Family view, events open the event editor, places open the Places
   editor and citations open their source in the Sources tab.
-- **Edit** opens the shared notes dialog with that note already selected for
-  editing; adding and deleting notes stays in the same dialog. Saving or
-  deleting a note refreshes the list.
+- **Edit** in the row or detail pane opens the shared notes dialog with that
+  note already selected for editing; adding and deleting notes stays in the
+  same dialog. Saving or deleting a note refreshes the list.
 
 ## Date calculator and calendar
 
