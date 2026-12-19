@@ -1352,6 +1352,7 @@ kind_event = "Event"
 kind_citation = "Citation"
 kind_place = "Place"
 unknown_owner = "(missing record)"
+select_prompt = "Select a note to read its full text."
 
 [media_repair]
 title = "Repair missing media"

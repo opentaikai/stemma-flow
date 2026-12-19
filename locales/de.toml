@@ -1352,6 +1352,7 @@ kind_event = "Ereignis"
 kind_citation = "Quellenangabe"
 kind_place = "Ort"
 unknown_owner = "(fehlender Datensatz)"
+select_prompt = "Wählen Sie eine Notiz aus, um ihren vollständigen Text zu lesen."
 
 [media_repair]
 title = "Fehlende Medien reparieren"
