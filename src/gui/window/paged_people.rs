@@ -211,9 +211,9 @@ pub(super) fn show(ui: &mut Ui, state: &mut PagedPeopleState) -> Option<PagedPeo
     if state.rows.is_empty() {
         if state.loading {
             ui.spinner();
-            ui.label(RichText::new(tr("paged_people.loading")).weak().size(13.0));
+            ui.label(RichText::new(tr("paged_people.loading")).weak());
         } else {
-            ui.label(RichText::new(tr("paged_people.empty")).weak().size(13.0));
+            ui.label(RichText::new(tr("paged_people.empty")).weak());
         }
         return action;
     }

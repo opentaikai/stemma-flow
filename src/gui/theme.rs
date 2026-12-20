@@ -1,6 +1,6 @@
 //! Applies [`AppConfig`] to an `egui::Context` without restarting.
 
-use egui::{Context, ThemePreference};
+use egui::{Context, TextStyle, ThemePreference};
 
 use crate::config::AppConfig;
 
@@ -22,6 +22,12 @@ pub fn apply_config_to_ctx(ctx: &Context, config: &AppConfig) {
     };
     ctx.set_theme(preference);
     ctx.set_zoom_factor(zoom_for(config.font_size));
+    // Keep legacy `.small()` labels readable by using the body text size.
+    ctx.all_styles_mut(|style| {
+        if let Some(body) = style.text_styles.get(&TextStyle::Body).cloned() {
+            style.text_styles.insert(TextStyle::Small, body);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -40,6 +46,20 @@ mod tests {
                 .abs()
                 < f32::EPSILON
         );
+    }
+
+    #[test]
+    fn small_text_style_matches_body_size() {
+        let ctx = Context::default();
+        apply_config_to_ctx(&ctx, &AppConfig::default());
+        for theme in [Theme::Light, Theme::Dark] {
+            let style = ctx.style_of(theme);
+            assert_eq!(
+                style.text_styles.get(&TextStyle::Small),
+                style.text_styles.get(&TextStyle::Body),
+                "small text matches body size in {theme:?}"
+            );
+        }
     }
 
     #[test]

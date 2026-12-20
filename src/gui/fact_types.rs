@@ -112,15 +112,14 @@ pub fn show(ui: &mut Ui, state: &mut FactTypesState) -> Option<FactTypesEvent> {
                 ("total", state.types.len().to_string()),
             ],
         ))
-        .weak()
-        .size(12.0),
+        .weak(),
     );
 
     let available = ui.available_height();
     let grid_height = (available * 0.45).max(140.0).min(available.max(0.0));
     ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
         if state.types.is_empty() {
-            ui.label(RichText::new(tr("fact_types.empty")).weak().size(13.0));
+            ui.label(RichText::new(tr("fact_types.empty")).weak());
             return;
         }
         let mut sort_clicked = None;
@@ -315,11 +314,7 @@ pub fn show(ui: &mut Ui, state: &mut FactTypesState) -> Option<FactTypesEvent> {
 
 fn editor(ui: &mut Ui, state: &mut FactTypesState, event: &mut Option<FactTypesEvent>) {
     if !state.editing {
-        ui.label(
-            RichText::new(tr("fact_types.select_prompt"))
-                .weak()
-                .size(13.0),
-        );
+        ui.label(RichText::new(tr("fact_types.select_prompt")).weak());
         return;
     }
 

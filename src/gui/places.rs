@@ -221,15 +221,14 @@ pub fn show(ui: &mut Ui, state: &mut PlacesState, reverse: bool) -> Option<Place
                 ("total", state.places.len().to_string()),
             ],
         ))
-        .weak()
-        .size(12.0),
+        .weak(),
     );
 
     let available = ui.available_height();
     let grid_height = (available * 0.45).max(140.0).min(available.max(0.0));
     ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
         if state.places.is_empty() {
-            ui.label(RichText::new(tr("places.empty")).weak().size(13.0));
+            ui.label(RichText::new(tr("places.empty")).weak());
             return;
         }
         let mut sort_clicked = None;
@@ -390,7 +389,7 @@ pub fn show(ui: &mut Ui, state: &mut PlacesState, reverse: bool) -> Option<Place
 
 fn editor(ui: &mut Ui, state: &mut PlacesState, event: &mut Option<PlacesEvent>, reverse: bool) {
     if !state.editing {
-        ui.label(RichText::new(tr("places.select_prompt")).weak().size(13.0));
+        ui.label(RichText::new(tr("places.select_prompt")).weak());
         return;
     }
 

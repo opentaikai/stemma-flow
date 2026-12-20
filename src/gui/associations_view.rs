@@ -134,15 +134,14 @@ pub fn show(
                     ("total", rows.len().to_string()),
                 ],
             ))
-            .weak()
-            .size(12.0),
+            .weak(),
         );
     });
     if state.dirty {
         state.rebuild(rows);
     }
     if rows.is_empty() {
-        ui.label(RichText::new(tr("associations.empty")).weak().size(13.0));
+        ui.label(RichText::new(tr("associations.empty")).weak());
         return events;
     }
 

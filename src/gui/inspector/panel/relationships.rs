@@ -41,9 +41,9 @@ pub(super) fn relationships_card(
                 Some(RelationKind::Child),
             ),
         ] {
-            ui.label(RichText::new(title).weak().size(12.0));
+            ui.label(RichText::new(title).weak());
             if relatives.is_empty() {
-                ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
+                ui.label(RichText::new(tr("inspector.none")).weak());
             }
             for relative in relatives {
                 action = action
@@ -131,11 +131,7 @@ pub(super) fn relative_row(
     {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.label(
-                RichText::new(tr("inspector.child_relationship"))
-                    .weak()
-                    .size(12.0),
-            );
+            ui.label(RichText::new(tr("inspector.child_relationship")).weak());
             egui::ComboBox::from_id_salt(("child_pedigree", family_id, relative.id.as_str()))
                 .selected_text(tr(pedigree.label_key()))
                 .show_ui(ui, |ui| {

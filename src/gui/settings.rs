@@ -32,132 +32,138 @@ pub fn show(
         .resizable(false)
         .open(open)
         .show(ctx, |ui| {
-            ui.heading(tr("app.appearance"));
-            ui.separator();
+            let max_height = (ctx.content_rect().height() - 160.0).max(200.0);
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.heading(tr("app.appearance"));
+                    ui.separator();
 
-            ui.label(tr("settings.theme"));
-            ui.horizontal(|ui| {
-                for (mode, label) in [
-                    (ThemeMode::Light, tr("common.light")),
-                    (ThemeMode::Dark, tr("common.dark")),
-                    (ThemeMode::System, tr("common.system")),
-                ] {
+                    ui.label(tr("settings.theme"));
+                    ui.horizontal(|ui| {
+                        for (mode, label) in [
+                            (ThemeMode::Light, tr("common.light")),
+                            (ThemeMode::Dark, tr("common.dark")),
+                            (ThemeMode::System, tr("common.system")),
+                        ] {
+                            if ui
+                                .selectable_value(&mut config.theme, mode, label)
+                                .changed()
+                            {
+                                theme_changed = true;
+                            }
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label(tr("settings.font_size"));
+                        let response = ui.add(
+                            egui::Slider::new(&mut config.font_size, 10.0..=24.0)
+                                .suffix("pt")
+                                .update_while_editing(false),
+                        );
+                        if font_apply_pending(
+                            response.drag_stopped(),
+                            response.changed(),
+                            response.dragged(),
+                        ) {
+                            font_apply = true;
+                        }
+                    });
+
+                    ui.separator();
+                    ui.label(tr("app.language"));
+                    let languages = i18n::available_languages();
+                    let current = languages
+                        .iter()
+                        .find(|language| language.code == config.language)
+                        .map(|language| language.name.clone())
+                        .unwrap_or_else(|| config.language.clone());
+                    egui::ComboBox::from_id_salt("settings_language")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            for language in languages {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.language,
+                                        language.code.clone(),
+                                        &language.name,
+                                    )
+                                    .changed()
+                                {
+                                    i18n::set_language(&language.code);
+                                    language_changed = true;
+                                }
+                            }
+                        });
+                    ui.separator();
+                    ui.heading(tr("settings.places"));
                     if ui
-                        .selectable_value(&mut config.theme, mode, label)
+                        .checkbox(
+                            &mut config.reverse_place_names,
+                            tr("settings.reverse_places"),
+                        )
                         .changed()
                     {
-                        theme_changed = true;
+                        places_changed = true;
                     }
-                }
-            });
-
-            ui.horizontal(|ui| {
-                ui.label(tr("settings.font_size"));
-                let response = ui.add(
-                    egui::Slider::new(&mut config.font_size, 10.0..=24.0)
-                        .suffix("pt")
-                        .update_while_editing(false),
-                );
-                if font_apply_pending(
-                    response.drag_stopped(),
-                    response.changed(),
-                    response.dragged(),
-                ) {
-                    font_apply = true;
-                }
-            });
-
-            ui.separator();
-            ui.label(tr("app.language"));
-            let languages = i18n::available_languages();
-            let current = languages
-                .iter()
-                .find(|language| language.code == config.language)
-                .map(|language| language.name.clone())
-                .unwrap_or_else(|| config.language.clone());
-            egui::ComboBox::from_id_salt("settings_language")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for language in languages {
+                    ui.label(
+                        egui::RichText::new(tr("settings.reverse_places_hint"))
+                            .weak()
+                            .small(),
+                    );
+                    if ui
+                        .checkbox(
+                            &mut config.allow_online_geocoding,
+                            tr("settings.allow_geocoding"),
+                        )
+                        .changed()
+                    {
+                        places_changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new(tr("settings.geocoding_hint"))
+                            .weak()
+                            .small(),
+                    );
+                    if ui
+                        .checkbox(
+                            &mut config.allow_online_map_tiles,
+                            tr("settings.allow_map_tiles"),
+                        )
+                        .changed()
+                    {
+                        places_changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new(tr("settings.map_tiles_hint"))
+                            .weak()
+                            .small(),
+                    );
+                    ui.separator();
+                    ui.heading(tr("settings.audit_heading"));
+                    ui.horizontal(|ui| {
+                        ui.label(tr("settings.researcher_name"));
                         if ui
-                            .selectable_value(
-                                &mut config.language,
-                                language.code.clone(),
-                                &language.name,
-                            )
+                            .text_edit_singleline(&mut config.researcher_name)
                             .changed()
                         {
-                            i18n::set_language(&language.code);
-                            language_changed = true;
+                            name_changed = true;
                         }
-                    }
+                    });
+                    ui.label(
+                        egui::RichText::new(tr("settings.researcher_name_hint"))
+                            .weak()
+                            .small(),
+                    );
+                    ui.checkbox(&mut tree.audit_mode, tr("settings.audit_mode"));
+                    ui.label(
+                        egui::RichText::new(tr("settings.audit_mode_hint"))
+                            .weak()
+                            .small(),
+                    );
                 });
-            ui.separator();
-            ui.heading(tr("settings.places"));
-            if ui
-                .checkbox(
-                    &mut config.reverse_place_names,
-                    tr("settings.reverse_places"),
-                )
-                .changed()
-            {
-                places_changed = true;
-            }
-            ui.label(
-                egui::RichText::new(tr("settings.reverse_places_hint"))
-                    .weak()
-                    .small(),
-            );
-            if ui
-                .checkbox(
-                    &mut config.allow_online_geocoding,
-                    tr("settings.allow_geocoding"),
-                )
-                .changed()
-            {
-                places_changed = true;
-            }
-            ui.label(
-                egui::RichText::new(tr("settings.geocoding_hint"))
-                    .weak()
-                    .small(),
-            );
-            if ui
-                .checkbox(
-                    &mut config.allow_online_map_tiles,
-                    tr("settings.allow_map_tiles"),
-                )
-                .changed()
-            {
-                places_changed = true;
-            }
-            ui.label(
-                egui::RichText::new(tr("settings.map_tiles_hint"))
-                    .weak()
-                    .small(),
-            );
-            ui.separator();
-            ui.heading(tr("settings.audit_heading"));
-            ui.horizontal(|ui| {
-                ui.label(tr("settings.researcher_name"));
-                if ui
-                    .text_edit_singleline(&mut config.researcher_name)
-                    .changed()
-                {
-                    name_changed = true;
-                }
-            });
-            ui.label(
-                egui::RichText::new(tr("settings.researcher_name_hint"))
-                    .weak()
-                    .small(),
-            );
-            ui.checkbox(&mut tree.audit_mode, tr("settings.audit_mode"));
-            ui.label(
-                egui::RichText::new(tr("settings.audit_mode_hint"))
-                    .weak()
-                    .small(),
-            );
         });
 
     if !(theme_changed || font_apply || places_changed || language_changed || name_changed) {

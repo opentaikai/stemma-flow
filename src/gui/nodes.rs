@@ -44,7 +44,7 @@ pub fn paint_nodes(
 ) {
     let font_size = (NAME_FONT_BASE * viewport.zoom).clamp(NAME_FONT_MIN, NAME_FONT_MAX);
     let font_id = FontId::proportional(font_size);
-    let chip_font = FontId::proportional((7.0 * viewport.zoom).clamp(6.0, 12.0));
+    let chip_font = FontId::proportional((10.0 * viewport.zoom).clamp(8.0, 14.0));
     for node in &scene.nodes {
         if !viewport.is_visible(node.bounds, viewport_rect) {
             continue;
@@ -93,7 +93,7 @@ pub fn paint_nodes(
         let name_y = if colored.is_empty() {
             screen_rect.center().y
         } else {
-            screen_rect.center().y - (7.0 * viewport.zoom).clamp(4.0, 14.0)
+            screen_rect.center().y - (8.0 * viewport.zoom).clamp(5.0, 16.0)
         };
         painter.text(
             Pos2::new(screen_rect.min.x + TEXT_PADDING * viewport.zoom, name_y),
@@ -106,7 +106,7 @@ pub fn paint_nodes(
         if colored.is_empty() {
             continue;
         }
-        let chip_height = (10.0 * viewport.zoom).clamp(8.0, 18.0);
+        let chip_height = (13.0 * viewport.zoom).clamp(11.0, 20.0);
         let chip_y = screen_rect.max.y - chip_height - (3.0 * viewport.zoom).max(1.0);
         let mut chip_x = screen_rect.min.x + (8.0 * viewport.zoom).max(4.0);
         let gap = (4.0 * viewport.zoom).max(2.0);
