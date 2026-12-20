@@ -86,6 +86,9 @@
 
 <style>
   .people-view {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -109,6 +112,8 @@
   }
   .table-wrap {
     flex: 1;
+    width: 100%;
+    min-width: 0;
     overflow: auto;
   }
   table {

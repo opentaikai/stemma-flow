@@ -230,6 +230,11 @@ select {
   display: flex;
 }
 
+.content > * {
+  flex: 1;
+  min-width: 0;
+}
+
 .welcome {
   flex: 1;
   display: flex;
