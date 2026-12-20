@@ -223,7 +223,7 @@ impl AppConfig {
         }
     }
 
-    fn save_to(&self, path: &Path) -> Result<(), String> {
+    pub(crate) fn save_to(&self, path: &Path) -> Result<(), String> {
         let text = toml::to_string_pretty(self).map_err(|error| error.to_string())?;
         let parent = path
             .parent()
@@ -252,7 +252,7 @@ impl AppConfig {
         removed
     }
 
-    fn sanitize(&mut self) {
+    pub(crate) fn sanitize(&mut self) {
         if !self.font_size.is_finite() || !(10.0..=24.0).contains(&self.font_size) {
             self.font_size = DEFAULT_FONT_SIZE;
         }
@@ -293,7 +293,7 @@ fn sanitize_saved_searches(items: Vec<SavedPersonSearch>) -> Vec<SavedPersonSear
 }
 
 /// `<config_dir>/stemma-flow/config.toml`, or `None` without a config dir.
-fn config_path() -> Option<PathBuf> {
+pub(crate) fn config_path() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("stemma-flow").join("config.toml"))
 }
 

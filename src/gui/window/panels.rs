@@ -520,14 +520,14 @@ impl TreeWindow {
     }
 }
 
-fn status_message_text(message: &StatusMessage) -> String {
+pub(super) fn status_message_text(message: &StatusMessage) -> String {
     match message.plural {
         Some(count) => trn_args(message.key, count, &message.args),
         None => tr_args(message.key, &message.args),
     }
 }
 
-fn running_text(job: RunningJob) -> &'static str {
+pub(super) fn running_text(job: RunningJob) -> &'static str {
     tr(match job {
         RunningJob::Importing => "running.importing",
         RunningJob::Exporting => "running.exporting",
@@ -566,7 +566,7 @@ fn report_status_key(kind: ReportKind) -> &'static str {
     }
 }
 
-fn job_outcome_text(outcome: &JobOutcome) -> String {
+pub(super) fn job_outcome_text(outcome: &JobOutcome) -> String {
     match outcome {
         JobOutcome::Imported {
             people,

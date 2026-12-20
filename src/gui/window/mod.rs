@@ -71,6 +71,18 @@ const HINT_TEXT: &str = "Import a GEDCOM file to begin";
 const HINT_COLOR: Color32 = Color32::from_gray(150);
 const RECENT_TREES_KEY: &str = "recent_trees";
 
+/// Localized text for a status-bar state, shared with the Tauri bridge.
+pub(crate) fn status_text(status: &UiStatus) -> String {
+    match status {
+        UiStatus::Idle => crate::i18n::tr("status.ready").to_string(),
+        UiStatus::Running(job) => panels::running_text(*job).to_string(),
+        UiStatus::Success(message) => panels::status_message_text(message),
+        UiStatus::Job(outcome) => panels::job_outcome_text(outcome),
+        UiStatus::Cancelled => crate::i18n::tr("status.cancelled").to_string(),
+        UiStatus::Error(message) => message.clone(),
+    }
+}
+
 /// Converts a typed app error into user-facing text, localizing lock contention.
 pub(super) fn error_text(error: &crate::error::AppError) -> String {
     if error.is_lock() {

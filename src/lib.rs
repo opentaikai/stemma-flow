@@ -15,6 +15,7 @@
 
 pub mod app;
 pub mod backup;
+pub mod bridge;
 pub mod config;
 pub mod db;
 pub mod error;
