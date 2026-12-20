@@ -4438,6 +4438,10 @@ mod tests {
         assert_eq!(window.tab, tabs::AppTab::Sources);
         assert_eq!(window.sources.selected.as_deref(), Some(source_id.as_str()));
 
+        window.tab = tabs::AppTab::Graph;
+        window.apply_inspector_action(InspectorAction::OpenSources, &person_id);
+        assert_eq!(window.tab, tabs::AppTab::Sources);
+
         let _ = std::fs::remove_file(&db_file);
     }
 

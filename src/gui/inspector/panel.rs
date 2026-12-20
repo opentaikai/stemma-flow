@@ -97,10 +97,21 @@ pub fn show(
             action = action.take().or(profile_card(ui, person, form, ctx));
             action = action.take().or(names_card(ui, names, ctx.surname_first));
             action = action.take().or(vitals_card(ui, form, ctx.dates));
-            if !ctx.connections.families.is_empty() {
-                action = action
-                    .take()
-                    .or(families_card(ui, &ctx.connections.families));
+            let spouse_family_ids: std::collections::HashSet<&str> = ctx
+                .connections
+                .spouses
+                .iter()
+                .filter_map(|relative| relative.family_id.as_deref())
+                .collect();
+            let remaining_families: Vec<_> = ctx
+                .connections
+                .families
+                .iter()
+                .filter(|family| !spouse_family_ids.contains(family.id.as_str()))
+                .cloned()
+                .collect();
+            if !remaining_families.is_empty() {
+                action = action.take().or(families_card(ui, &remaining_families));
             }
             action = action.take().or(associations_card(ui, ctx.associations));
             if !ctx.groups.is_empty() {
@@ -146,12 +157,54 @@ pub(super) fn card_frame(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
 }
 
+fn card_header_row(
+    ui: &mut Ui,
+    title: &str,
+    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            action = header(ui);
+        });
+    });
+    action
+}
+
 pub(super) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     card_frame(ui, |ui| {
-        ui.label(RichText::new(title).strong());
+        let _ = card_header_row(ui, title, |_| None);
         ui.add_space(2.0);
         body(ui);
     });
+}
+
+pub(super) fn card_with_action(
+    ui: &mut Ui,
+    title: &str,
+    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+    body: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    card_frame(ui, |ui| {
+        action = action.take().or(card_header_row(ui, title, header));
+        ui.add_space(2.0);
+        action = action.take().or(body(ui));
+    });
+    action
+}
+
+pub(super) fn card_action(
+    ui: &mut Ui,
+    title: &str,
+    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    card_frame(ui, |ui| {
+        action = card_header_row(ui, title, header);
+    });
+    action
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Fact and privacy cards.
 
-use egui::{RichText, Ui};
+use egui::{Color32, RichText, Ui};
 
 use crate::db::facts::PersonFact;
 use crate::db::notes::NoteOwner;
@@ -10,26 +10,32 @@ use crate::model::age;
 
 use super::super::InspectorAction;
 
-use super::card;
+use super::{card, card_with_action};
 
 pub(super) fn facts_card(
     ui: &mut Ui,
     facts: &[PersonFact],
     birth: &str,
 ) -> Option<InspectorAction> {
-    let mut action = None;
-    card(ui, tr("inspector.card_other_facts"), |ui| {
-        if facts.is_empty() {
-            ui.label(RichText::new(tr("inspector.none")).weak());
-        }
-        for fact in facts {
-            action = action.take().or(fact_row(ui, fact, birth));
-        }
-        if ui.button(tr("lds.open")).clicked() {
-            action = Some(InspectorAction::OpenLdsOrdinances);
-        }
-    });
-    action
+    card_with_action(
+        ui,
+        tr("inspector.card_other_facts"),
+        |ui| {
+            ui.small_button(tr("lds.open"))
+                .clicked()
+                .then_some(InspectorAction::OpenLdsOrdinances)
+        },
+        |ui| {
+            let mut action = None;
+            if facts.is_empty() {
+                ui.label(RichText::new(tr("inspector.none")).weak());
+            }
+            for fact in facts {
+                action = action.take().or(fact_row(ui, fact, birth));
+            }
+            action
+        },
+    )
 }
 
 pub(super) fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<InspectorAction> {
@@ -132,14 +138,50 @@ pub(super) fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<In
     action
 }
 
+fn privacy_checkbox(
+    ui: &mut Ui,
+    checked: &mut bool,
+    label: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    let is_checked = *checked;
+    let dark = ui.visuals().dark_mode;
+    let border = if dark {
+        Color32::from_rgb(75, 85, 99)
+    } else {
+        Color32::from_rgb(203, 210, 220)
+    };
+    let accent = Color32::from_rgb(37, 99, 235);
+    let background = if dark {
+        Color32::from_rgb(30, 34, 39)
+    } else {
+        Color32::WHITE
+    };
+    let text = ui.visuals().text_color();
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_fill = if is_checked { accent } else { background };
+        widgets.hovered.bg_fill = if is_checked { accent } else { background };
+        widgets.active.bg_fill = if is_checked { accent } else { background };
+        widgets.inactive.bg_stroke =
+            egui::Stroke::new(1.0, if is_checked { accent } else { border });
+        widgets.hovered.bg_stroke = egui::Stroke::new(1.0, accent);
+        widgets.active.bg_stroke = egui::Stroke::new(1.0, accent);
+        widgets.inactive.fg_stroke =
+            egui::Stroke::new(2.0, if is_checked { Color32::WHITE } else { text });
+        widgets.hovered.fg_stroke =
+            egui::Stroke::new(2.0, if is_checked { Color32::WHITE } else { text });
+        widgets.active.fg_stroke =
+            egui::Stroke::new(2.0, if is_checked { Color32::WHITE } else { text });
+        ui.checkbox(checked, label)
+    })
+    .inner
+}
+
 pub(super) fn privacy_card(ui: &mut Ui, privacy: &PersonPrivacy) -> Option<InspectorAction> {
     let mut action = None;
     card(ui, tr("inspector.card_privacy"), |ui| {
         let mut private = privacy.private;
-        if ui
-            .checkbox(&mut private, tr("inspector.private_person"))
-            .changed()
-        {
+        if privacy_checkbox(ui, &mut private, tr("inspector.private_person")).changed() {
             action = Some(InspectorAction::SetPersonPrivate(private));
         }
         let current_override = match privacy.living_override {
@@ -239,7 +281,7 @@ pub(super) fn privacy_event_row(ui: &mut Ui, event: &EventPrivacy) -> Option<Ins
                 }
                 None => fact_label(&event.event_type, &event.label),
             };
-            if ui.checkbox(&mut private, label).changed() {
+            if privacy_checkbox(ui, &mut private, label).changed() {
                 action = Some(InspectorAction::SetEventPrivate {
                     event_id: event.event_id.clone(),
                     private,

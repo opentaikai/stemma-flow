@@ -58,6 +58,8 @@ pub enum InspectorAction {
     OpenGroups,
     /// Switch to the Labels pane in the Research tab.
     OpenLabels,
+    /// Switch to the Sources tab.
+    OpenSources,
     /// Add or remove the current person's bookmark.
     ToggleBookmark,
     /// Switch the pinned editor to another person.
@@ -323,6 +325,11 @@ mod tests {
         assert_eq!(found.spouses.len(), 1, "one spouse row");
         let spouse_row = found.spouses.first().expect("spouse row exists");
         assert_eq!(spouse_row.label, "Partner Spouse");
+        assert_eq!(
+            spouse_row.family_id.as_deref(),
+            Some("f-own"),
+            "spouse rows carry their family id for family notes"
+        );
         let marriage = spouse_row.marriage.as_ref().expect("marriage details");
         assert_eq!(marriage.date.as_deref(), Some("1910"));
         assert_eq!(marriage.place.as_deref(), Some("Uppsala"));

@@ -155,6 +155,7 @@ pub enum CitationsEvent {
     },
     Delete(String),
     LoadChoices(String),
+    OpenSources,
     Notes {
         citation_id: String,
         title: String,
@@ -294,14 +295,18 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
         });
     }
 
-    ui.label(egui::RichText::new(tr("citations.add")).strong());
-    if sources.is_empty() {
-        ui.label(
-            egui::RichText::new(tr("citations.create_source_first"))
-                .weak()
-                .small(),
-        );
-    } else {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(tr("citations.add")).strong());
+        if sources.is_empty()
+            && ui
+                .small_button(tr("citations.open_sources"))
+                .on_hover_text(tr("citations.create_source_first"))
+                .clicked()
+        {
+            requested = Some(CitationsEvent::OpenSources);
+        }
+    });
+    if !sources.is_empty() {
         if !targets
             .iter()
             .any(|target| target.key.as_str() == add_target.as_str())

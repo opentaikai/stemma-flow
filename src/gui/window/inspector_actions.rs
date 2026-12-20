@@ -301,6 +301,9 @@ impl TreeWindow {
                 self.tab = crate::gui::tabs::AppTab::Research;
                 self.research.tab = crate::gui::research::ResearchTab::Labels;
             }
+            InspectorAction::OpenSources => {
+                self.tab = crate::gui::tabs::AppTab::Sources;
+            }
             InspectorAction::ToggleBookmark => self.toggle_bookmark(&person_id),
             InspectorAction::Focus(target) => self.focus_person(&target),
             InspectorAction::AddParentAs(role) => {
@@ -690,6 +693,9 @@ impl TreeWindow {
             InspectorAction::OpenLabels => {
                 self.tab = tabs::AppTab::Research;
                 self.research.tab = crate::gui::research::ResearchTab::Labels;
+            }
+            InspectorAction::OpenSources => {
+                self.tab = tabs::AppTab::Sources;
             }
             InspectorAction::ToggleBookmark => self.toggle_bookmark(person_id),
             InspectorAction::Focus(target) => self.focus_person(&target),
