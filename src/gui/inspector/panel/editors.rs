@@ -8,6 +8,7 @@ use crate::db::Person;
 use crate::db::notes::NoteOwner;
 use crate::db::people::VitalDates;
 use crate::gui::date_picker::date_edit_width;
+use crate::gui::icons;
 use crate::gui::inspector::connections::person_label;
 use crate::i18n::{tr, tr_args};
 use crate::model::age;
@@ -190,17 +191,28 @@ pub(super) fn profile_card(
                 } else if ui.small_button(tr("root.set")).clicked() {
                     action = Some(InspectorAction::SetRoot);
                 }
-                let mark = if ctx.bookmarked {
-                    tr("bookmarks.marked")
+                let mark_tint = if ctx.bookmarked {
+                    egui::Color32::from_rgb(245, 158, 11)
                 } else {
-                    tr("bookmarks.mark")
+                    ui.visuals().text_color()
                 };
+                let mark = (if ctx.bookmarked {
+                    icons::star_filled()
+                } else {
+                    icons::star_outline()
+                })
+                .fit_to_exact_size(egui::vec2(18.0, 18.0))
+                .tint(mark_tint);
                 let tooltip = if ctx.bookmarked {
                     tr("bookmarks.remove_current")
                 } else {
                     tr("bookmarks.add_current")
                 };
-                if ui.small_button(mark).on_hover_text(tooltip).clicked() {
+                if ui
+                    .add(egui::Button::new(mark))
+                    .on_hover_text(tooltip)
+                    .clicked()
+                {
                     action = Some(InspectorAction::ToggleBookmark);
                 }
             });

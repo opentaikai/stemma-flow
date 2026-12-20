@@ -1,10 +1,13 @@
+use crate::db::Person;
 use crate::gui::inspector::form::InspectorForm;
 use crate::i18n::tr;
 use egui::{Context, RawInput};
 
+use super::super::connections::Connections;
+use super::InspectorContext;
 use super::can_save;
 use super::cards::gender_word;
-use super::editors::lifespan_summary;
+use super::editors::{lifespan_summary, profile_card};
 
 #[test]
 fn can_save_requires_a_name_and_valid_dates() {
@@ -67,4 +70,40 @@ fn cards_fill_available_width() {
     });
     output.textures_delta.clear();
     assert!(!output.shapes.is_empty());
+}
+
+#[test]
+fn profile_header_renders_bookmark_star_states() {
+    let person = Person::new("Ada", "King", "F");
+    let mut form = InspectorForm::default();
+    for bookmarked in [false, true] {
+        let ctx = Context::default();
+        let context = InspectorContext {
+            person: Some(&person),
+            dates: None,
+            connections: Connections::default(),
+            associations: &[],
+            groups: &[],
+            labels: &[],
+            bookmarked,
+            facts: &[],
+            notes: &[],
+            privacy: None,
+            root_relationship: None,
+            is_root: false,
+            surname_first: false,
+            editor_mode: false,
+            audit_mode: false,
+            busy: false,
+        };
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            ui.set_width(320.0);
+            assert!(profile_card(ui, &person, &mut form, &context).is_none());
+        });
+        output.textures_delta.clear();
+        assert!(
+            !output.shapes.is_empty(),
+            "header paints with bookmarked={bookmarked}"
+        );
+    }
 }
