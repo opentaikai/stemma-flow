@@ -50,8 +50,8 @@ pub fn write_html(path: &Path, report: &PedigreeReport) -> Result<usize, String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::layout::{NodeGeom, TreeScene, UnionGeom};
-    use egui::{Pos2, Rect, vec2};
+    use crate::layout::{NodeGeom, TreeScene, UnionGeom};
+    use emath::{Pos2, Rect, vec2};
 
     fn report() -> PedigreeReport {
         PedigreeReport {

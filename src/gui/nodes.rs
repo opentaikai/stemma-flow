@@ -7,7 +7,7 @@ use egui::{Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKin
 use crate::model::person_badge::PersonBadge;
 
 use super::canvas::ViewportState;
-use super::layout::{NodeGeom, TreeScene};
+use crate::layout::{NodeGeom, TreeScene};
 
 const NODE_FILL: Color32 = Color32::from_gray(250);
 const NODE_BORDER: Color32 = Color32::from_gray(200);
@@ -115,7 +115,7 @@ pub fn paint_nodes(
             .take(2)
             .map(|badge| {
                 (
-                    crate::gui::layout::truncate_name(&badge.name, 9),
+                    crate::layout::truncate_name(&badge.name, 9),
                     badge.color.unwrap_or(0),
                 )
             })
@@ -155,7 +155,7 @@ fn text_on(color: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::layout::TreeScene;
+    use crate::layout::TreeScene;
     use egui::{Context, vec2};
 
     fn node(id: &str, min: Pos2, size: egui::Vec2) -> NodeGeom {

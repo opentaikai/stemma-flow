@@ -2,9 +2,9 @@
 
 use egui::Rect;
 
+use crate::connectors::ConnectorCache;
 use crate::gui::canvas::ViewportState;
-use crate::gui::connectors::ConnectorCache;
-use crate::gui::layout::TreeScene;
+use crate::layout::TreeScene;
 
 use super::loading::empty_scene;
 

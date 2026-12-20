@@ -18,6 +18,7 @@ mod records;
 mod report_jobs;
 mod reports;
 mod settings;
+pub(crate) mod status_text;
 mod tree_context;
 
 pub(crate) use import_export::{

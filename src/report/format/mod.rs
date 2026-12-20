@@ -353,9 +353,9 @@ mod tests {
 
     #[test]
     fn converts_a_real_pedigree_chart() {
-        use crate::gui::layout::{NodeGeom, TreeScene, UnionGeom};
+        use crate::layout::{NodeGeom, TreeScene, UnionGeom};
         use crate::report::photo_tree::{ChartLayout, PhotoTreePerson, PhotoTreeReport};
-        use egui::{Pos2, Rect, vec2};
+        use emath::{Pos2, Rect, vec2};
 
         let report = PhotoTreeReport {
             title: "Pedigree Chart".to_string(),

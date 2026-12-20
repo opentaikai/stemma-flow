@@ -1,4 +1,4 @@
-use crate::gui::layout::TreeScene;
+use crate::layout::TreeScene;
 use crate::model::calendar::{CalendarEvent, CalendarEventKind};
 use crate::model::descendant_list::DescendantNumbering;
 use crate::model::print_profile::ReportKind;
@@ -34,7 +34,7 @@ fn empty_scene() -> TreeScene {
     TreeScene {
         nodes: Vec::new(),
         unions: Vec::new(),
-        bounds: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(0.0, 0.0)),
+        bounds: emath::Rect::from_min_size(emath::pos2(0.0, 0.0), emath::vec2(0.0, 0.0)),
     }
 }
 

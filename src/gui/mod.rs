@@ -1,5 +1,8 @@
 //! Native desktop integrations used by the future egui shell.
 
+pub use crate::dialogs;
+pub use crate::layout;
+
 pub mod about;
 pub mod administrative_lists;
 pub mod advanced_search;
@@ -20,7 +23,6 @@ pub mod dataclean;
 pub mod date_calculator;
 pub mod date_picker;
 pub mod descendant_list;
-pub mod dialogs;
 pub mod event_comparison;
 pub mod event_editor;
 pub mod events;
@@ -42,7 +44,6 @@ pub mod individual_summary;
 pub mod inspector;
 pub mod kinship_report;
 pub mod labels;
-pub mod layout;
 pub mod lds;
 pub mod map;
 pub mod media;

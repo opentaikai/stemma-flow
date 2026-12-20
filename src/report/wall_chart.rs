@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::gui::layout::TreeScene;
+use crate::layout::TreeScene;
 use crate::report::chart_text::{name_baselines, wrap_name, years_baseline};
 use crate::report::html::{escape_html, image_data_uri};
 
@@ -187,7 +187,7 @@ pub fn render_html(report: &WallChartReport) -> String {
         );
     }
     html.push_str("<g class=\"edges\">");
-    for [from, to] in crate::gui::connectors::build_continuous_segments(&report.scene) {
+    for [from, to] in crate::connectors::build_continuous_segments(&report.scene) {
         html.push_str(&line(from, to));
     }
     html.push_str("</g><g class=\"cards\">");
@@ -269,7 +269,7 @@ pub fn write_html(path: &Path, report: &WallChartReport) -> Result<usize, String
     )
 }
 
-fn line(from: egui::Pos2, to: egui::Pos2) -> String {
+fn line(from: emath::Pos2, to: emath::Pos2) -> String {
     format!(
         "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" />",
         from.x, from.y, to.x, to.y
@@ -308,8 +308,8 @@ p { margin: 2px 0; }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::layout::{NodeGeom, UnionGeom};
-    use egui::{Pos2, Rect, vec2};
+    use crate::layout::{NodeGeom, UnionGeom};
+    use emath::{Pos2, Rect, vec2};
 
     fn report(mode: WallChartMode, background: Option<PathBuf>) -> WallChartReport {
         WallChartReport {

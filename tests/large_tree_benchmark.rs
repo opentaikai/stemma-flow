@@ -56,8 +56,8 @@ use stemma_flow::db::records::{
 use stemma_flow::gedcom::{
     ExportOptions, export_to_gedcom, export_to_gedcom_file, import_gedcom_with_bases,
 };
-use stemma_flow::gui::layout::{build_pedigree_scene, build_scene};
 use stemma_flow::gui::watchlist::{self, WatchState};
+use stemma_flow::layout::{build_pedigree_scene, build_scene};
 use stemma_flow::model::descendant_view::descendant_tree;
 use stemma_flow::model::people_columns::PeopleColumn;
 

@@ -1,6 +1,6 @@
 //! Canvas scene geometry: person boxes, family unions and bounds.
 
-use egui::{Pos2, Rect};
+use emath::{Pos2, Rect};
 
 use crate::db::Person;
 

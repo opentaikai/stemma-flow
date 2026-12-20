@@ -11,15 +11,32 @@ members = ["src-tauri"]
 default-members = ["."]
 resolver = "3"
 
+[[bin]]
+name = "stemma-flow"
+path = "src/main.rs"
+required-features = ["egui-ui"]
+
+[features]
+default = ["egui-ui"]
+egui-ui = [
+    "dep:eframe",
+    "dep:egui",
+    "dep:egui_extras",
+    "dep:wayland-sys",
+    "dep:winit",
+    "dep:xkbcommon-dl",
+]
+
 [dependencies]
 base64 = "0.23"
 calendrical_calculations = "0.2.4"
 calendrier = { version = "1.1", default-features = false, features = ["chrono"] }
 dirs = "7.0"
+emath = "0.38"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "system_fonts", "wayland", "x11", "links"] }
-egui = "0.38"
-egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "system_fonts", "wayland", "x11", "links"], optional = true }
+egui = { version = "0.38", optional = true }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"], optional = true }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 encoding_rs = "0.8"
 kamadak-exif = "0.6"
@@ -41,9 +58,9 @@ open = "5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Pick the backend explicitly and probe the runtime libraries winit dlopens.
-wayland-sys = { version = "0.31", features = ["client", "egl", "dlopen"] }
-winit = { version = "0.30", default-features = false, features = ["x11", "wayland"] }
-xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
+wayland-sys = { version = "0.31", features = ["client", "egl", "dlopen"], optional = true }
+winit = { version = "0.30", default-features = false, features = ["x11", "wayland"], optional = true }
+xkbcommon-dl = { version = "0.4.2", features = ["x11"], optional = true }
 
 [lints.rust]
 # The crate is safe Rust end to end; keep it that way.

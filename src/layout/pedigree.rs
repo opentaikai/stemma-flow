@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use egui::{Pos2, Rect, vec2};
+use emath::{Pos2, Rect, vec2};
 
 use crate::db::{Family, FamilyTree, Person};
 

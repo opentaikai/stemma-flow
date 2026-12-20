@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use egui::{Pos2, Rect};
+use emath::{Pos2, Rect};
 
-use crate::gui::layout::{NodeGeom, TreeScene};
+use crate::layout::{NodeGeom, TreeScene};
 use crate::report::chart_text::{name_baselines, wrap_name, years_baseline};
 use crate::report::html::escape_html;
 
@@ -242,12 +242,10 @@ fn transpose_rect(node: &NodeGeom) -> Rect {
 
 fn connector_segments(report: &CombinedChartReport) -> Vec<(Pos2, Pos2)> {
     match report.mode {
-        CombinedChartMode::Hourglass => {
-            crate::gui::connectors::build_continuous_segments(&report.scene)
-                .into_iter()
-                .map(|[from, to]| (from, to))
-                .collect()
-        }
+        CombinedChartMode::Hourglass => crate::connectors::build_continuous_segments(&report.scene)
+            .into_iter()
+            .map(|[from, to]| (from, to))
+            .collect(),
         CombinedChartMode::BowTie => bow_tie_connector_segments(report),
     }
 }
@@ -295,7 +293,7 @@ fn bow_tie_connector_segments(report: &CombinedChartReport) -> Vec<(Pos2, Pos2)>
             .iter()
             .filter_map(|(id, anchor)| {
                 let rect = by_id.get(id.as_str())?;
-                let direct = anchor.y - union.parent_rank_y <= crate::gui::layout::RANK_PITCH + 1.0;
+                let direct = anchor.y - union.parent_rank_y <= crate::layout::RANK_PITCH + 1.0;
                 Some((id.as_str(), *rect, direct))
             })
             .collect();
@@ -942,8 +940,8 @@ p { margin: 2px 0; }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::layout::UnionGeom;
-    use egui::vec2;
+    use crate::layout::UnionGeom;
+    use emath::vec2;
 
     fn report(mode: CombinedChartMode) -> CombinedChartReport {
         CombinedChartReport {

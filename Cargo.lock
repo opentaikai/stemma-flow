@@ -4893,6 +4893,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "emath",
  "encoding_rs",
  "image",
  "kamadak-exif",

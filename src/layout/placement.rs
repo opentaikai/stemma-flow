@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Pos2, Rect, vec2};
+use emath::{Pos2, Rect, vec2};
 
 use super::builder::LayoutBuilder;
 use super::packing::{gap_centre, pack_components, slot_centre};

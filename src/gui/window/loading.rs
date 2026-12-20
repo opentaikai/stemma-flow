@@ -5,7 +5,7 @@ use std::path::Path;
 use egui::{Pos2, Rect, Vec2, vec2};
 
 use crate::db;
-use crate::gui::layout::TreeScene;
+use crate::layout::TreeScene;
 
 pub(super) fn empty_scene() -> TreeScene {
     TreeScene {

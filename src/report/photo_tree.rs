@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::gui::layout::TreeScene;
+use crate::layout::TreeScene;
 use crate::report::html::{escape_html, image_data_uri};
 use crate::report::text::truncate;
 
@@ -555,7 +555,7 @@ header p { margin: 2px 0; }
 mod tests {
     use super::*;
     use crate::report::html::display_name;
-    use egui::{Pos2, Rect, vec2};
+    use emath::{Pos2, Rect, vec2};
 
     fn report() -> PhotoTreeReport {
         let path = std::env::temp_dir().join(format!("stemma-photo-{}.png", uuid::Uuid::new_v4()));
@@ -569,12 +569,12 @@ mod tests {
             root_name: "Ada & King".to_string(),
             generations: 4,
             scene: TreeScene {
-                nodes: vec![crate::gui::layout::NodeGeom {
+                nodes: vec![crate::layout::NodeGeom {
                     person_id: "p1".to_string(),
                     display_name: "Ada".to_string(),
                     bounds: Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(140.0, 56.0)),
                 }],
-                unions: vec![crate::gui::layout::UnionGeom {
+                unions: vec![crate::layout::UnionGeom {
                     family_id: "f1".to_string(),
                     parents: Vec::new(),
                     spouse_line: Some([Pos2::new(70.0, 56.0), Pos2::new(90.0, 56.0)]),

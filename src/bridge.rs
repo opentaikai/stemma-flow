@@ -11,18 +11,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::{self, StemmaApp, UiStatus};
 use crate::config::{self, AppConfig};
+use crate::connections::{Relative, connections as person_connections, person_label};
+use crate::connectors;
 use crate::db::focused::{self, FocusedMode};
 use crate::db::notes::NoteOwner;
 use crate::db::people::{self, PersonDetails};
 use crate::db::people_page::{self, PeopleCursor, PeoplePageRequest, PeopleSort};
 use crate::db::settings as settings_store;
 use crate::error::AppError;
-use crate::gui::connectors;
-use crate::gui::inspector;
-use crate::gui::layout;
-use crate::gui::window;
 use crate::i18n;
+use crate::layout;
 use crate::model::tree_scale::LargeTreePolicy;
+
+const RECENT_TREES_CAP: usize = 8;
 
 /// Localized status-bar state exposed to the frontend.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -505,7 +506,7 @@ impl AppService {
                         let vital = vitals.get(&person.id);
                         PersonSummaryDto {
                             id: person.id.clone(),
-                            display_name: inspector::person_label(person, settings.surname_first),
+                            display_name: person_label(person, settings.surname_first),
                             given_name: person.given_name.clone(),
                             middle_name: person.middle_name.clone(),
                             surname: person.surname.clone(),
@@ -557,7 +558,7 @@ impl AppService {
                 let tree = crate::db::load_family_tree(conn)?;
                 let marriages = crate::db::load_marriage_details(conn)?;
                 let pedigrees = people::load_child_pedigrees(conn)?;
-                let connections = inspector::connections(
+                let connections = person_connections(
                     &tree,
                     person,
                     &marriages,
@@ -577,7 +578,7 @@ impl AppService {
                     crate::db::bookmarks::list_bookmarks(conn, settings.surname_first)?
                         .iter()
                         .any(|bookmark| bookmark.person_id == person);
-                let to_related = |relative: &inspector::Relative| RelatedPersonDto {
+                let to_related = |relative: &Relative| RelatedPersonDto {
                     id: relative.id.clone(),
                     label: relative.label.clone(),
                     family_id: relative.family_id.clone(),
@@ -593,7 +594,7 @@ impl AppService {
                 };
                 Ok(PersonInspectorDto {
                     id: record.id.clone(),
-                    display_name: inspector::person_label(&record, settings.surname_first),
+                    display_name: person_label(&record, settings.surname_first),
                     details,
                     relationships: RelationshipsDto {
                         parents: connections.parents.iter().map(to_related).collect(),
@@ -788,7 +789,7 @@ impl AppService {
         let text = path.to_string_lossy().to_string();
         self.recent_trees.retain(|entry| entry != &text);
         self.recent_trees.insert(0, text);
-        self.recent_trees.truncate(crate::gui::welcome::RECENT_CAP);
+        self.recent_trees.truncate(RECENT_TREES_CAP);
         self.persist_recent();
     }
 
@@ -818,7 +819,7 @@ fn status_dto(status: &UiStatus) -> JobStatusDto {
         || matches!(status, UiStatus::Job(outcome) if outcome.is_error());
     JobStatusDto {
         kind: kind.to_string(),
-        text: window::status_text(status),
+        text: app::status_text::status_text(status),
         is_error,
     }
 }

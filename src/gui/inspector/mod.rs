@@ -1,6 +1,5 @@
 //! Right-hand person inspector: profile editing plus relational actions.
 
-mod connections;
 mod duplicates;
 mod form;
 mod new_person;
@@ -8,7 +7,8 @@ mod panel;
 mod participants;
 mod relation;
 
-pub use connections::{
+pub use crate::connections;
+pub use crate::connections::{
     Connections, FamilyLink, Relative, connections, person_label, reverse_marriage_places,
 };
 pub use duplicates::DuplicateSuggestions;

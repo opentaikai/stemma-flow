@@ -12,17 +12,23 @@
         clippy::unreachable
     )
 )]
+#![cfg_attr(not(feature = "egui-ui"), allow(dead_code))]
 
 pub mod app;
 pub mod backup;
 pub mod bridge;
 pub mod config;
+pub mod connections;
+pub mod connectors;
 pub mod db;
+pub mod dialogs;
 pub mod error;
 pub mod gedcom;
 pub mod geocode;
+#[cfg(feature = "egui-ui")]
 pub mod gui;
 pub mod i18n;
+pub mod layout;
 pub mod media_copy;
 pub mod media_path;
 pub mod model;

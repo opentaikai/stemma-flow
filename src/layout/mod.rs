@@ -19,7 +19,7 @@ mod scene;
 pub use pedigree::build_pedigree_scene;
 pub use scene::{NodeGeom, TreeScene, UnionGeom, truncate_name};
 
-use egui::{Pos2, Rect};
+use emath::{Pos2, Rect};
 
 use crate::db::{FamilyTree, Person};
 use builder::LayoutBuilder;
@@ -59,7 +59,7 @@ pub fn build_scene(tree: &FamilyTree, surname_first: bool) -> TreeScene {
 pub fn scale_scene(scene: &mut TreeScene, x_factor: f32, y_factor: f32) {
     for node in &mut scene.nodes {
         let min = Pos2::new(node.bounds.min.x * x_factor, node.bounds.min.y * y_factor);
-        let size = egui::vec2(
+        let size = emath::vec2(
             node.bounds.width() * x_factor,
             node.bounds.height() * y_factor,
         );
@@ -78,7 +78,7 @@ pub fn scale_scene(scene: &mut TreeScene, x_factor: f32, y_factor: f32) {
         }
     }
     let min = Pos2::new(scene.bounds.min.x * x_factor, scene.bounds.min.y * y_factor);
-    let size = egui::vec2(
+    let size = emath::vec2(
         scene.bounds.width() * x_factor,
         scene.bounds.height() * y_factor,
     );
@@ -125,7 +125,7 @@ mod tests {
     use crate::model::descendant_view::descendant_tree;
     use crate::model::family_view::family_tree;
     use crate::model::pedigree::pedigree_tree;
-    use egui::{Pos2, Rect};
+    use emath::{Pos2, Rect};
 
     fn person(id: &str, given: &str, surname: &str) -> Person {
         Person {
@@ -363,7 +363,7 @@ mod tests {
     }
 
     fn strict_crossings(scene: &TreeScene) -> usize {
-        let segments = crate::gui::connectors::build_segments(scene);
+        let segments = crate::connectors::build_segments(scene);
         let mut crossings = 0;
         for left in 0..segments.len() {
             for right in (left + 1)..segments.len() {
@@ -807,7 +807,7 @@ mod tests {
                 node.person_id
             );
         }
-        for segment in crate::gui::connectors::build_segments(scene) {
+        for segment in crate::connectors::build_segments(scene) {
             for point in segment {
                 assert!(
                     scene.bounds.contains(point),
@@ -964,7 +964,7 @@ mod tests {
     }
 
     fn assert_connectors_avoid_nodes(scene: &TreeScene) {
-        let segments = crate::gui::connectors::build_segments(scene);
+        let segments = crate::connectors::build_segments(scene);
         for segment in &segments {
             for node in &scene.nodes {
                 assert!(
@@ -986,7 +986,7 @@ mod tests {
         ] {
             let scene = build_scene(&tree, false);
             assert!(
-                !crate::gui::connectors::build_segments(&scene).is_empty(),
+                !crate::connectors::build_segments(&scene).is_empty(),
                 "fixture must produce connectors"
             );
             assert_connectors_avoid_nodes(&scene);
