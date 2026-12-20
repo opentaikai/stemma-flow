@@ -25,8 +25,9 @@ This branch also contains an experimental Tauri 2 desktop shell with a
 Vite + Svelte + TypeScript frontend under `frontend/` and `src-tauri/`.
 The existing egui application remains the default binary and the
 experimental shell only covers a vertical slice: welcome/recent trees,
-open/create/close, graph and people views, basic person editing, settings,
-language switching, and GEDCOM import progress.
+open/create/close, graph and people views, basic person editing, an
+application menu bar matching the egui menus, settings, language switching,
+bookmarks, an About dialog, and GEDCOM import progress.
 
 The frontend can be checked and built independently:
 
