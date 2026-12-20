@@ -510,11 +510,7 @@ pub fn show(
             events.push(WatchEvent::OpenAdvancedSearch);
         }
         if state.has_advanced_search() {
-            ui.label(
-                RichText::new(tr("people.advanced_active"))
-                    .color(ACCENT)
-                    .size(12.0),
-            );
+            ui.label(RichText::new(tr("people.advanced_active")).color(ACCENT));
             if ui.button(tr("people.advanced_clear")).clicked() {
                 events.push(WatchEvent::ClearAdvancedSearch);
             }
@@ -537,8 +533,7 @@ pub fn show(
                     ("total", rows.len().to_string()),
                 ],
             ))
-            .weak()
-            .size(12.0),
+            .weak(),
         );
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -551,7 +546,7 @@ pub fn show(
     });
 
     if rows.is_empty() {
-        ui.label(RichText::new(tr("people.empty")).weak().size(13.0));
+        ui.label(RichText::new(tr("people.empty")).weak());
         return events;
     }
 

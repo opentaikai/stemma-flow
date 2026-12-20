@@ -184,9 +184,9 @@ pub(super) fn show(ui: &mut Ui, state: &mut RecordsState) -> Option<RecordsActio
     if state.rows.is_empty() {
         if state.loading {
             ui.spinner();
-            ui.label(RichText::new(tr("records.loading")).weak().size(13.0));
+            ui.label(RichText::new(tr("records.loading")).weak());
         } else {
-            ui.label(RichText::new(tr("records.empty")).weak().size(13.0));
+            ui.label(RichText::new(tr("records.empty")).weak());
         }
         return action;
     }

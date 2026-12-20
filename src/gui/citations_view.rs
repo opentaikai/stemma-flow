@@ -275,19 +275,14 @@ pub fn show(ui: &mut Ui, state: &mut CitationsViewState) -> Option<CitationsView
                 ("total", state.citations.len().to_string()),
             ],
         ))
-        .weak()
-        .size(12.0),
+        .weak(),
     );
     if state.citations.is_empty() {
-        ui.label(RichText::new(tr("citations_view.empty")).weak().size(13.0));
+        ui.label(RichText::new(tr("citations_view.empty")).weak());
         return event;
     }
     if visible.is_empty() {
-        ui.label(
-            RichText::new(tr("citations_view.no_matches"))
-                .weak()
-                .size(13.0),
-        );
+        ui.label(RichText::new(tr("citations_view.no_matches")).weak());
         return event;
     }
 
@@ -461,11 +456,7 @@ fn citation_detail(
     event: &mut Option<CitationsViewEvent>,
 ) {
     let Some(selected) = state.selected.as_deref() else {
-        ui.label(
-            RichText::new(tr("citations_view.select_prompt"))
-                .weak()
-                .size(13.0),
-        );
+        ui.label(RichText::new(tr("citations_view.select_prompt")).weak());
         return;
     };
     let Some(record) = state
@@ -474,11 +465,7 @@ fn citation_detail(
         .find(|row| row.id == selected)
         .cloned()
     else {
-        ui.label(
-            RichText::new(tr("citations_view.select_prompt"))
-                .weak()
-                .size(13.0),
-        );
+        ui.label(RichText::new(tr("citations_view.select_prompt")).weak());
         return;
     };
     if state.draft.is_none() {

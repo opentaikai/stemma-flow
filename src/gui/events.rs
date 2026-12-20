@@ -124,11 +124,10 @@ pub fn show(
                 ("total", state.events.len().to_string()),
             ],
         ))
-        .weak()
-        .size(12.0),
+        .weak(),
     );
     if state.events.is_empty() {
-        ui.label(RichText::new(tr("events.empty")).weak().size(13.0));
+        ui.label(RichText::new(tr("events.empty")).weak());
         return event;
     }
 

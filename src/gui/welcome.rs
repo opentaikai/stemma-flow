@@ -72,7 +72,7 @@ fn card(ui: &mut Ui, recent: &[PathBuf], action: &mut Option<WelcomeAction>) {
                 ui.add_space(12.0);
                 ui.heading(tr("app.stemma_flow"));
                 ui.add_space(4.0);
-                ui.label(RichText::new(tr("welcome.tagline")).weak().size(13.0));
+                ui.label(RichText::new(tr("welcome.tagline")).weak());
             });
             ui.add_space(20.0);
 
@@ -105,15 +105,15 @@ fn card(ui: &mut Ui, recent: &[PathBuf], action: &mut Option<WelcomeAction>) {
             ui.add_space(16.0);
             ui.separator();
             ui.add_space(8.0);
-            ui.label(RichText::new(tr("welcome.recent")).weak().size(12.0));
+            ui.label(RichText::new(tr("welcome.recent")).weak());
             ui.add_space(4.0);
             if recent.is_empty() {
-                ui.label(RichText::new(tr("welcome.no_recent")).weak().size(12.0));
+                ui.label(RichText::new(tr("welcome.no_recent")).weak());
             }
             for path in recent.iter().take(RECENT_CAP) {
                 let name = display_name(path);
                 let row = ui
-                    .add(egui::Button::new(RichText::new(name).size(13.0)).frame(false))
+                    .add(egui::Button::new(RichText::new(name)).frame(false))
                     .on_hover_text(path.display().to_string());
                 if row.clicked() {
                     *action = Some(WelcomeAction::OpenRecent(path.clone()));

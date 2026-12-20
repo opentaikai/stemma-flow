@@ -20,7 +20,7 @@ pub(super) fn facts_card(
     let mut action = None;
     card(ui, tr("inspector.card_other_facts"), |ui| {
         if facts.is_empty() {
-            ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
+            ui.label(RichText::new(tr("inspector.none")).weak());
         }
         for fact in facts {
             action = action.take().or(fact_row(ui, fact, birth));

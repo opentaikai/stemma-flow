@@ -26,11 +26,7 @@ pub(super) fn header_card(
     let mut action = None;
     card(ui, &person_label(person, ctx.surname_first), |ui| {
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(gender_word(person.gender.as_str()))
-                    .weak()
-                    .size(12.0),
-            );
+            ui.label(RichText::new(gender_word(person.gender.as_str())).weak());
             let mark = if ctx.bookmarked {
                 tr("bookmarks.marked")
             } else {
@@ -93,7 +89,7 @@ pub(super) fn associations_card(
     let mut action = None;
     card(ui, tr("inspector.card_associations"), |ui| {
         if associations.is_empty() {
-            ui.label(RichText::new(tr("inspector.none")).weak().size(12.0));
+            ui.label(RichText::new(tr("inspector.none")).weak());
         }
         for association in associations {
             ui.horizontal_wrapped(|ui| {

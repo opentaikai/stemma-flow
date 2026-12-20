@@ -144,15 +144,14 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
                 ("total", state.notes.len().to_string()),
             ],
         ))
-        .weak()
-        .size(12.0),
+        .weak(),
     );
     if state.notes.is_empty() {
-        ui.label(RichText::new(tr("notes.empty")).weak().size(13.0));
+        ui.label(RichText::new(tr("notes.empty")).weak());
         return event;
     }
     if visible.is_empty() {
-        ui.label(RichText::new(tr("notes.no_matches")).weak().size(13.0));
+        ui.label(RichText::new(tr("notes.no_matches")).weak());
         return event;
     }
 
@@ -296,11 +295,11 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
 
 fn note_detail(ui: &mut Ui, state: &NotesViewState, event: &mut Option<NotesViewEvent>) {
     let Some(selected) = state.selected.as_deref() else {
-        ui.label(RichText::new(tr("notes.select_prompt")).weak().size(13.0));
+        ui.label(RichText::new(tr("notes.select_prompt")).weak());
         return;
     };
     let Some(record) = state.notes.iter().find(|note| note.id == selected) else {
-        ui.label(RichText::new(tr("notes.select_prompt")).weak().size(13.0));
+        ui.label(RichText::new(tr("notes.select_prompt")).weak());
         return;
     };
     egui::ScrollArea::vertical()

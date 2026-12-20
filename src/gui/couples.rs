@@ -151,15 +151,14 @@ pub fn show(ui: &mut Ui, state: &mut CouplesState, rows: &[Couple]) -> Vec<Coupl
                     ("total", rows.len().to_string()),
                 ],
             ))
-            .weak()
-            .size(12.0),
+            .weak(),
         );
     });
     if state.dirty {
         state.rebuild(rows);
     }
     if rows.is_empty() {
-        ui.label(RichText::new(tr("couples.empty")).weak().size(13.0));
+        ui.label(RichText::new(tr("couples.empty")).weak());
         return events;
     }
 
