@@ -1,0 +1,31 @@
+{
+  "name": "stemma-flow-tauri-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run gen:i18n && vite",
+    "build": "npm run gen:i18n && vite build",
+    "preview": "vite preview",
+    "check": "npm run gen:i18n && svelte-check --tsconfig ./tsconfig.json",
+    "test": "npm run gen:i18n && vitest run",
+    "gen:i18n": "node scripts/generate-i18n.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^24.0.0",
+    "smol-toml": "^1.9.1",
+    "svelte": "^5.62.0",
+    "svelte-check": "^4.8.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

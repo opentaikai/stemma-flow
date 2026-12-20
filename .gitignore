@@ -37,3 +37,9 @@ rustc-ice-*.txt
 *.db-shm
 
 /test_data
+
+# Tauri + Svelte experiment
+/frontend/node_modules/
+/frontend/dist/
+/frontend/src/lib/i18n/catalogs.json
+/src-tauri/gen/
