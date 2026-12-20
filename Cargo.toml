@@ -6,6 +6,11 @@ description = "Local-first genealogy application."
 license = "Apache-2.0"
 repository = "https://github.com/opentaikai/stemma-flow"
 
+[workspace]
+members = ["src-tauri"]
+default-members = ["."]
+resolver = "3"
+
 [dependencies]
 base64 = "0.23"
 calendrical_calculations = "0.2.4"
