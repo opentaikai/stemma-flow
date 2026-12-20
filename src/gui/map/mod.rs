@@ -594,7 +594,7 @@ fn draw_hover_label(ui: &Ui, painter: &Painter, rect: Rect, pos: Pos2, name: &st
     );
     let galley = painter.layout_no_wrap(
         text,
-        FontId::proportional(12.0),
+        FontId::proportional(14.0),
         ui.visuals().strong_text_color(),
     );
     let size = galley.size();
