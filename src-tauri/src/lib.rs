@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use stemma_flow::bridge::{
-    AppService, BootstrapDto, GraphSceneDto, PeoplePageDto, PeoplePageRequestDto,
+    AppService, BookmarkDto, BootstrapDto, GraphSceneDto, PeoplePageDto, PeoplePageRequestDto,
     PersonInspectorDto, PollDto,
 };
 use stemma_flow::config::AppConfig;
@@ -140,6 +140,22 @@ async fn toggle_bookmark(
 }
 
 #[tauri::command]
+async fn list_bookmarks(state: State<'_, SharedService>) -> Result<Vec<BookmarkDto>, String> {
+    run_blocking(state.inner().clone(), |service| service.list_bookmarks()).await
+}
+
+#[tauri::command]
+async fn remove_bookmark(
+    state: State<'_, SharedService>,
+    person: String,
+) -> Result<Vec<BookmarkDto>, String> {
+    run_blocking(state.inner().clone(), move |service| {
+        service.remove_bookmark(&person)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn set_config(
     state: State<'_, SharedService>,
     config: AppConfig,
@@ -224,6 +240,8 @@ pub fn run() {
             add_person,
             set_root,
             toggle_bookmark,
+            list_bookmarks,
+            remove_bookmark,
             set_config,
             set_language,
             set_surname_first,

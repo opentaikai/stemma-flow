@@ -30,10 +30,20 @@ export interface TreeSummaryDto {
   root_person_id: string | null;
 }
 
+export interface BookmarkDto {
+  person_id: string;
+  name: string;
+}
+
 export interface BootstrapDto {
   version: string;
+  repository: string;
+  issues_url: string;
+  license_name: string;
+  license_url: string;
   config: AppConfig;
   recent_trees: string[];
+  bookmarks: BookmarkDto[];
   active_tree: TreeSummaryDto | null;
   selected_person_id: string | null;
   warnings: string[];

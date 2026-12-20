@@ -1,7 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import type {
   AppConfig,
+  BookmarkDto,
   BootstrapDto,
   GraphSceneDto,
   PeoplePageDto,
@@ -33,6 +36,9 @@ export const api = {
   setRoot: (person: string | null) => invoke<BootstrapDto>('set_root', { person }),
   toggleBookmark: (person: string) =>
     invoke<PersonInspectorDto>('toggle_bookmark', { person }),
+  listBookmarks: () => invoke<BookmarkDto[]>('list_bookmarks'),
+  removeBookmark: (person: string) =>
+    invoke<BookmarkDto[]>('remove_bookmark', { person }),
   setConfig: (config: AppConfig) => invoke<BootstrapDto>('set_config', { config }),
   setLanguage: (language: string) => invoke<BootstrapDto>('set_language', { language }),
   setSurnameFirst: (enabled: boolean) =>
@@ -74,4 +80,13 @@ export async function pickNewGedcomTreePath(): Promise<string | null> {
       filters: DB_FILTERS,
     }),
   );
+}
+
+
+export async function openExternalUrl(url: string): Promise<void> {
+  await openUrl(url);
+}
+
+export async function quitWindow(): Promise<void> {
+  await getCurrentWindow().close();
 }

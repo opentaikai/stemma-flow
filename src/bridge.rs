@@ -24,6 +24,10 @@ use crate::layout;
 use crate::model::tree_scale::LargeTreePolicy;
 
 const RECENT_TREES_CAP: usize = 8;
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+const ISSUES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
+const LICENSE_NAME: &str = env!("CARGO_PKG_LICENSE");
+const LICENSE_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
 
 /// Localized status-bar state exposed to the frontend.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,12 +49,24 @@ pub struct TreeSummaryDto {
     pub root_person_id: Option<String>,
 }
 
+/// One bookmarked person shown in the menu bar.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BookmarkDto {
+    pub person_id: String,
+    pub name: String,
+}
+
 /// Initial state returned when the frontend boots or refreshes its shell.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BootstrapDto {
     pub version: String,
+    pub repository: String,
+    pub issues_url: String,
+    pub license_name: String,
+    pub license_url: String,
     pub config: AppConfig,
     pub recent_trees: Vec<String>,
+    pub bookmarks: Vec<BookmarkDto>,
     pub active_tree: Option<TreeSummaryDto>,
     pub selected_person_id: Option<String>,
     pub warnings: Vec<String>,
@@ -349,10 +365,16 @@ impl AppService {
 
     /// Returns the initial shell state.
     pub fn bootstrap(&mut self) -> Result<BootstrapDto, String> {
+        let bookmarks = self.list_bookmarks()?;
         Ok(BootstrapDto {
             version: env!("CARGO_PKG_VERSION").to_string(),
+            repository: REPOSITORY.to_string(),
+            issues_url: ISSUES_URL.to_string(),
+            license_name: LICENSE_NAME.to_string(),
+            license_url: LICENSE_URL.to_string(),
             config: self.config.clone(),
             recent_trees: self.recent_trees.clone(),
+            bookmarks,
             active_tree: self.tree_summary(),
             selected_person_id: self.app.selected_person_id().map(str::to_string),
             warnings: self.warnings.clone(),
@@ -667,10 +689,36 @@ impl AppService {
         self.bootstrap()
     }
 
+    /// Lists bookmarks in insertion order for the menu bar.
+    pub fn list_bookmarks(&mut self) -> Result<Vec<BookmarkDto>, String> {
+        if self.app.active_db().is_none() {
+            return Ok(Vec::new());
+        }
+        self.app
+            .with_conn(|conn| {
+                let settings = settings_store::load_tree_settings(conn)?;
+                let bookmarks = crate::db::bookmarks::list_bookmarks(conn, settings.surname_first)?;
+                Ok(bookmarks
+                    .into_iter()
+                    .map(|bookmark| BookmarkDto {
+                        person_id: bookmark.person_id,
+                        name: bookmark.name,
+                    })
+                    .collect())
+            })
+            .map_err(app_error)
+    }
+
     /// Toggles a bookmark and returns the refreshed inspector state.
     pub fn toggle_bookmark(&mut self, person: &str) -> Result<PersonInspectorDto, String> {
         self.app.toggle_bookmark(person).map_err(app_error)?;
         self.person_inspector(person)
+    }
+
+    /// Removes a bookmark and returns the remaining bookmarks.
+    pub fn remove_bookmark(&mut self, person: &str) -> Result<Vec<BookmarkDto>, String> {
+        self.app.remove_bookmark(person).map_err(app_error)?;
+        self.list_bookmarks()
     }
 
     /// Updates persisted UI preferences and saves `config.toml`.
@@ -947,6 +995,12 @@ mod tests {
 
         let bookmarked = service.toggle_bookmark(&person.id)?;
         assert!(bookmarked.bookmarked);
+        let bookmarks = service.list_bookmarks()?;
+        assert_eq!(bookmarks.len(), 1);
+        assert_eq!(bookmarks[0].person_id, person.id);
+        assert!(service.bootstrap()?.repository.starts_with("https://"));
+        let after_remove = service.remove_bookmark(&person.id)?;
+        assert!(after_remove.is_empty());
         let rooted = service.set_root(Some(person.id.clone()))?;
         assert_eq!(
             rooted
