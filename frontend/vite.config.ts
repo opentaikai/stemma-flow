@@ -9,6 +9,11 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // Pre-transform Svelte components so their virtual CSS modules exist before
+    // the WebView requests them (sveltejs/vite-plugin-svelte#1032).
+    warmup: {
+      clientFiles: ['./src/**/*.svelte'],
+    },
     host: host || false,
     hmr: host
       ? {
