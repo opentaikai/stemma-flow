@@ -1291,7 +1291,9 @@ default is off, in which case the bundled database has `audit_logs` and
   preference through egui's `ThemePreference`.
 - **Font size** — a 10–24pt slider driving `ctx.set_zoom_factor` (18pt
   default; 14pt maps to 1.0), so every tab, panel and window rescales in real
-  time.
+  time. Helper, hint and metadata labels use the normal body text size;
+  secondary hierarchy is shown with muted color rather than smaller type.
+  The Settings window scrolls when its content exceeds the viewport.
 - **Places** — **Reverse place-name order** shows comma-separated place
   components largest-first in read-only displays; editors and GEDCOM keep
   the stored order. **Allow online place lookups** opts in to OpenStreetMap
