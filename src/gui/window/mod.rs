@@ -385,8 +385,8 @@ impl App for TreeWindow {
             && self.app.selected_person_id().is_some()
         {
             egui::Panel::right("person_inspector")
-                .min_size(260.0)
-                .default_size(300.0)
+                .min_size(300.0)
+                .default_size(340.0)
                 .show(ui, |ui| self.person_inspector(ui));
         }
         if self.app.active_db().is_some() {

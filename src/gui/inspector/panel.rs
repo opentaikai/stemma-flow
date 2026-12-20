@@ -26,10 +26,11 @@ mod footer;
 mod relationships;
 
 pub use editors::field_editors;
+pub(crate) use editors::field_row;
 
 use cards::{
-    associations_card, citations_card, families_card, groups_card, header_card, labels_card,
-    media_card, notes_card,
+    associations_card, citations_card, families_card, groups_card, labels_card, media_card,
+    notes_card,
 };
 use details::{facts_card, privacy_card};
 use editors::{names_card, profile_card, vitals_card};
@@ -76,21 +77,6 @@ pub fn show(
     };
 
     let mut action = None;
-    if !ctx.editor_mode {
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // U+00D7 is guaranteed by the bundled Latin font. System
-                // font fallback may also cover U+2715 (✕) when available.
-                if ui
-                    .small_button("×")
-                    .on_hover_text(tr("inspector.close_hint"))
-                    .clicked()
-                {
-                    action = Some(InspectorAction::Close);
-                }
-            });
-        });
-    }
     let can_save = can_save(form, ctx.busy);
     if ctx.audit_mode {
         action = action
@@ -108,8 +94,7 @@ pub fn show(
         .auto_shrink([false, false])
         .max_height(body_height)
         .show(ui, |ui| {
-            action = action.take().or(header_card(ui, person, ctx));
-            profile_card(ui, form);
+            action = action.take().or(profile_card(ui, person, form, ctx));
             action = action.take().or(names_card(ui, names, ctx.surname_first));
             action = action.take().or(vitals_card(ui, form, ctx.dates));
             if !ctx.connections.families.is_empty() {
@@ -148,17 +133,25 @@ pub fn show(
     action
 }
 
-pub(super) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+pub(super) fn card_frame(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(4.0)
-        .inner_margin(8)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
-            ui.label(RichText::new(title).strong());
-            ui.add_space(2.0);
+            ui.set_width(ui.available_width());
             body(ui);
         });
+    ui.add_space(4.0);
+}
+
+pub(super) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    card_frame(ui, |ui| {
+        ui.label(RichText::new(title).strong());
+        ui.add_space(2.0);
+        body(ui);
+    });
 }
 
 #[cfg(test)]

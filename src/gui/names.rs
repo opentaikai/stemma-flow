@@ -2,6 +2,7 @@
 
 use egui::{RichText, Ui};
 
+use crate::gui::inspector::field_row;
 use crate::i18n::tr;
 
 use crate::db::names::{AlternateName, AlternateNameDraft};
@@ -72,38 +73,20 @@ pub fn show(ui: &mut Ui, state: &mut NamesState, surname_first: bool) -> Option<
 
     if state.editing {
         ui.separator();
-        egui::Grid::new("alternate_name_fields")
-            .num_columns(2)
-            .spacing([10.0, 4.0])
-            .show(ui, |ui| {
-                ui.label(tr("names.type"));
-                ui.text_edit_singleline(&mut state.draft.name_type);
-                ui.end_row();
-
-                ui.label(tr("inspector.prefix"));
-                ui.text_edit_singleline(&mut state.draft.prefix);
-                ui.end_row();
-
-                ui.label(tr("names.given"));
-                ui.text_edit_singleline(&mut state.draft.given_name);
-                ui.end_row();
-
-                ui.label(tr("names.middle"));
-                ui.text_edit_singleline(&mut state.draft.middle_name);
-                ui.end_row();
-
-                ui.label(tr("inspector.surname"));
-                ui.text_edit_singleline(&mut state.draft.surname);
-                ui.end_row();
-
-                ui.label(tr("inspector.suffix"));
-                ui.text_edit_singleline(&mut state.draft.suffix);
-                ui.end_row();
-
-                ui.label(tr("inspector.nickname"));
-                ui.text_edit_singleline(&mut state.draft.nickname);
-                ui.end_row();
+        let height = ui.spacing().interact_size.y;
+        for (label, value) in [
+            ("names.type", &mut state.draft.name_type),
+            ("inspector.prefix", &mut state.draft.prefix),
+            ("names.given", &mut state.draft.given_name),
+            ("names.middle", &mut state.draft.middle_name),
+            ("inspector.surname", &mut state.draft.surname),
+            ("inspector.suffix", &mut state.draft.suffix),
+            ("inspector.nickname", &mut state.draft.nickname),
+        ] {
+            field_row(ui, tr(label), |ui, width| {
+                ui.add_sized([width, height], egui::TextEdit::singleline(value));
             });
+        }
         ui.label(RichText::new(tr("names.type_examples")).weak().small());
         if let Some(error) = &state.error {
             ui.label(

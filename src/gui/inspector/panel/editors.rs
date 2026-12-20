@@ -4,16 +4,46 @@ use crate::gui::names::{self, NamesEvent, NamesState};
 
 use egui::{RichText, Ui};
 
+use crate::db::Person;
 use crate::db::notes::NoteOwner;
 use crate::db::people::VitalDates;
-use crate::gui::date_picker::date_edit;
+use crate::gui::date_picker::date_edit_width;
+use crate::gui::inspector::connections::person_label;
 use crate::i18n::{tr, tr_args};
 use crate::model::age;
+use crate::model::person_search::year_of;
 
 use super::super::InspectorAction;
 use super::super::form::InspectorForm;
-
+use super::InspectorContext;
 use super::card;
+use super::card_frame;
+use super::cards::gender_word;
+
+const LABEL_WIDTH: f32 = 120.0;
+const FIELD_GAP: f32 = 12.0;
+
+pub(crate) fn field_row(ui: &mut Ui, label: &str, add_field: impl FnOnce(&mut Ui, f32)) {
+    let height = ui.spacing().interact_size.y;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = FIELD_GAP;
+        ui.add_sized([LABEL_WIDTH, height], egui::Label::new(label));
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| add_field(ui, width),
+        );
+    });
+}
+
+fn error_row(ui: &mut Ui, error: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = FIELD_GAP;
+        ui.add_space(LABEL_WIDTH);
+        ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+    });
+}
 
 /// Renders the profile editors shared by the panel and relation pop-up.
 pub fn field_editors(ui: &mut Ui, form: &mut InspectorForm) {
@@ -24,94 +54,62 @@ pub fn field_editors(ui: &mut Ui, form: &mut InspectorForm) {
 /// Name and gender fields, used by every form that edits a person.
 pub fn name_editors(ui: &mut Ui, form: &mut InspectorForm) {
     let has_name = form.has_name();
-    egui::Grid::new("person_name_fields")
-        .num_columns(2)
-        .spacing([10.0, 6.0])
-        .show(ui, |ui| {
-            ui.label(tr("inspector.prefix"));
-            ui.text_edit_singleline(&mut form.name_prefix);
-            ui.end_row();
-
-            ui.label(tr("inspector.given_name"));
-            ui.text_edit_singleline(&mut form.given_name);
-            ui.end_row();
-
-            ui.label(tr("inspector.middle_name"));
-            ui.text_edit_singleline(&mut form.middle_name);
-            ui.end_row();
-
-            ui.label(tr("inspector.surname"));
-            ui.text_edit_singleline(&mut form.surname);
-            ui.end_row();
-
-            ui.label(tr("inspector.suffix"));
-            ui.text_edit_singleline(&mut form.name_suffix);
-            ui.end_row();
-            if !has_name {
-                ui.label("");
-                ui.label(
-                    RichText::new(tr("inspector.name_required"))
-                        .color(ui.visuals().error_fg_color)
-                        .small(),
-                );
-                ui.end_row();
-            }
-
-            ui.label(tr("inspector.nickname"));
-            ui.text_edit_singleline(&mut form.nickname);
-            ui.end_row();
-
-            ui.label(tr("inspector.gender"));
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut form.gender, "M".to_string(), tr("inspector.male"));
-                ui.selectable_value(&mut form.gender, "F".to_string(), tr("inspector.female"));
-                ui.selectable_value(&mut form.gender, "U".to_string(), tr("inspector.unknown"));
-            });
-            ui.end_row();
+    let height = ui.spacing().interact_size.y;
+    for (label, value) in [
+        ("inspector.prefix", &mut form.name_prefix),
+        ("inspector.given_name", &mut form.given_name),
+        ("inspector.middle_name", &mut form.middle_name),
+        ("inspector.surname", &mut form.surname),
+        ("inspector.suffix", &mut form.name_suffix),
+    ] {
+        field_row(ui, tr(label), |ui, width| {
+            ui.add_sized([width, height], egui::TextEdit::singleline(value));
         });
+    }
+    if !has_name {
+        error_row(ui, tr("inspector.name_required"));
+    }
+    field_row(ui, tr("inspector.nickname"), |ui, width| {
+        ui.add_sized(
+            [width, height],
+            egui::TextEdit::singleline(&mut form.nickname),
+        );
+    });
+    field_row(ui, tr("inspector.gender"), |ui, _width| {
+        ui.selectable_value(&mut form.gender, "M".to_string(), tr("inspector.male"));
+        ui.selectable_value(&mut form.gender, "F".to_string(), tr("inspector.female"));
+        ui.selectable_value(&mut form.gender, "U".to_string(), tr("inspector.unknown"));
+    });
 }
 
 /// Birth and death dates with their places.
 pub fn vital_editors(ui: &mut Ui, form: &mut InspectorForm) {
     let errors = form.date_errors();
-    egui::Grid::new("person_vital_fields")
-        .num_columns(2)
-        .spacing([10.0, 6.0])
-        .show(ui, |ui| {
-            ui.label(tr("inspector.birth_date"));
-            date_edit(ui, &mut form.birth, "birth_date");
-            ui.end_row();
-            if let Some(error) = &errors.birth {
-                ui.label("");
-                ui.label(
-                    RichText::new(error)
-                        .color(ui.visuals().error_fg_color)
-                        .small(),
-                );
-                ui.end_row();
-            }
-
-            ui.label(tr("inspector.birth_place"));
-            ui.text_edit_singleline(&mut form.birth_place);
-            ui.end_row();
-
-            ui.label(tr("inspector.death_date"));
-            date_edit(ui, &mut form.death, "death_date");
-            ui.end_row();
-            if let Some(error) = &errors.death {
-                ui.label("");
-                ui.label(
-                    RichText::new(error)
-                        .color(ui.visuals().error_fg_color)
-                        .small(),
-                );
-                ui.end_row();
-            }
-
-            ui.label(tr("inspector.death_place"));
-            ui.text_edit_singleline(&mut form.death_place);
-            ui.end_row();
-        });
+    let height = ui.spacing().interact_size.y;
+    field_row(ui, tr("inspector.birth_date"), |ui, width| {
+        date_edit_width(ui, &mut form.birth, "birth_date", width);
+    });
+    if let Some(error) = &errors.birth {
+        error_row(ui, error);
+    }
+    field_row(ui, tr("inspector.birth_place"), |ui, width| {
+        ui.add_sized(
+            [width, height],
+            egui::TextEdit::singleline(&mut form.birth_place),
+        );
+    });
+    field_row(ui, tr("inspector.death_date"), |ui, width| {
+        date_edit_width(ui, &mut form.death, "death_date", width);
+    });
+    if let Some(error) = &errors.death {
+        error_row(ui, error);
+    }
+    field_row(ui, tr("inspector.death_place"), |ui, width| {
+        ui.add_sized(
+            [width, height],
+            egui::TextEdit::singleline(&mut form.death_place),
+        );
+    });
     if let Some(derived) = age::age_at(Some(&form.birth), Some(&form.death)) {
         ui.label(
             RichText::new(tr_args(
@@ -124,10 +122,93 @@ pub fn vital_editors(ui: &mut Ui, form: &mut InspectorForm) {
     }
 }
 
-pub(super) fn profile_card(ui: &mut Ui, form: &mut InspectorForm) {
-    card(ui, tr("inspector.card_profile"), |ui| {
-        name_editors(ui, form)
+pub(super) fn lifespan_summary(form: &InspectorForm) -> Option<String> {
+    let birth = year_of(Some(&form.birth))
+        .map(|year| year.to_string())
+        .or_else(|| {
+            let value = form.birth.trim();
+            (!value.is_empty()).then(|| value.to_string())
+        });
+    let death = year_of(Some(&form.death))
+        .map(|year| year.to_string())
+        .or_else(|| {
+            let value = form.death.trim();
+            (!value.is_empty()).then(|| value.to_string())
+        });
+    match (birth, death) {
+        (Some(birth), Some(death)) => Some(format!("{birth}–{death}")),
+        (Some(year), None) => Some(tr_args("inspector.lifespan_born", &[("year", year)])),
+        (None, Some(year)) => Some(tr_args("inspector.lifespan_died", &[("year", year)])),
+        (None, None) => None,
+    }
+}
+
+pub(super) fn profile_card(
+    ui: &mut Ui,
+    person: &Person,
+    form: &mut InspectorForm,
+    ctx: &InspectorContext<'_>,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    card_frame(ui, |ui| {
+        let name = person_label(person, ctx.surname_first);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.heading(name);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(gender_word(person.gender.as_str())).weak());
+                    if let Some(lifespan) = lifespan_summary(form) {
+                        ui.label(RichText::new("·").weak());
+                        ui.label(RichText::new(lifespan).weak());
+                    }
+                    if ctx.is_root {
+                        ui.label(RichText::new(tr("root.badge")).strong());
+                    } else if let Some(relationship) = ctx.root_relationship {
+                        ui.label(
+                            RichText::new(crate::i18n::tr_args(
+                                "root.relationship",
+                                &[("relationship", relationship.to_string())],
+                            ))
+                            .weak(),
+                        );
+                    }
+                });
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !ctx.editor_mode
+                    && ui
+                        .small_button("×")
+                        .on_hover_text(tr("inspector.close_hint"))
+                        .clicked()
+                {
+                    action = Some(InspectorAction::Close);
+                }
+                if ctx.is_root {
+                    if ui.small_button(tr("root.clear")).clicked() {
+                        action = Some(InspectorAction::ClearRoot);
+                    }
+                } else if ui.small_button(tr("root.set")).clicked() {
+                    action = Some(InspectorAction::SetRoot);
+                }
+                let mark = if ctx.bookmarked {
+                    tr("bookmarks.marked")
+                } else {
+                    tr("bookmarks.mark")
+                };
+                let tooltip = if ctx.bookmarked {
+                    tr("bookmarks.remove_current")
+                } else {
+                    tr("bookmarks.add_current")
+                };
+                if ui.small_button(mark).on_hover_text(tooltip).clicked() {
+                    action = Some(InspectorAction::ToggleBookmark);
+                }
+            });
+        });
+        ui.separator();
+        name_editors(ui, form);
     });
+    action
 }
 
 pub(super) fn vitals_card(

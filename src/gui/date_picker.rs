@@ -9,13 +9,50 @@ use crate::model::date_calc;
 
 /// Draws a date text field with a calendar button. Returns whether the text changed.
 pub fn date_edit(ui: &mut Ui, text: &mut String, id_salt: impl egui::AsIdSalt) -> bool {
+    date_edit_with_width(ui, text, id_salt, None)
+}
+
+pub fn date_edit_width(
+    ui: &mut Ui,
+    text: &mut String,
+    id_salt: impl egui::AsIdSalt,
+    width: f32,
+) -> bool {
+    date_edit_with_width(ui, text, id_salt, Some(width))
+}
+
+fn date_edit_with_width(
+    ui: &mut Ui,
+    text: &mut String,
+    id_salt: impl egui::AsIdSalt,
+    width: Option<f32>,
+) -> bool {
     let base_id = ui.make_persistent_id(id_salt);
     let state_id = base_id.with("calendar_month");
     let mut changed = false;
     ui.horizontal(|ui| {
-        changed |= ui
-            .add(egui::TextEdit::singleline(text).hint_text("e.g. 12 JAN 1850"))
-            .changed();
+        let desired_width = width.map(|width| {
+            let button_text = tr("date_picker.button");
+            let font_id = ui
+                .style()
+                .text_styles
+                .get(&egui::TextStyle::Button)
+                .cloned()
+                .unwrap_or_else(|| egui::FontId::proportional(13.0));
+            let text_width = ui
+                .painter()
+                .layout_no_wrap(button_text.to_string(), font_id, ui.visuals().text_color())
+                .size()
+                .x;
+            let button_width =
+                text_width + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
+            (width - button_width).max(60.0)
+        });
+        let mut edit = egui::TextEdit::singleline(text).hint_text("e.g. 12 JAN 1850");
+        if let Some(desired_width) = desired_width {
+            edit = edit.desired_width(desired_width);
+        }
+        changed |= ui.add(edit).changed();
         let button = ui
             .small_button(tr("date_picker.button"))
             .on_hover_text(tr("date_picker.tooltip"));

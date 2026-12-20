@@ -16,53 +16,7 @@ use crate::i18n::{tr, tr_args};
 use super::super::InspectorAction;
 use super::super::connections::{FamilyLink, person_label};
 
-use super::{InspectorContext, card};
-
-pub(super) fn header_card(
-    ui: &mut Ui,
-    person: &Person,
-    ctx: &InspectorContext<'_>,
-) -> Option<InspectorAction> {
-    let mut action = None;
-    card(ui, &person_label(person, ctx.surname_first), |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(gender_word(person.gender.as_str())).weak());
-            let mark = if ctx.bookmarked {
-                tr("bookmarks.marked")
-            } else {
-                tr("bookmarks.mark")
-            };
-            let tooltip = if ctx.bookmarked {
-                tr("bookmarks.remove_current")
-            } else {
-                tr("bookmarks.add_current")
-            };
-            if ui.small_button(mark).on_hover_text(tooltip).clicked() {
-                action = Some(InspectorAction::ToggleBookmark);
-            }
-        });
-        if ctx.is_root {
-            ui.label(RichText::new(tr("root.badge")).strong().small());
-        } else if let Some(relationship) = ctx.root_relationship {
-            ui.label(
-                RichText::new(crate::i18n::tr_args(
-                    "root.relationship",
-                    &[("relationship", relationship.to_string())],
-                ))
-                .weak()
-                .small(),
-            );
-        }
-        if ctx.is_root {
-            if ui.small_button(tr("root.clear")).clicked() {
-                action = Some(InspectorAction::ClearRoot);
-            }
-        } else if ui.small_button(tr("root.set")).clicked() {
-            action = Some(InspectorAction::SetRoot);
-        }
-    });
-    action
-}
+use super::card;
 
 pub(super) fn families_card(ui: &mut Ui, families: &[FamilyLink]) -> Option<InspectorAction> {
     let mut action = None;
