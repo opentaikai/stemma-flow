@@ -59,10 +59,13 @@ pub fn save_panel(ui: &mut Ui, draft: &mut AuditDraft, can_save: bool) -> Option
     let mut choice = None;
     ui.separator();
     if draft.stale {
-        ui.label(
-            RichText::new(tr("audit.stale_draft"))
-                .color(ui.visuals().warn_fg_color)
-                .small(),
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr("audit.stale_draft"))
+                    .color(ui.visuals().warn_fg_color)
+                    .small(),
+            )
+            .wrap(),
         );
         if ui.button(tr("audit.discard_draft")).clicked() {
             choice = Some(AuditChoice::DiscardDraft);
@@ -84,14 +87,17 @@ pub fn save_panel(ui: &mut Ui, draft: &mut AuditDraft, can_save: bool) -> Option
         }
     });
     if let Some(error) = &draft.error {
-        ui.label(
-            RichText::new(error)
-                .color(ui.visuals().error_fg_color)
-                .small(),
+        ui.add(
+            egui::Label::new(
+                RichText::new(error)
+                    .color(ui.visuals().error_fg_color)
+                    .small(),
+            )
+            .wrap(),
         );
     }
     let commit = can_save && draft.can_commit();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(can_save, egui::Button::new(tr("audit.save_draft")))
             .clicked()

@@ -384,9 +384,13 @@ impl App for TreeWindow {
             && self.large_tree.is_none()
             && self.app.selected_person_id().is_some()
         {
-            egui::Panel::right("person_inspector")
-                .min_size(260.0)
-                .default_size(300.0)
+            let max_inspector_width = (ui.available_width() * 0.5).clamp(300.0, 600.0);
+            // New state id resets oversized panel widths persisted before
+            // the inspector width-expansion fix.
+            egui::Panel::right("person_inspector_v2")
+                .min_size(300.0)
+                .default_size(340.0)
+                .max_size(max_inspector_width)
                 .show(ui, |ui| self.person_inspector(ui));
         }
         if self.app.active_db().is_some() {
@@ -4437,6 +4441,10 @@ mod tests {
         );
         assert_eq!(window.tab, tabs::AppTab::Sources);
         assert_eq!(window.sources.selected.as_deref(), Some(source_id.as_str()));
+
+        window.tab = tabs::AppTab::Graph;
+        window.apply_inspector_action(InspectorAction::OpenSources, &person_id);
+        assert_eq!(window.tab, tabs::AppTab::Sources);
 
         let _ = std::fs::remove_file(&db_file);
     }

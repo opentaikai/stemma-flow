@@ -13,7 +13,7 @@ use super::super::InspectorAction;
 use super::super::RelationKind;
 use super::super::connections::{Connections, Relative};
 
-use super::card;
+use super::{card, header_row};
 
 pub(super) fn relationships_card(
     ui: &mut Ui,
@@ -41,7 +41,7 @@ pub(super) fn relationships_card(
                 Some(RelationKind::Child),
             ),
         ] {
-            ui.label(RichText::new(title).weak());
+            action = action.take().or(section_heading(ui, title, kind));
             if relatives.is_empty() {
                 ui.label(RichText::new(tr("inspector.none")).weak());
             }
@@ -50,13 +50,49 @@ pub(super) fn relationships_card(
                     .take()
                     .or(relative_row(ui, relative, kind, birth, editor_mode));
             }
-            action = action.take().or(relation_actions(ui, kind));
             if kind.is_some() {
                 ui.add_space(4.0);
             }
         }
     });
     action
+}
+
+fn section_heading(
+    ui: &mut Ui,
+    title: &str,
+    kind: Option<RelationKind>,
+) -> Option<InspectorAction> {
+    header_row(ui, RichText::new(title).weak(), |ui| {
+        let mut action = None;
+        match kind {
+            Some(RelationKind::Parent) => {
+                if ui.small_button(tr("inspector.add_mother")).clicked() {
+                    action = Some(InspectorAction::AddParentAs(ParentRole::Mother));
+                }
+                if ui.small_button(tr("inspector.add_father")).clicked() {
+                    action = Some(InspectorAction::AddParentAs(ParentRole::Father));
+                }
+            }
+            Some(RelationKind::Spouse) => {
+                if ui.small_button(tr("inspector.add_spouse")).clicked() {
+                    action = Some(InspectorAction::AddSpouse);
+                }
+            }
+            Some(RelationKind::Child) if ui.small_button(tr("inspector.add_child")).clicked() => {
+                action = Some(InspectorAction::AddChild);
+            }
+            _ => {}
+        }
+        action
+    })
+}
+
+fn row_label(text: &str) -> egui::Label {
+    egui::Label::new(RichText::new(text).strong())
+        .halign(egui::Align::LEFT)
+        .sense(egui::Sense::click())
+        .truncate()
 }
 
 pub(super) fn relative_row(
@@ -94,85 +130,119 @@ pub(super) fn relative_row(
     } else {
         tr("editor.focus_hint")
     };
-    let row = egui::Label::new(RichText::new(text).strong())
-        .sense(egui::Sense::click())
-        .truncate();
-    ui.horizontal(|ui| {
-        let width = if event_id.is_some() {
-            (ui.available_width() - 86.0).max(80.0)
-        } else if switch {
-            (ui.available_width() - 52.0).max(80.0)
-        } else {
-            ui.available_width()
+    let add_controls = |ui: &mut Ui, reverse: bool| -> Option<InspectorAction> {
+        let mut controls_action = None;
+        let add_notes = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if kind == Some(RelationKind::Spouse)
+                && let Some(family_id) = relative.family_id.as_deref()
+                && ui.small_button(tr("inspector.notes_button")).clicked()
+            {
+                *out = Some(InspectorAction::OpenNotes {
+                    owner: crate::db::notes::NoteOwner::Family(family_id.to_string()),
+                    title: tr_args(
+                        "inspector.notes_title",
+                        &[("label", relative.label.clone())],
+                    ),
+                });
+            }
         };
-        if ui
-            .add_sized([width, ui.spacing().interact_size.y], row)
-            .on_hover_text(hint)
-            .clicked()
-        {
-            action = Some(if switch {
-                InspectorAction::SwitchEditor(relative.id.clone())
-            } else {
-                InspectorAction::Focus(relative.id.clone())
-            });
-        }
-        if switch && ui.small_button(tr("editor.focus")).clicked() {
-            action = Some(InspectorAction::Focus(relative.id.clone()));
-        }
-        if let Some(event_id) = event_id
-            && ui.small_button(tr("inspector.witnesses_button")).clicked()
-        {
-            action = Some(InspectorAction::EditParticipants(event_id));
-        }
-    });
-    if kind == Some(RelationKind::Child)
-        && let Some(family_id) = relative.family_id.as_deref()
-        && let Some(pedigree) = relative.pedigree
-    {
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(RichText::new(tr("inspector.child_relationship")).weak());
-            egui::ComboBox::from_id_salt(("child_pedigree", family_id, relative.id.as_str()))
-                .selected_text(tr(pedigree.label_key()))
-                .show_ui(ui, |ui| {
-                    for option in Pedigree::ALL {
-                        if ui
-                            .selectable_label(option == pedigree, tr(option.label_key()))
-                            .clicked()
-                        {
-                            action = Some(InspectorAction::SetChildPedigree {
-                                family_id: family_id.to_string(),
-                                child_id: relative.id.clone(),
-                                pedigree: option,
-                            });
+        let add_witnesses = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if let Some(event_id) = event_id.as_deref()
+                && ui.small_button(tr("inspector.witnesses_button")).clicked()
+            {
+                *out = Some(InspectorAction::EditParticipants(event_id.to_string()));
+            }
+        };
+        let add_focus = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if switch && ui.small_button(tr("editor.focus")).clicked() {
+                *out = Some(InspectorAction::Focus(relative.id.clone()));
+            }
+        };
+        let add_child = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if kind == Some(RelationKind::Child)
+                && let Some(family_id) = relative.family_id.as_deref()
+                && let Some(pedigree) = relative.pedigree
+            {
+                ui.label(RichText::new(tr("inspector.child_relationship")).weak());
+                egui::ComboBox::from_id_salt(("child_pedigree", family_id, relative.id.as_str()))
+                    .selected_text(tr(pedigree.label_key()))
+                    .show_ui(ui, |ui| {
+                        for option in Pedigree::ALL {
+                            if ui
+                                .selectable_label(option == pedigree, tr(option.label_key()))
+                                .clicked()
+                            {
+                                *out = Some(InspectorAction::SetChildPedigree {
+                                    family_id: family_id.to_string(),
+                                    child_id: relative.id.clone(),
+                                    pedigree: option,
+                                });
+                            }
                         }
+                    });
+            }
+        };
+        if reverse {
+            add_notes(ui, &mut controls_action);
+            add_witnesses(ui, &mut controls_action);
+            add_focus(ui, &mut controls_action);
+            add_child(ui, &mut controls_action);
+        } else {
+            add_child(ui, &mut controls_action);
+            add_focus(ui, &mut controls_action);
+            add_witnesses(ui, &mut controls_action);
+            add_notes(ui, &mut controls_action);
+        }
+        controls_action
+    };
+
+    let inline = super::trailing_controls_fit(ui, 48.0, &mut |ui| {
+        let _ = add_controls(ui, false);
+    });
+    let height = ui.spacing().interact_size.y;
+    let select = |action: &mut Option<InspectorAction>| {
+        *action = Some(if switch {
+            InspectorAction::SwitchEditor(relative.id.clone())
+        } else {
+            InspectorAction::Focus(relative.id.clone())
+        });
+    };
+    if inline {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let controls_action = add_controls(ui, true);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let width = ui.available_width();
+                    if ui
+                        .add_sized([width, height], row_label(&text))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        select(&mut action);
                     }
                 });
-        });
-    }
-    action
-}
-
-pub(super) fn relation_actions(ui: &mut Ui, kind: Option<RelationKind>) -> Option<InspectorAction> {
-    let mut action = None;
-    match kind {
-        Some(RelationKind::Parent) => {
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button(tr("inspector.add_father")).clicked() {
-                    action = Some(InspectorAction::AddParentAs(ParentRole::Father));
-                }
-                if ui.small_button(tr("inspector.add_mother")).clicked() {
-                    action = Some(InspectorAction::AddParentAs(ParentRole::Mother));
+                if action.is_none() {
+                    action = controls_action;
                 }
             });
-        }
-        Some(RelationKind::Spouse) if ui.small_button(tr("inspector.add_spouse")).clicked() => {
-            action = Some(InspectorAction::AddSpouse);
-        }
-        Some(RelationKind::Child) if ui.small_button(tr("inspector.add_child")).clicked() => {
-            action = Some(InspectorAction::AddChild);
-        }
-        Some(RelationKind::Spouse | RelationKind::Child) | None => {}
+        });
+    } else {
+        ui.horizontal(|ui| {
+            let width = ui.available_width();
+            if ui
+                .add_sized([width, height], row_label(&text))
+                .on_hover_text(hint)
+                .clicked()
+            {
+                select(&mut action);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let controls_action = add_controls(ui, false);
+            if action.is_none() {
+                action = controls_action;
+            }
+        });
     }
     action
 }

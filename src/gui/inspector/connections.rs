@@ -80,7 +80,7 @@ pub fn connections(
         }
     }
 
-    let mut spouse_ids: Vec<(String, Option<MarriageInfo>)> = Vec::new();
+    let mut spouse_ids: Vec<(String, Option<MarriageInfo>, String)> = Vec::new();
     let mut child_links: Vec<(String, String)> = Vec::new();
     for family in &tree.families {
         let is_spouse = family.husband_id.as_deref() == Some(person_id)
@@ -95,9 +95,13 @@ pub fn connections(
         };
         if let Some(spouse_id) = other
             && spouse_id != person_id
-            && !spouse_ids.iter().any(|(id, _)| id == spouse_id)
+            && !spouse_ids.iter().any(|(id, _, _)| id == spouse_id)
         {
-            spouse_ids.push((spouse_id.to_string(), marriages.get(&family.id).cloned()));
+            spouse_ids.push((
+                spouse_id.to_string(),
+                marriages.get(&family.id).cloned(),
+                family.id.clone(),
+            ));
         }
         for (family_id, child_id) in &tree.child_links {
             if family_id == &family.id && child_id != person_id {
@@ -155,7 +159,12 @@ pub fn connections(
         spouses: by_label(
             spouse_ids
                 .into_iter()
-                .filter_map(|(id, marriage)| relative(tree, &id, marriage, surname_first))
+                .filter_map(|(id, marriage, family_id)| {
+                    relative(tree, &id, marriage, surname_first).map(|mut relative| {
+                        relative.family_id = Some(family_id);
+                        relative
+                    })
+                })
                 .collect(),
         ),
         children: by_label(child_relatives(

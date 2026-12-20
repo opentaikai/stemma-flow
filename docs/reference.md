@@ -1100,14 +1100,18 @@ views, wrapping onto another row when the window or font size is too narrow
 - **Person Inspector** — a right-side panel shown whenever a person is
   selected, with a pinned **×** button that closes it by clearing the
   selection. **Open full editor…** pins a modeless editor without replacing
-  the quick inspector. It is laid out as framed cards in a scrolling body with the
-  accent **Save Changes** footer pinned below, enabled only once a first
-  or last name is present: a **Header** card with the
-  person's name and gender, **Profile** (prefix, given name, middle name,
-  surname, suffix, nickname, gender), a **Names** card for typed alternate
-  names (including Married) and **Vital Facts** (birth/death dates *and places*)
-  editors — the date fields accept GEDCOM or ISO input, and an invalid
-  date shows an inline message and disables saving — an **Other Facts**
+  the quick inspector. It is laid out as full-width framed cards in a
+  scrolling body with the accent **Save Changes** footer pinned below,
+  enabled only once a first or last name is present. The top card combines
+  the full-width header bar — full name, gender, lifespan summary,
+  bookmark and root actions, and the close button — with the profile
+  editors (prefix, given name, middle name, surname, suffix, nickname,
+  gender). Profile, Vital Facts and alternate-name labels share a fixed
+  label column and aligned input column; the **Names** card edits typed
+  alternate names (including Married) and **Vital Facts** edits
+  birth/death dates *and places* — the date fields accept GEDCOM or ISO
+  input, and an invalid date shows an inline message and disables saving —
+  followed by an **Other Facts**
   card listing imported non-vital facts with their labels, dates, places,
   values and derived age when the birth date is usable; facts the person
   witnessed also appear with their role and principal, and **Add/Edit
@@ -1124,24 +1128,28 @@ views, wrapping onto another row when the window or font size is too narrow
   reuse an existing citation of the source; shared citations show how many
   facts use them, detach from one fact or delete everywhere after a
   confirmation, and edits reach every use. A
-  **Relationships** card listing parents, siblings, spouses and
-  children —
-  rows select that relative on the graph and re-centre the view, spouse
-  rows carry the marriage date and place when a `MARRIAGE` event exists —
-  with role-specific **+ Add father…**, **+ Add mother…**,
-  **+ Add spouse…** and **+ Add child…** slots whose pop-up can
-  **search and link an existing person** (filtered by role; duplicates,
-  self links and cycles are rejected) or create a new one in one step.
-  Parent slots preselect Father/Mother and the matching gender, and remain
-  available after a relative exists. A **Families** card lists
-  every family the person belongs to, an **Associations** card lists
-  directed links with relationship labels and opens a dialog to search
-  people and add, edit or delete them, **Vital Facts** and **Other Facts**
-  expose their event notes and media, a **Media** card opens the attachment
-  dialog and a **Tasks** card opens the task linker; the **Notes** card
-  previews the person's notes and opens the shared dialog for adding,
-  editing and deleting them. Profile and vital fields still commit together
-  on save; notes save independently.
+  **Relationships** card lists parents, siblings, spouses and children in
+  left-aligned rows. Add buttons sit inline at the right of each section
+  heading; child rows keep the compact relationship dropdown on the same
+  line as the name; spouse rows carry the marriage date/place,
+  **Witnesses** and a **Notes…** action for family notes. Clicking a row
+  selects that relative on the graph and re-centres the view. The
+  role-specific **+ Add father…**, **+ Add mother…**, **+ Add spouse…**
+  and **+ Add child…** pop-ups can **search and link an existing person**
+  (filtered by role; duplicates, self links and cycles are rejected) or
+  create a new one in one step. Parent slots preselect Father/Mother and
+  the matching gender, and remain available after a relative exists.
+  Remaining family-of-origin or single-parent families appear in a
+  **Families** card only when they are not already represented by a
+  spouse row. Card actions such as **+ Add Association**, **LDS
+  ordinances…**, **Manage media…**, **Manage groups**, **Manage labels**
+  and **Edit notes…** sit at the right edge of their card headings.
+  **Associations** and **Other Facts** collapse their empty state to a
+  single muted line, **Privacy** checkboxes use crisp bordered controls
+  with a clear checked state, and when no sources exist the Citations
+  card offers an **Open Sources** button. The **Notes** card previews
+  notes in a bordered monospace box. Profile and vital fields still commit
+  together on save; notes save independently.
 
 `src/gui` builds it from straight SQLite data each time an import or person
 mutation finishes; the three largest areas — `gui::layout`, `gui::window`
@@ -1177,9 +1185,10 @@ each module's `mod.rs`:
   execute.
 - `gui::tabs` renders the tab row, `gui::watchlist` owns the grid's
   filter/sort state and emits selection/add/delete events, and
-  `gui::inspector` draws the side panel as framed, titled cards (header,
-  profile, vitals, relationships, notes) around the profile editors
-  shared with the relation pop-up, and the relationship lists with
+  `gui::inspector` draws the side panel as full-width framed cards
+  (merged header/profile, vitals, relationships, notes) around the
+  profile editors shared with the relation pop-up, and the relationship
+  lists with
   click-to-focus navigation (`InspectorAction::Focus` re-selects the
   person, switches to the graph tab and centres the viewport on the
   node).

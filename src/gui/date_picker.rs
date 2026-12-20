@@ -9,27 +9,79 @@ use crate::model::date_calc;
 
 /// Draws a date text field with a calendar button. Returns whether the text changed.
 pub fn date_edit(ui: &mut Ui, text: &mut String, id_salt: impl egui::AsIdSalt) -> bool {
+    date_edit_with_width(ui, text, id_salt, None)
+}
+
+pub fn date_edit_width(
+    ui: &mut Ui,
+    text: &mut String,
+    id_salt: impl egui::AsIdSalt,
+    width: f32,
+) -> bool {
+    date_edit_with_width(ui, text, id_salt, Some(width))
+}
+
+fn date_edit_with_width(
+    ui: &mut Ui,
+    text: &mut String,
+    id_salt: impl egui::AsIdSalt,
+    width: Option<f32>,
+) -> bool {
     let base_id = ui.make_persistent_id(id_salt);
     let state_id = base_id.with("calendar_month");
     let mut changed = false;
-    ui.horizontal(|ui| {
-        changed |= ui
-            .add(egui::TextEdit::singleline(text).hint_text("e.g. 12 JAN 1850"))
-            .changed();
-        let button = ui
-            .small_button(tr("date_picker.button"))
-            .on_hover_text(tr("date_picker.tooltip"));
-        if button.clicked() {
-            let initial = initial_month(text);
-            ui.data_mut(|data| data.insert_temp(state_id, initial));
-        }
-        Popup::from_toggle_button_response(&button).show(|ui| {
-            let initial = initial_month(text);
-            let mut calendar = ui.data_mut(|data| *data.get_temp_mut_or(state_id, initial));
-            calendar_popup(ui, text, &mut calendar, &mut changed);
-            ui.data_mut(|data| data.insert_temp(state_id, calendar));
+    if let Some(width) = width {
+        let height = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let button = ui
+                    .small_button(tr("date_picker.button"))
+                    .on_hover_text(tr("date_picker.tooltip"));
+                if button.clicked() {
+                    let initial = initial_month(text);
+                    ui.data_mut(|data| data.insert_temp(state_id, initial));
+                }
+                Popup::from_toggle_button_response(&button).show(|ui| {
+                    let initial = initial_month(text);
+                    let mut calendar = ui.data_mut(|data| *data.get_temp_mut_or(state_id, initial));
+                    calendar_popup(ui, text, &mut calendar, &mut changed);
+                    ui.data_mut(|data| data.insert_temp(state_id, calendar));
+                });
+                let edit_width = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(edit_width, height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let edit = egui::TextEdit::singleline(text)
+                            .hint_text("e.g. 12 JAN 1850")
+                            .desired_width(edit_width);
+                        changed |= ui.add(edit).changed();
+                    },
+                );
+            },
+        );
+    } else {
+        ui.horizontal(|ui| {
+            changed |= ui
+                .add(egui::TextEdit::singleline(text).hint_text("e.g. 12 JAN 1850"))
+                .changed();
+            let button = ui
+                .small_button(tr("date_picker.button"))
+                .on_hover_text(tr("date_picker.tooltip"));
+            if button.clicked() {
+                let initial = initial_month(text);
+                ui.data_mut(|data| data.insert_temp(state_id, initial));
+            }
+            Popup::from_toggle_button_response(&button).show(|ui| {
+                let initial = initial_month(text);
+                let mut calendar = ui.data_mut(|data| *data.get_temp_mut_or(state_id, initial));
+                calendar_popup(ui, text, &mut calendar, &mut changed);
+                ui.data_mut(|data| data.insert_temp(state_id, calendar));
+            });
         });
-    });
+    }
     changed
 }
 
