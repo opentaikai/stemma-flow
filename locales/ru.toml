@@ -1876,3 +1876,6 @@ citations_view.column_quality = "Качество"
 citations_view.unlinked = "(не привязана)"
 citations_view.uses = "Использования"
 citations_view.select_prompt = "Выберите цитату, чтобы просмотреть детали и отредактировать её."
+
+[experiment]
+not_available = "Пока недоступно в эксперименте Tauri."

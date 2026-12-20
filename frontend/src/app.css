@@ -248,6 +248,10 @@ select {
   background: var(--danger);
   color: #ffffff;
 }
+.banner.notice {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .banner button {
   border: 0;
   background: transparent;

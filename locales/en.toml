@@ -2051,3 +2051,6 @@ path_required = "Enter a path."
 source_missing = "The GEDCOM file does not exist."
 target_required = "Enter a path for the new tree database."
 target_exists = "A file already exists at this path. Choose another name."
+
+[experiment]
+not_available = "Not available in the Tauri experiment yet."

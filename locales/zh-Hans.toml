@@ -1819,3 +1819,6 @@ citations_view.column_quality = "质量"
 citations_view.unlinked = "（未关联）"
 citations_view.uses = "使用情况"
 citations_view.select_prompt = "选择一条引用以查看详情并编辑。"
+
+[experiment]
+not_available = "Tauri 实验版中尚不可用。"

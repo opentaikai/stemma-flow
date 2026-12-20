@@ -2051,3 +2051,6 @@ path_required = "Geben Sie einen Pfad ein."
 source_missing = "Die GEDCOM-Datei existiert nicht."
 target_required = "Geben Sie einen Pfad für die neue Stammbaumdatenbank ein."
 target_exists = "An diesem Pfad existiert bereits eine Datei. Wählen Sie einen anderen Namen."
+
+[experiment]
+not_available = "In der Tauri-Experimentversion noch nicht verfügbar."

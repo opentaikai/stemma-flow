@@ -1838,3 +1838,6 @@ citations_view.column_quality = "Qualité"
 citations_view.unlinked = "(non liée)"
 citations_view.uses = "Utilisations"
 citations_view.select_prompt = "Sélectionnez une citation pour voir les détails et la modifier."
+
+[experiment]
+not_available = "Pas encore disponible dans l’expérience Tauri."

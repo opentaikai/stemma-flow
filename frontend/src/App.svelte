@@ -1,9 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, pickGedcomFile, pickNewGedcomTreePath, pickNewTreePath, pickTreeFile } from './lib/api';
-  import { setLanguage, t } from './lib/i18n';
+  import {
+    api,
+    openExternalUrl,
+    pickGedcomFile,
+    pickNewGedcomTreePath,
+    pickNewTreePath,
+    pickTreeFile,
+    quitWindow,
+  } from './lib/api';
+  import { setLanguage, t, tr } from './lib/i18n';
   import type {
     AppConfig,
+    BookmarkDto,
     BootstrapDto,
     GraphSceneDto,
     JobStatusDto,
@@ -13,7 +22,9 @@
     PersonInspectorDto,
     TreeSummaryDto,
   } from './lib/types';
+  import AboutDialog from './lib/components/AboutDialog.svelte';
   import GraphCanvas from './lib/components/GraphCanvas.svelte';
+  import MenuBar from './lib/components/MenuBar.svelte';
   import InspectorPanel from './lib/components/InspectorPanel.svelte';
   import PeopleTable from './lib/components/PeopleTable.svelte';
   import SettingsDialog from './lib/components/SettingsDialog.svelte';
@@ -22,6 +33,7 @@
   let boot = $state.raw<BootstrapDto | null>(null);
   let config = $state.raw<AppConfig | null>(null);
   let recentTrees = $state<string[]>([]);
+  let bookmarks = $state.raw<BookmarkDto[]>([]);
   let activeTree = $state.raw<TreeSummaryDto | null>(null);
   let selectedId = $state<string | null>(null);
   let graphScene = $state.raw<GraphSceneDto | null>(null);
@@ -36,12 +48,14 @@
   let importProgress = $state<number | null>(null);
   let tab = $state<'graph' | 'people'>('graph');
   let showSettings = $state(false);
+  let showAbout = $state(false);
   let showAddPerson = $state(false);
   let addGiven = $state('');
   let addSurname = $state('');
   let addGender = $state('U');
   let savingPerson = $state(false);
   let errorMessage = $state('');
+  let noticeMessage = $state('');
   let warnings = $state<string[]>([]);
   let polling = false;
 
@@ -64,6 +78,7 @@
     boot = next;
     config = next.config;
     recentTrees = next.recent_trees;
+    bookmarks = next.bookmarks;
     activeTree = next.active_tree;
     selectedId = next.selected_person_id;
     status = next.status;
@@ -168,8 +183,92 @@
   async function toggleBookmark(personId: string): Promise<void> {
     try {
       inspector = await api.toggleBookmark(personId);
+      bookmarks = await api.listBookmarks();
     } catch (error) {
       errorMessage = errorText(error);
+    }
+  }
+
+  async function removeBookmark(personId: string): Promise<void> {
+    try {
+      bookmarks = await api.removeBookmark(personId);
+      if (inspector?.id === personId) await loadInspector(personId);
+    } catch (error) {
+      errorMessage = errorText(error);
+    }
+  }
+
+  async function setSurnameFirst(enabled: boolean): Promise<void> {
+    try {
+      const next = await api.setSurnameFirst(enabled);
+      applyBootstrap(next);
+      await Promise.all([loadGraph(), loadPeople(true)]);
+      if (selectedId) await loadInspector(selectedId);
+    } catch (error) {
+      errorMessage = errorText(error);
+    }
+  }
+
+  async function reportBug(): Promise<void> {
+    try {
+      if (boot?.issues_url) await openExternalUrl(boot.issues_url);
+    } catch (error) {
+      errorMessage = errorText(error);
+    }
+  }
+
+  async function openUrl(url: string): Promise<void> {
+    try {
+      await openExternalUrl(url);
+    } catch (error) {
+      errorMessage = errorText(error);
+    }
+  }
+
+  async function quitApp(): Promise<void> {
+    try {
+      await quitWindow();
+    } catch (error) {
+      errorMessage = errorText(error);
+    }
+  }
+
+  async function handleMenuAction(id: string): Promise<void> {
+    switch (id) {
+      case 'file.new_tree':
+        await createTree();
+        break;
+      case 'file.open_tree':
+        await openTree();
+        break;
+      case 'file.import_gedcom':
+        if (activeTree) {
+          await importIntoActive();
+        } else {
+          await importNewTree();
+        }
+        break;
+      case 'file.close_tree':
+        await closeTree();
+        break;
+      case 'file.settings':
+        showSettings = true;
+        break;
+      case 'file.quit':
+        await quitApp();
+        break;
+      case 'view.surname_first':
+        await setSurnameFirst(!(activeTree?.surname_first ?? false));
+        break;
+      case 'help.about':
+        showAbout = true;
+        break;
+      case 'help.report_bug':
+        await reportBug();
+        break;
+      default:
+        noticeMessage = tr('experiment.not_available');
+        break;
     }
   }
 
@@ -368,6 +467,16 @@
   <div class="loading-screen">Loading…</div>
 {:else}
   <div class="app-shell">
+    <MenuBar
+      {activeTree}
+      {busy}
+      {recentTrees}
+      {bookmarks}
+      onAction={handleMenuAction}
+      onRecent={openTreeAt}
+      onBookmarkSelect={selectPerson}
+      onBookmarkRemove={removeBookmark}
+    />
     <header class="topbar">
       <div class="brand">{$t('app.stemma_flow')} <span class="experiment-tag">Tauri experiment</span></div>
       {#if activeTree}
@@ -402,6 +511,12 @@
       <div class="banner error">
         {errorMessage}
         <button onclick={() => (errorMessage = '')}>×</button>
+      </div>
+    {/if}
+    {#if noticeMessage}
+      <div class="banner notice">
+        {noticeMessage}
+        <button onclick={() => (noticeMessage = '')}>×</button>
       </div>
     {/if}
 
@@ -479,6 +594,18 @@
     surnameFirst={activeTree?.surname_first ?? false}
     onSave={saveSettings}
     onClose={() => (showSettings = false)}
+  />
+{/if}
+
+{#if showAbout && boot}
+  <AboutDialog
+    version={boot.version}
+    repository={boot.repository}
+    licenseName={boot.license_name}
+    licenseUrl={boot.license_url}
+    onOpenUrl={openUrl}
+    onReportBug={reportBug}
+    onClose={() => (showAbout = false)}
   />
 {/if}
 
