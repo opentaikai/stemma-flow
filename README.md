@@ -47,8 +47,10 @@ and `libjavascriptcoregtk-4.1-dev`). Then from the repository root:
 ```
 
 The shared Rust backend is exposed through `stemma_flow::bridge` and the
-Tauri commands in `src-tauri/src/lib.rs`. Native Tauri packaging is not
-enabled for the experiment yet.
+Tauri commands in `src-tauri/src/lib.rs`. The Tauri shell depends on the
+library with `default-features = false`, excluding the egui/eframe UI stack
+(the default `egui-ui` feature remains enabled for the existing egui binary
+and tests). Native Tauri packaging is not enabled for the experiment yet.
 
 ## Features
 
