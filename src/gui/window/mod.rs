@@ -385,7 +385,9 @@ impl App for TreeWindow {
             && self.app.selected_person_id().is_some()
         {
             let max_inspector_width = (ui.available_width() * 0.5).clamp(300.0, 600.0);
-            egui::Panel::right("person_inspector")
+            // New state id resets oversized panel widths persisted before
+            // the inspector width-expansion fix.
+            egui::Panel::right("person_inspector_v2")
                 .min_size(300.0)
                 .default_size(340.0)
                 .max_size(max_inspector_width)

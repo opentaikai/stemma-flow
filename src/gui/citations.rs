@@ -2,9 +2,11 @@
 
 use crate::db::citations::{CitationEdit, CitationRecord, CitationTarget, SourceCitation};
 use crate::db::sources::SourceSummary;
-use crate::gui::date_picker::date_edit;
+use crate::gui::date_picker::date_edit_width;
+use crate::gui::inspector::{field_row, trailing_controls_fit};
 use crate::i18n::{tr, tr_args, trn};
 use crate::model::quality::{Certainty, EvidenceQuality, InformationQuality, SourceQuality};
+use egui::Ui;
 
 /// One event a citation is attached to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,107 +197,176 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
     }
     for citation in citations.iter_mut() {
         ui.push_id(&citation.id, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(&citation.source_title).strong());
-                if ui.small_button(tr("citations.notes")).clicked() {
-                    requested = Some(CitationsEvent::Notes {
-                        citation_id: citation.id.clone(),
-                        title: tr_args(
-                            "citations.notes_title",
-                            &[("title", citation.source_title.clone())],
-                        ),
-                    });
-                }
-                if ui.small_button(tr("citations.tasks")).clicked() {
-                    requested = Some(CitationsEvent::Tasks {
-                        citation_id: citation.id.clone(),
-                        title: tr_args(
-                            "citations.tasks_title",
-                            &[("title", citation.source_title.clone())],
-                        ),
-                    });
-                }
-                ui.label(
-                    egui::RichText::new(trn("citations.used_by", citation.usage))
-                        .weak()
-                        .small(),
-                );
-                if citation.usage > 1 {
-                    if pending_delete.as_deref() == Some(citation.id.as_str()) {
-                        if ui.small_button(tr("citations.confirm_delete")).clicked() {
+            {
+                let used_by = trn("citations.used_by", citation.usage);
+                let mut add_controls = |ui: &mut Ui, reverse: bool| {
+                    let mut add_delete = |ui: &mut Ui, reverse: bool| {
+                        if citation.usage > 1 {
+                            if pending_delete.as_deref() == Some(citation.id.as_str()) {
+                                if reverse {
+                                    if ui.small_button(tr("common.cancel")).clicked() {
+                                        cancel_delete = true;
+                                    }
+                                    if ui.small_button(tr("citations.confirm_delete")).clicked() {
+                                        delete = Some(citation.id.clone());
+                                    }
+                                } else {
+                                    if ui.small_button(tr("citations.confirm_delete")).clicked() {
+                                        delete = Some(citation.id.clone());
+                                    }
+                                    if ui.small_button(tr("common.cancel")).clicked() {
+                                        cancel_delete = true;
+                                    }
+                                }
+                            } else if ui
+                                .small_button(tr_args(
+                                    "citations.delete_count",
+                                    &[("count", citation.usage.to_string())],
+                                ))
+                                .clicked()
+                            {
+                                *pending_delete = Some(citation.id.clone());
+                            }
+                        } else if ui.small_button(tr("common.delete")).clicked() {
                             delete = Some(citation.id.clone());
                         }
-                        if ui.small_button(tr("common.cancel")).clicked() {
-                            cancel_delete = true;
+                    };
+                    let add_notes = |ui: &mut Ui, out: &mut Option<CitationsEvent>| {
+                        if ui.small_button(tr("citations.notes")).clicked() {
+                            *out = Some(CitationsEvent::Notes {
+                                citation_id: citation.id.clone(),
+                                title: tr_args(
+                                    "citations.notes_title",
+                                    &[("title", citation.source_title.clone())],
+                                ),
+                            });
                         }
-                    } else if ui
-                        .small_button(tr_args(
-                            "citations.delete_count",
-                            &[("count", citation.usage.to_string())],
-                        ))
-                        .clicked()
-                    {
-                        *pending_delete = Some(citation.id.clone());
+                    };
+                    let add_tasks = |ui: &mut Ui, out: &mut Option<CitationsEvent>| {
+                        if ui.small_button(tr("citations.tasks")).clicked() {
+                            *out = Some(CitationsEvent::Tasks {
+                                citation_id: citation.id.clone(),
+                                title: tr_args(
+                                    "citations.tasks_title",
+                                    &[("title", citation.source_title.clone())],
+                                ),
+                            });
+                        }
+                    };
+                    if reverse {
+                        add_delete(ui, true);
+                        ui.label(egui::RichText::new(&used_by).weak().small());
+                        add_tasks(ui, &mut requested);
+                        add_notes(ui, &mut requested);
+                    } else {
+                        add_notes(ui, &mut requested);
+                        add_tasks(ui, &mut requested);
+                        ui.label(egui::RichText::new(&used_by).weak().small());
+                        add_delete(ui, false);
                     }
-                } else if ui.small_button(tr("common.delete")).clicked() {
-                    delete = Some(citation.id.clone());
+                };
+                let inline = trailing_controls_fit(ui, 48.0, &mut |ui| {
+                    add_controls(ui, false);
+                });
+                let height = ui.spacing().interact_size.y;
+                let title = |ui: &mut Ui, width: f32| {
+                    ui.add_sized(
+                        [width, height],
+                        egui::Label::new(egui::RichText::new(&citation.source_title).strong())
+                            .halign(egui::Align::LEFT)
+                            .truncate(),
+                    )
+                    .on_hover_text(&citation.source_title);
+                };
+                if inline {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            add_controls(ui, true);
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let width = ui.available_width();
+                                    title(ui, width);
+                                },
+                            );
+                        });
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        let width = ui.available_width();
+                        title(ui, width);
+                    });
+                    ui.horizontal_wrapped(|ui| add_controls(ui, false));
                 }
-            });
+            }
             for use_ in &citation.uses {
                 ui.push_id(("citation-use", &use_.event_id), |ui| {
+                    let label = use_label(&use_.event_type, use_.event_date.as_deref());
+                    let height = ui.spacing().interact_size.y;
                     ui.horizontal(|ui| {
-                        ui.label(use_label(&use_.event_type, use_.event_date.as_deref()));
-                        if ui.small_button(tr("citations.detach")).clicked() {
-                            detach = Some((citation.id.clone(), use_.event_id.clone()));
-                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button(tr("citations.detach")).clicked() {
+                                detach = Some((citation.id.clone(), use_.event_id.clone()));
+                            }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let width = ui.available_width();
+                                    ui.add_sized(
+                                        [width, height],
+                                        egui::Label::new(label.as_str())
+                                            .halign(egui::Align::LEFT)
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(&label);
+                                },
+                            );
+                        });
                     });
                 });
             }
-            egui::Grid::new("citation_quality_fields")
-                .num_columns(2)
-                .spacing([8.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label(tr("citations.page"));
-                    if ui.text_edit_singleline(&mut citation.page).changed() {
-                        *dirty = true;
-                    }
-                    ui.end_row();
-
-                    ui.label(tr("citations.date"));
-                    if date_edit(ui, &mut citation.date, "citation_date") {
-                        *dirty = true;
-                    }
-                    ui.end_row();
-
-                    ui.label(tr("citations.source"));
-                    if source_combo(ui, &mut citation.quality_source) {
-                        *dirty = true;
-                    }
-                    ui.end_row();
-
-                    ui.label(tr("citations.information"));
-                    if information_combo(ui, &mut citation.quality_information) {
-                        *dirty = true;
-                    }
-                    ui.end_row();
-
-                    ui.label(tr("citations.evidence"));
-                    if evidence_combo(ui, &mut citation.quality_evidence) {
-                        *dirty = true;
-                    }
-                    ui.end_row();
-
-                    ui.label(tr("citations.certainty"));
-                    if certainty_combo(ui, &mut citation.quality_certainty) {
-                        *dirty = true;
-                    }
-                    ui.end_row();
-                });
+            field_row(ui, tr("citations.page"), |ui, width| {
+                let height = ui.spacing().interact_size.y;
+                if ui
+                    .add_sized(
+                        [width, height],
+                        egui::TextEdit::singleline(&mut citation.page),
+                    )
+                    .changed()
+                {
+                    *dirty = true;
+                }
+            });
+            field_row(ui, tr("citations.date"), |ui, width| {
+                if date_edit_width(ui, &mut citation.date, "citation_date", width) {
+                    *dirty = true;
+                }
+            });
+            field_row(ui, tr("citations.source"), |ui, _width| {
+                if source_combo(ui, &mut citation.quality_source) {
+                    *dirty = true;
+                }
+            });
+            field_row(ui, tr("citations.information"), |ui, _width| {
+                if information_combo(ui, &mut citation.quality_information) {
+                    *dirty = true;
+                }
+            });
+            field_row(ui, tr("citations.evidence"), |ui, _width| {
+                if evidence_combo(ui, &mut citation.quality_evidence) {
+                    *dirty = true;
+                }
+            });
+            field_row(ui, tr("citations.certainty"), |ui, _width| {
+                if certainty_combo(ui, &mut citation.quality_certainty) {
+                    *dirty = true;
+                }
+            });
             ui.separator();
         });
     }
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(tr("citations.add")).strong());
         if sources.is_empty()
             && ui
@@ -326,10 +397,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
             .and_then(|id| sources.iter().find(|source| source.id == id))
             .map(|source| source.title.clone())
             .unwrap_or_else(|| tr("citations.select_source").to_string());
-        ui.horizontal(|ui| {
-            ui.label(tr("citations.event"));
+        field_row(ui, tr("citations.event"), |ui, _width| {
             egui::ComboBox::from_id_salt("citation_add_target")
+                .width(combo_width(ui))
                 .selected_text(selected_target)
+                .truncate()
                 .show_ui(ui, |ui| {
                     for target in targets.iter() {
                         if ui
@@ -343,9 +415,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
                         }
                     }
                 });
-            ui.label(tr("citations.source"));
+        });
+        field_row(ui, tr("citations.source"), |ui, _width| {
             egui::ComboBox::from_id_salt("citation_add_source")
+                .width(combo_width(ui))
                 .selected_text(current_source)
+                .truncate()
                 .show_ui(ui, |ui| {
                     for source in sources.iter() {
                         if ui
@@ -363,29 +438,28 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
                     }
                 });
         });
-        ui.horizontal(|ui| {
-            ui.label(tr("citations.page"));
-            ui.text_edit_singleline(add_page);
+        field_row(ui, tr("citations.page"), |ui, width| {
+            let height = ui.spacing().interact_size.y;
+            ui.add_sized([width, height], egui::TextEdit::singleline(add_page));
         });
-        ui.horizontal(|ui| {
-            ui.label(tr("citations.date"));
-            date_edit(ui, add_date, "citation_add_date");
-            if ui
-                .add_enabled(
-                    add_source.is_some(),
-                    egui::Button::new(tr("citations.add_new")),
-                )
-                .clicked()
-                && let Some(source_id) = add_source.clone()
-            {
-                requested = Some(CitationsEvent::Add {
-                    source_id,
-                    target: add_target.clone(),
-                    page: clean(add_page),
-                    date: clean(add_date),
-                });
-            }
+        field_row(ui, tr("citations.date"), |ui, width| {
+            date_edit_width(ui, add_date, "citation_add_date", width);
         });
+        if ui
+            .add_enabled(
+                add_source.is_some(),
+                egui::Button::new(tr("citations.add_new")),
+            )
+            .clicked()
+            && let Some(source_id) = add_source.clone()
+        {
+            requested = Some(CitationsEvent::Add {
+                source_id,
+                target: add_target.clone(),
+                page: clean(add_page),
+                date: clean(add_date),
+            });
+        }
         if let Some(source_id) = add_source.as_deref() {
             if choices_source.as_deref() != Some(source_id) {
                 ui.label(egui::RichText::new(tr("citations.loading")).weak().small());
@@ -436,10 +510,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
     }
 
     if let Some(error) = error {
-        ui.label(
-            egui::RichText::new(error.as_str())
-                .color(ui.visuals().error_fg_color)
-                .small(),
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(error.as_str())
+                    .color(ui.visuals().error_fg_color)
+                    .small(),
+            )
+            .wrap(),
         );
     }
     if requested.is_none() && *dirty && ui.button(tr("citations.save")).clicked() {
@@ -470,6 +547,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut CitationsState) -> Option<CitationsEv
         *pending_delete = None;
     }
     requested
+}
+
+fn combo_width(ui: &Ui) -> f32 {
+    ui.available_width().min(ui.spacing().combo_width)
 }
 
 pub(crate) fn event_label(event_type: &str) -> String {
@@ -571,11 +652,13 @@ fn quality_summary(citation: &SourceCitation) -> String {
 pub(crate) fn source_combo(ui: &mut egui::Ui, value: &mut Option<SourceQuality>) -> bool {
     let mut changed = false;
     egui::ComboBox::from_id_salt("citation_quality_source")
+        .width(combo_width(ui))
         .selected_text(
             value
                 .map(quality_source_label)
                 .unwrap_or_else(|| tr("citations.dont_know")),
         )
+        .truncate()
         .show_ui(ui, |ui| {
             if ui
                 .selectable_label(value.is_none(), tr("citations.dont_know"))
@@ -600,11 +683,13 @@ pub(crate) fn source_combo(ui: &mut egui::Ui, value: &mut Option<SourceQuality>)
 pub(crate) fn information_combo(ui: &mut egui::Ui, value: &mut Option<InformationQuality>) -> bool {
     let mut changed = false;
     egui::ComboBox::from_id_salt("citation_quality_information")
+        .width(combo_width(ui))
         .selected_text(
             value
                 .map(quality_information_label)
                 .unwrap_or_else(|| tr("citations.dont_know")),
         )
+        .truncate()
         .show_ui(ui, |ui| {
             if ui
                 .selectable_label(value.is_none(), tr("citations.dont_know"))
@@ -629,11 +714,13 @@ pub(crate) fn information_combo(ui: &mut egui::Ui, value: &mut Option<Informatio
 pub(crate) fn evidence_combo(ui: &mut egui::Ui, value: &mut Option<EvidenceQuality>) -> bool {
     let mut changed = false;
     egui::ComboBox::from_id_salt("citation_quality_evidence")
+        .width(combo_width(ui))
         .selected_text(
             value
                 .map(quality_evidence_label)
                 .unwrap_or_else(|| tr("citations.dont_know")),
         )
+        .truncate()
         .show_ui(ui, |ui| {
             if ui
                 .selectable_label(value.is_none(), tr("citations.dont_know"))
@@ -661,7 +748,9 @@ pub(crate) fn certainty_combo(ui: &mut egui::Ui, value: &mut Option<Certainty>) 
         .map(|certainty| format!("{} ({})", certainty_label(certainty), certainty.value()))
         .unwrap_or_else(|| tr("citations.dont_know").to_string());
     egui::ComboBox::from_id_salt("citation_quality_certainty")
+        .width(combo_width(ui))
         .selected_text(selected)
+        .truncate()
         .show_ui(ui, |ui| {
             if ui
                 .selectable_label(value.is_none(), tr("citations.dont_know"))

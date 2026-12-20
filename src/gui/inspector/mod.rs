@@ -14,8 +14,8 @@ pub use connections::{
 pub use duplicates::DuplicateSuggestions;
 pub use form::InspectorForm;
 pub use new_person::{NewPersonOutcome, NewPersonState, show as new_person_window};
-pub(crate) use panel::field_row;
 pub use panel::{InspectorContext, field_editors, show};
+pub(crate) use panel::{field_row, trailing_controls_fit};
 pub use participants::{ParticipantForm, ParticipantOutcome, show as participant_window};
 pub use relation::{RelationForm, RelationKind, RelationOutcome, relation_window};
 

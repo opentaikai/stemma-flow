@@ -88,6 +88,13 @@ fn section_heading(
     })
 }
 
+fn row_label(text: &str) -> egui::Label {
+    egui::Label::new(RichText::new(text).strong())
+        .halign(egui::Align::LEFT)
+        .sense(egui::Sense::click())
+        .truncate()
+}
+
 pub(super) fn relative_row(
     ui: &mut Ui,
     relative: &Relative,
@@ -123,78 +130,119 @@ pub(super) fn relative_row(
     } else {
         tr("editor.focus_hint")
     };
-    let mut trailing = 0.0;
-    if kind == Some(RelationKind::Child) && relative.family_id.is_some() {
-        trailing += 165.0;
-    }
-    if event_id.is_some() {
-        trailing += 86.0;
-    }
-    if kind == Some(RelationKind::Spouse) && relative.family_id.is_some() {
-        trailing += 76.0;
-    }
-    if switch {
-        trailing += 52.0;
-    }
-    let row = egui::Label::new(RichText::new(text).strong())
-        .halign(egui::Align::LEFT)
-        .sense(egui::Sense::click())
-        .truncate();
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - trailing).max(60.0);
-        if ui
-            .add_sized([width, ui.spacing().interact_size.y], row)
-            .on_hover_text(hint)
-            .clicked()
-        {
-            action = Some(if switch {
-                InspectorAction::SwitchEditor(relative.id.clone())
-            } else {
-                InspectorAction::Focus(relative.id.clone())
-            });
-        }
-        if kind == Some(RelationKind::Child)
-            && let Some(family_id) = relative.family_id.as_deref()
-            && let Some(pedigree) = relative.pedigree
-        {
-            ui.label(RichText::new(tr("inspector.child_relationship")).weak());
-            egui::ComboBox::from_id_salt(("child_pedigree", family_id, relative.id.as_str()))
-                .selected_text(tr(pedigree.label_key()))
-                .show_ui(ui, |ui| {
-                    for option in Pedigree::ALL {
-                        if ui
-                            .selectable_label(option == pedigree, tr(option.label_key()))
-                            .clicked()
-                        {
-                            action = Some(InspectorAction::SetChildPedigree {
-                                family_id: family_id.to_string(),
-                                child_id: relative.id.clone(),
-                                pedigree: option,
-                            });
+    let add_controls = |ui: &mut Ui, reverse: bool| -> Option<InspectorAction> {
+        let mut controls_action = None;
+        let add_notes = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if kind == Some(RelationKind::Spouse)
+                && let Some(family_id) = relative.family_id.as_deref()
+                && ui.small_button(tr("inspector.notes_button")).clicked()
+            {
+                *out = Some(InspectorAction::OpenNotes {
+                    owner: crate::db::notes::NoteOwner::Family(family_id.to_string()),
+                    title: tr_args(
+                        "inspector.notes_title",
+                        &[("label", relative.label.clone())],
+                    ),
+                });
+            }
+        };
+        let add_witnesses = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if let Some(event_id) = event_id.as_deref()
+                && ui.small_button(tr("inspector.witnesses_button")).clicked()
+            {
+                *out = Some(InspectorAction::EditParticipants(event_id.to_string()));
+            }
+        };
+        let add_focus = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if switch && ui.small_button(tr("editor.focus")).clicked() {
+                *out = Some(InspectorAction::Focus(relative.id.clone()));
+            }
+        };
+        let add_child = |ui: &mut Ui, out: &mut Option<InspectorAction>| {
+            if kind == Some(RelationKind::Child)
+                && let Some(family_id) = relative.family_id.as_deref()
+                && let Some(pedigree) = relative.pedigree
+            {
+                ui.label(RichText::new(tr("inspector.child_relationship")).weak());
+                egui::ComboBox::from_id_salt(("child_pedigree", family_id, relative.id.as_str()))
+                    .selected_text(tr(pedigree.label_key()))
+                    .show_ui(ui, |ui| {
+                        for option in Pedigree::ALL {
+                            if ui
+                                .selectable_label(option == pedigree, tr(option.label_key()))
+                                .clicked()
+                            {
+                                *out = Some(InspectorAction::SetChildPedigree {
+                                    family_id: family_id.to_string(),
+                                    child_id: relative.id.clone(),
+                                    pedigree: option,
+                                });
+                            }
                         }
+                    });
+            }
+        };
+        if reverse {
+            add_notes(ui, &mut controls_action);
+            add_witnesses(ui, &mut controls_action);
+            add_focus(ui, &mut controls_action);
+            add_child(ui, &mut controls_action);
+        } else {
+            add_child(ui, &mut controls_action);
+            add_focus(ui, &mut controls_action);
+            add_witnesses(ui, &mut controls_action);
+            add_notes(ui, &mut controls_action);
+        }
+        controls_action
+    };
+
+    let inline = super::trailing_controls_fit(ui, 48.0, &mut |ui| {
+        let _ = add_controls(ui, false);
+    });
+    let height = ui.spacing().interact_size.y;
+    let select = |action: &mut Option<InspectorAction>| {
+        *action = Some(if switch {
+            InspectorAction::SwitchEditor(relative.id.clone())
+        } else {
+            InspectorAction::Focus(relative.id.clone())
+        });
+    };
+    if inline {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let controls_action = add_controls(ui, true);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let width = ui.available_width();
+                    if ui
+                        .add_sized([width, height], row_label(&text))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        select(&mut action);
                     }
                 });
-        }
-        if switch && ui.small_button(tr("editor.focus")).clicked() {
-            action = Some(InspectorAction::Focus(relative.id.clone()));
-        }
-        if let Some(event_id) = event_id
-            && ui.small_button(tr("inspector.witnesses_button")).clicked()
-        {
-            action = Some(InspectorAction::EditParticipants(event_id));
-        }
-        if kind == Some(RelationKind::Spouse)
-            && let Some(family_id) = relative.family_id.as_deref()
-            && ui.small_button(tr("inspector.notes_button")).clicked()
-        {
-            action = Some(InspectorAction::OpenNotes {
-                owner: crate::db::notes::NoteOwner::Family(family_id.to_string()),
-                title: tr_args(
-                    "inspector.notes_title",
-                    &[("label", relative.label.clone())],
-                ),
+                if action.is_none() {
+                    action = controls_action;
+                }
             });
-        }
-    });
+        });
+    } else {
+        ui.horizontal(|ui| {
+            let width = ui.available_width();
+            if ui
+                .add_sized([width, height], row_label(&text))
+                .on_hover_text(hint)
+                .clicked()
+            {
+                select(&mut action);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let controls_action = add_controls(ui, false);
+            if action.is_none() {
+                action = controls_action;
+            }
+        });
+    }
     action
 }

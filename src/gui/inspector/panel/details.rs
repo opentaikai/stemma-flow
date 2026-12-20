@@ -95,7 +95,7 @@ pub(super) fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<In
         if details.is_empty() {
             ui.label(RichText::new("\u{2014}").weak().small());
         } else {
-            ui.label(RichText::new(details).weak().small());
+            ui.add(egui::Label::new(RichText::new(details).weak().small()).wrap());
         }
         if let Some(derived) = age::age_at(Some(birth), fact.date.as_deref()) {
             ui.label(
@@ -113,10 +113,13 @@ pub(super) fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<In
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            ui.label(
-                RichText::new(tr_args("inspector.witnesses", &[("witnesses", witnesses)]))
-                    .weak()
-                    .small(),
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr_args("inspector.witnesses", &[("witnesses", witnesses)]))
+                        .weak()
+                        .small(),
+                )
+                .wrap(),
             );
         }
         let label = if fact.participants.is_empty() {
@@ -124,15 +127,17 @@ pub(super) fn fact_row(ui: &mut Ui, fact: &PersonFact, birth: &str) -> Option<In
         } else {
             tr("inspector.edit_witnesses")
         };
-        if ui.small_button(label).clicked() {
-            action = Some(InspectorAction::EditParticipants(fact.event_id.clone()));
-        }
-        if ui.small_button(tr("inspector.notes_button")).clicked() {
-            action = Some(InspectorAction::OpenNotes {
-                owner: NoteOwner::Event(fact.event_id.clone()),
-                title: tr_args("inspector.notes_title", &[("label", fact_label)]),
-            });
-        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button(label).clicked() {
+                action = Some(InspectorAction::EditParticipants(fact.event_id.clone()));
+            }
+            if ui.small_button(tr("inspector.notes_button")).clicked() {
+                action = Some(InspectorAction::OpenNotes {
+                    owner: NoteOwner::Event(fact.event_id.clone()),
+                    title: tr_args("inspector.notes_title", &[("label", fact_label)]),
+                });
+            }
+        });
     });
     ui.add_space(4.0);
     action
@@ -199,10 +204,12 @@ pub(super) fn privacy_card(ui: &mut Ui, privacy: &PersonPrivacy) -> Option<Inspe
             Some(true) => tr("inspector.living").to_string(),
             Some(false) => tr("inspector.deceased").to_string(),
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr("inspector.living_status"));
             egui::ComboBox::from_id_salt("privacy_living_override")
+                .width(ui.available_width().min(ui.spacing().combo_width))
                 .selected_text(current_override)
+                .truncate()
                 .show_ui(ui, |ui| {
                     if ui
                         .selectable_label(
@@ -243,20 +250,23 @@ pub(super) fn privacy_card(ui: &mut Ui, privacy: &PersonPrivacy) -> Option<Inspe
                     }
                 });
         });
-        ui.label(
-            RichText::new(tr_args(
-                "inspector.effective_status",
-                &[(
-                    "status",
-                    if privacy.effective_living {
-                        tr("inspector.living").to_string()
-                    } else {
-                        tr("inspector.deceased").to_string()
-                    },
-                )],
-            ))
-            .weak()
-            .small(),
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr_args(
+                    "inspector.effective_status",
+                    &[(
+                        "status",
+                        if privacy.effective_living {
+                            tr("inspector.living").to_string()
+                        } else {
+                            tr("inspector.deceased").to_string()
+                        },
+                    )],
+                ))
+                .weak()
+                .small(),
+            )
+            .wrap(),
         );
         ui.separator();
         ui.label(RichText::new(tr("inspector.private_facts")).strong());
@@ -273,7 +283,7 @@ pub(super) fn privacy_card(ui: &mut Ui, privacy: &PersonPrivacy) -> Option<Inspe
 pub(super) fn privacy_event_row(ui: &mut Ui, event: &EventPrivacy) -> Option<InspectorAction> {
     let mut action = None;
     ui.push_id(&event.event_id, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut private = event.private;
             let label = match event.date.as_deref() {
                 Some(date) => {

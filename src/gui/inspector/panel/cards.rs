@@ -16,21 +16,27 @@ use crate::i18n::{tr, tr_args};
 use super::super::InspectorAction;
 use super::super::connections::{FamilyLink, person_label};
 
-use super::{card, card_action, card_with_action};
+use super::{card, card_action, card_with_action, header_row};
 
 pub(super) fn families_card(ui: &mut Ui, families: &[FamilyLink]) -> Option<InspectorAction> {
     let mut action = None;
     card(ui, tr("inspector.card_families"), |ui| {
         for family in families {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&family.label).strong());
-                if ui.small_button(tr("inspector.notes_button")).clicked() {
-                    action = Some(InspectorAction::OpenNotes {
-                        owner: NoteOwner::Family(family.id.clone()),
-                        title: tr_args("inspector.notes_title", &[("label", family.label.clone())]),
-                    });
-                }
-            });
+            action = action.take().or(header_row(
+                ui,
+                RichText::new(&family.label).strong(),
+                |ui| {
+                    ui.small_button(tr("inspector.notes_button"))
+                        .clicked()
+                        .then_some(InspectorAction::OpenNotes {
+                            owner: NoteOwner::Family(family.id.clone()),
+                            title: tr_args(
+                                "inspector.notes_title",
+                                &[("label", family.label.clone())],
+                            ),
+                        })
+                },
+            ));
         }
     });
     action
@@ -91,7 +97,15 @@ pub(super) fn groups_card(ui: &mut Ui, groups: &[GroupSummary]) -> Option<Inspec
                     if let Some(color) = group.color {
                         crate::gui::symbols::color_swatch(ui, crate::gui::labels::color32(color));
                     }
-                    ui.label(RichText::new(&group.name).strong());
+                    let width = ui.available_width();
+                    let height = ui.spacing().interact_size.y;
+                    ui.add_sized(
+                        [width, height],
+                        egui::Label::new(RichText::new(&group.name).strong())
+                            .halign(egui::Align::LEFT)
+                            .truncate(),
+                    )
+                    .on_hover_text(&group.name);
                 });
             }
             None
@@ -112,7 +126,15 @@ pub(super) fn labels_card(ui: &mut Ui, labels: &[LabelSummary]) -> Option<Inspec
             for label in labels {
                 ui.horizontal(|ui| {
                     crate::gui::symbols::color_swatch(ui, crate::gui::labels::color32(label.color));
-                    ui.label(RichText::new(&label.name).strong());
+                    let width = ui.available_width();
+                    let height = ui.spacing().interact_size.y;
+                    ui.add_sized(
+                        [width, height],
+                        egui::Label::new(RichText::new(&label.name).strong())
+                            .halign(egui::Align::LEFT)
+                            .truncate(),
+                    )
+                    .on_hover_text(&label.name);
                 });
             }
             None

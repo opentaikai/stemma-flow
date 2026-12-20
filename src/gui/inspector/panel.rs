@@ -160,27 +160,66 @@ pub(super) fn card_frame(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
 }
 
+/// Returns whether trailing controls fit beside a title of at least
+/// `min_title_width` points. The controls are measured in an invisible child
+/// so they can be laid out for real without guessing their width.
+pub(crate) fn trailing_controls_fit<R>(
+    ui: &mut Ui,
+    min_title_width: f32,
+    add_controls: &mut impl FnMut(&mut Ui) -> R,
+) -> bool {
+    let height = ui.spacing().interact_size.y;
+    let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(10_000.0, height));
+    let mut measure_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("__trailing_controls_measure", ui.next_auto_id()))
+            .invisible()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let _ = add_controls(&mut measure_ui);
+    let controls_width = measure_ui.min_rect().width();
+    let gap = if controls_width > 0.0 {
+        ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    controls_width + gap + min_title_width <= ui.available_width()
+}
+
 pub(super) fn header_row(
     ui: &mut Ui,
     title: RichText,
-    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+    mut header: impl FnMut(&mut Ui) -> Option<InspectorAction>,
 ) -> Option<InspectorAction> {
+    let inline = trailing_controls_fit(ui, 48.0, &mut |ui| {
+        let _ = header(ui);
+    });
     let mut action = None;
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            action = header(ui);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(title).truncate());
+    if inline {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                action = header(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(title).truncate());
+                });
             });
         });
-    });
+    } else {
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(title).truncate());
+        });
+        ui.horizontal_wrapped(|ui| {
+            action = header(ui);
+        });
+    }
     action
 }
 
 fn card_header_row(
     ui: &mut Ui,
     title: &str,
-    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+    header: impl FnMut(&mut Ui) -> Option<InspectorAction>,
 ) -> Option<InspectorAction> {
     header_row(ui, RichText::new(title).strong(), header)
 }
@@ -196,7 +235,7 @@ pub(super) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
 pub(super) fn card_with_action(
     ui: &mut Ui,
     title: &str,
-    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+    header: impl FnMut(&mut Ui) -> Option<InspectorAction>,
     body: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
 ) -> Option<InspectorAction> {
     let mut action = None;
@@ -211,7 +250,7 @@ pub(super) fn card_with_action(
 pub(super) fn card_action(
     ui: &mut Ui,
     title: &str,
-    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+    header: impl FnMut(&mut Ui) -> Option<InspectorAction>,
 ) -> Option<InspectorAction> {
     let mut action = None;
     card_frame(ui, |ui| {

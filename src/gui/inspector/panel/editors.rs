@@ -246,24 +246,29 @@ pub(super) fn vitals_card(
     card(ui, tr("inspector.card_vital"), |ui| {
         vital_editors(ui, form);
         if let Some(dates) = dates {
-            for (label, event_id) in [
-                (tr("inspector.birth"), dates.birth_event_id.as_deref()),
-                (tr("inspector.death"), dates.death_event_id.as_deref()),
-            ] {
-                if let Some(event_id) = event_id
-                    && ui
-                        .small_button(tr_args(
-                            "inspector.event_notes_button",
-                            &[("label", label.to_string())],
-                        ))
-                        .clicked()
-                {
-                    action = Some(InspectorAction::OpenNotes {
-                        owner: NoteOwner::Event(event_id.to_string()),
-                        title: tr_args("inspector.notes_title", &[("label", label.to_string())]),
-                    });
+            ui.horizontal_wrapped(|ui| {
+                for (label, event_id) in [
+                    (tr("inspector.birth"), dates.birth_event_id.as_deref()),
+                    (tr("inspector.death"), dates.death_event_id.as_deref()),
+                ] {
+                    if let Some(event_id) = event_id
+                        && ui
+                            .small_button(tr_args(
+                                "inspector.event_notes_button",
+                                &[("label", label.to_string())],
+                            ))
+                            .clicked()
+                    {
+                        action = Some(InspectorAction::OpenNotes {
+                            owner: NoteOwner::Event(event_id.to_string()),
+                            title: tr_args(
+                                "inspector.notes_title",
+                                &[("label", label.to_string())],
+                            ),
+                        });
+                    }
                 }
-            }
+            });
         }
     });
     action
