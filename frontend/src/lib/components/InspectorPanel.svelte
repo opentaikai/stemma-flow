@@ -266,9 +266,12 @@
     padding: 4px 6px;
     border: 1px solid var(--border);
     border-radius: 5px;
-    background: var(--input-bg);
+    background-color: var(--input-bg);
     color: var(--text);
     font: inherit;
+  }
+  select {
+    padding-right: 28px;
   }
   .relation-group {
     display: flex;

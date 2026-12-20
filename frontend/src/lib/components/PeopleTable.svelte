@@ -107,7 +107,7 @@
     padding: 5px 8px;
     border: 1px solid var(--border);
     border-radius: 5px;
-    background: var(--input-bg);
+    background-color: var(--input-bg);
     color: var(--text);
   }
   .table-wrap {
