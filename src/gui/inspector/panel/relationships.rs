@@ -13,7 +13,7 @@ use super::super::InspectorAction;
 use super::super::RelationKind;
 use super::super::connections::{Connections, Relative};
 
-use super::card;
+use super::{card, header_row};
 
 pub(super) fn relationships_card(
     ui: &mut Ui,
@@ -63,35 +63,29 @@ fn section_heading(
     title: &str,
     kind: Option<RelationKind>,
 ) -> Option<InspectorAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(title).weak());
-        ui.with_layout(
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| match kind {
-                Some(RelationKind::Parent) => {
-                    if ui.small_button(tr("inspector.add_mother")).clicked() {
-                        action = Some(InspectorAction::AddParentAs(ParentRole::Mother));
-                    }
-                    if ui.small_button(tr("inspector.add_father")).clicked() {
-                        action = Some(InspectorAction::AddParentAs(ParentRole::Father));
-                    }
+    header_row(ui, RichText::new(title).weak(), |ui| {
+        let mut action = None;
+        match kind {
+            Some(RelationKind::Parent) => {
+                if ui.small_button(tr("inspector.add_mother")).clicked() {
+                    action = Some(InspectorAction::AddParentAs(ParentRole::Mother));
                 }
-                Some(RelationKind::Spouse) => {
-                    if ui.small_button(tr("inspector.add_spouse")).clicked() {
-                        action = Some(InspectorAction::AddSpouse);
-                    }
+                if ui.small_button(tr("inspector.add_father")).clicked() {
+                    action = Some(InspectorAction::AddParentAs(ParentRole::Father));
                 }
-                Some(RelationKind::Child)
-                    if ui.small_button(tr("inspector.add_child")).clicked() =>
-                {
-                    action = Some(InspectorAction::AddChild);
+            }
+            Some(RelationKind::Spouse) => {
+                if ui.small_button(tr("inspector.add_spouse")).clicked() {
+                    action = Some(InspectorAction::AddSpouse);
                 }
-                _ => {}
-            },
-        );
-    });
-    action
+            }
+            Some(RelationKind::Child) if ui.small_button(tr("inspector.add_child")).clicked() => {
+                action = Some(InspectorAction::AddChild);
+            }
+            _ => {}
+        }
+        action
+    })
 }
 
 pub(super) fn relative_row(

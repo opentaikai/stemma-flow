@@ -42,7 +42,17 @@ fn error_row(ui: &mut Ui, error: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = FIELD_GAP;
         ui.add_space(LABEL_WIDTH);
-        ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, ui.spacing().interact_size.y),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(error).color(ui.visuals().error_fg_color))
+                        .wrap(),
+                );
+            },
+        );
     });
 }
 
@@ -77,9 +87,12 @@ pub fn name_editors(ui: &mut Ui, form: &mut InspectorForm) {
         );
     });
     field_row(ui, tr("inspector.gender"), |ui, _width| {
-        ui.selectable_value(&mut form.gender, "M".to_string(), tr("inspector.male"));
-        ui.selectable_value(&mut form.gender, "F".to_string(), tr("inspector.female"));
-        ui.selectable_value(&mut form.gender, "U".to_string(), tr("inspector.unknown"));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.selectable_value(&mut form.gender, "M".to_string(), tr("inspector.male"));
+            ui.selectable_value(&mut form.gender, "F".to_string(), tr("inspector.female"));
+            ui.selectable_value(&mut form.gender, "U".to_string(), tr("inspector.unknown"));
+        });
     });
 }
 
@@ -154,27 +167,6 @@ pub(super) fn profile_card(
     card_frame(ui, |ui| {
         let name = person_label(person, ctx.surname_first);
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.heading(name);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(gender_word(person.gender.as_str())).weak());
-                    if let Some(lifespan) = lifespan_summary(form) {
-                        ui.label(RichText::new("·").weak());
-                        ui.label(RichText::new(lifespan).weak());
-                    }
-                    if ctx.is_root {
-                        ui.label(RichText::new(tr("root.badge")).strong());
-                    } else if let Some(relationship) = ctx.root_relationship {
-                        ui.label(
-                            RichText::new(crate::i18n::tr_args(
-                                "root.relationship",
-                                &[("relationship", relationship.to_string())],
-                            ))
-                            .weak(),
-                        );
-                    }
-                });
-            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !ctx.editor_mode
                     && ui
@@ -215,6 +207,28 @@ pub(super) fn profile_card(
                 {
                     action = Some(InspectorAction::ToggleBookmark);
                 }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&name).heading()).truncate())
+                        .on_hover_text(&name);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(gender_word(person.gender.as_str())).weak());
+                        if let Some(lifespan) = lifespan_summary(form) {
+                            ui.label(RichText::new("·").weak());
+                            ui.label(RichText::new(lifespan).weak());
+                        }
+                        if ctx.is_root {
+                            ui.label(RichText::new(tr("root.badge")).strong());
+                        } else if let Some(relationship) = ctx.root_relationship {
+                            ui.label(
+                                RichText::new(crate::i18n::tr_args(
+                                    "root.relationship",
+                                    &[("relationship", relationship.to_string())],
+                                ))
+                                .weak(),
+                            );
+                        }
+                    });
+                });
             });
         });
         ui.separator();

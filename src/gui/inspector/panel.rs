@@ -89,9 +89,11 @@ pub fn show(
         ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 5.0
     };
     let body_height = (ui.available_height() - footer_height).max(120.0);
+    let body_width = ui.available_width();
     egui::ScrollArea::vertical()
         .id_salt("person_inspector_body")
-        .auto_shrink([false, false])
+        .auto_shrink([true, false])
+        .max_width(body_width)
         .max_height(body_height)
         .show(ui, |ui| {
             action = action.take().or(profile_card(ui, person, form, ctx));
@@ -145,16 +147,34 @@ pub fn show(
 }
 
 pub(super) fn card_frame(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-    egui::Frame::new()
+    let frame = egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
         .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(16, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            body(ui);
-        });
+        .inner_margin(egui::Margin::symmetric(16, 12));
+    let inner_width = (ui.available_width() - frame.total_margin().sum().x).max(0.0);
+    frame.show(ui, |ui| {
+        ui.set_width(inner_width);
+        body(ui);
+    });
     ui.add_space(4.0);
+}
+
+pub(super) fn header_row(
+    ui: &mut Ui,
+    title: RichText,
+    header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
+) -> Option<InspectorAction> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            action = header(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(title).truncate());
+            });
+        });
+    });
+    action
 }
 
 fn card_header_row(
@@ -162,14 +182,7 @@ fn card_header_row(
     title: &str,
     header: impl FnOnce(&mut Ui) -> Option<InspectorAction>,
 ) -> Option<InspectorAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(title).strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            action = header(ui);
-        });
-    });
-    action
+    header_row(ui, RichText::new(title).strong(), header)
 }
 
 pub(super) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
