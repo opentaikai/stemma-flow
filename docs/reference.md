@@ -1128,24 +1128,28 @@ views, wrapping onto another row when the window or font size is too narrow
   reuse an existing citation of the source; shared citations show how many
   facts use them, detach from one fact or delete everywhere after a
   confirmation, and edits reach every use. A
-  **Relationships** card listing parents, siblings, spouses and
-  children —
-  rows select that relative on the graph and re-centre the view, spouse
-  rows carry the marriage date and place when a `MARRIAGE` event exists —
-  with role-specific **+ Add father…**, **+ Add mother…**,
-  **+ Add spouse…** and **+ Add child…** slots whose pop-up can
-  **search and link an existing person** (filtered by role; duplicates,
-  self links and cycles are rejected) or create a new one in one step.
-  Parent slots preselect Father/Mother and the matching gender, and remain
-  available after a relative exists. A **Families** card lists
-  every family the person belongs to, an **Associations** card lists
-  directed links with relationship labels and opens a dialog to search
-  people and add, edit or delete them, **Vital Facts** and **Other Facts**
-  expose their event notes and media, a **Media** card opens the attachment
-  dialog and a **Tasks** card opens the task linker; the **Notes** card
-  previews the person's notes and opens the shared dialog for adding,
-  editing and deleting them. Profile and vital fields still commit together
-  on save; notes save independently.
+  **Relationships** card lists parents, siblings, spouses and children in
+  left-aligned rows. Add buttons sit inline at the right of each section
+  heading; child rows keep the compact relationship dropdown on the same
+  line as the name; spouse rows carry the marriage date/place,
+  **Witnesses** and a **Notes…** action for family notes. Clicking a row
+  selects that relative on the graph and re-centres the view. The
+  role-specific **+ Add father…**, **+ Add mother…**, **+ Add spouse…**
+  and **+ Add child…** pop-ups can **search and link an existing person**
+  (filtered by role; duplicates, self links and cycles are rejected) or
+  create a new one in one step. Parent slots preselect Father/Mother and
+  the matching gender, and remain available after a relative exists.
+  Remaining family-of-origin or single-parent families appear in a
+  **Families** card only when they are not already represented by a
+  spouse row. Card actions such as **+ Add Association**, **LDS
+  ordinances…**, **Manage media…**, **Manage groups**, **Manage labels**
+  and **Edit notes…** sit at the right edge of their card headings.
+  **Associations** and **Other Facts** collapse their empty state to a
+  single muted line, **Privacy** checkboxes use crisp bordered controls
+  with a clear checked state, and when no sources exist the Citations
+  card offers an **Open Sources** button. The **Notes** card previews
+  notes in a bordered monospace box. Profile and vital fields still commit
+  together on save; notes save independently.
 
 `src/gui` builds it from straight SQLite data each time an import or person
 mutation finishes; the three largest areas — `gui::layout`, `gui::window`
