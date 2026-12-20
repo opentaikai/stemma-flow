@@ -7,7 +7,7 @@
     "beforeDevCommand": {
       "script": "npm run dev",
       "cwd": "../frontend",
-      "wait": true
+      "wait": false
     },
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": {
