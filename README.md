@@ -19,6 +19,37 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
   <img src="docs/assets/overview.png" alt="Stemma Flow graph view with the person inspector open" width="800">
 </p>
 
+## Tauri + Svelte experiment
+
+This branch also contains an experimental Tauri 2 desktop shell with a
+Vite + Svelte + TypeScript frontend under `frontend/` and `src-tauri/`.
+The existing egui application remains the default binary and the
+experimental shell only covers a vertical slice: welcome/recent trees,
+open/create/close, graph and people views, basic person editing, settings,
+language switching, and GEDCOM import progress.
+
+The frontend can be checked and built independently:
+
+```bash
+cd frontend
+npm install
+npm run check
+npm run test
+npm run build
+```
+
+Running the Tauri shell requires the Tauri 2 Linux system dependencies
+(for example `libwebkit2gtk-4.1-dev`, `libsoup-3.0-dev`, `libgtk-3-dev`
+and `libjavascriptcoregtk-4.1-dev`). Then from the repository root:
+
+```bash
+./frontend/node_modules/.bin/tauri dev
+```
+
+The shared Rust backend is exposed through `stemma_flow::bridge` and the
+Tauri commands in `src-tauri/src/lib.rs`. Native Tauri packaging is not
+enabled for the experiment yet.
+
 ## Features
 
 - **Single-file trees:** one SQLite database per tree, with transactional

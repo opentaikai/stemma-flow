@@ -49,6 +49,7 @@ Priority:
 | First-or-last-name requirement on manual saves | done | P0 | Drafts may exist until named |
 | Theme and font scaling settings | done | P2 | Persisted config |
 | Localized interface | partial | P2 | English/German shipped; Spanish/French/Italian/Russian/Simplified Chinese shipped as machine translations pending native review; report jobs use the UI language; generated report labels still pending |
+| Tauri + Svelte UI experiment | partial | P2 | Experimental `frontend/` and `src-tauri/` vertical slice behind `stemma_flow::bridge`; egui remains the default UI |
 | Background import and export jobs | done | P1 | UI stays responsive |
 | Sources and citations | partial | P0 | Source and citation editors, reusable citations, global Citations view and source merge |
 | Facts and events | partial | P0 | Read-only facts with witness editing; generic editor pending |
@@ -246,6 +247,7 @@ long research sessions.
 | Full BiDi and RTL text layout/editing | deferred | P2 | Upstream egui limitation; glyph coverage is in place |
 | WebTag and URL links on records | deferred | P2 | External references |
 | Rich-text notes and live spell check | deferred | P2 | After notes are first-class |
+| Tauri + Svelte experiment | partial | P2 | Vite + Svelte + TypeScript shell with welcome/open tree, graph and people views, basic inspector edit, config/language switching and GEDCOM import progress; full parity and Tauri packaging pending |
 
 ### Large-tree baseline
 
