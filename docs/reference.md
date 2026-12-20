@@ -1100,14 +1100,18 @@ views, wrapping onto another row when the window or font size is too narrow
 - **Person Inspector** — a right-side panel shown whenever a person is
   selected, with a pinned **×** button that closes it by clearing the
   selection. **Open full editor…** pins a modeless editor without replacing
-  the quick inspector. It is laid out as framed cards in a scrolling body with the
-  accent **Save Changes** footer pinned below, enabled only once a first
-  or last name is present: a **Header** card with the
-  person's name and gender, **Profile** (prefix, given name, middle name,
-  surname, suffix, nickname, gender), a **Names** card for typed alternate
-  names (including Married) and **Vital Facts** (birth/death dates *and places*)
-  editors — the date fields accept GEDCOM or ISO input, and an invalid
-  date shows an inline message and disables saving — an **Other Facts**
+  the quick inspector. It is laid out as full-width framed cards in a
+  scrolling body with the accent **Save Changes** footer pinned below,
+  enabled only once a first or last name is present. The top card combines
+  the full-width header bar — full name, gender, lifespan summary,
+  bookmark and root actions, and the close button — with the profile
+  editors (prefix, given name, middle name, surname, suffix, nickname,
+  gender). Profile, Vital Facts and alternate-name labels share a fixed
+  label column and aligned input column; the **Names** card edits typed
+  alternate names (including Married) and **Vital Facts** edits
+  birth/death dates *and places* — the date fields accept GEDCOM or ISO
+  input, and an invalid date shows an inline message and disables saving —
+  followed by an **Other Facts**
   card listing imported non-vital facts with their labels, dates, places,
   values and derived age when the birth date is usable; facts the person
   witnessed also appear with their role and principal, and **Add/Edit
@@ -1177,9 +1181,10 @@ each module's `mod.rs`:
   execute.
 - `gui::tabs` renders the tab row, `gui::watchlist` owns the grid's
   filter/sort state and emits selection/add/delete events, and
-  `gui::inspector` draws the side panel as framed, titled cards (header,
-  profile, vitals, relationships, notes) around the profile editors
-  shared with the relation pop-up, and the relationship lists with
+  `gui::inspector` draws the side panel as full-width framed cards
+  (merged header/profile, vitals, relationships, notes) around the
+  profile editors shared with the relation pop-up, and the relationship
+  lists with
   click-to-focus navigation (`InspectorAction::Focus` re-selects the
   person, switches to the graph tab and centres the viewport on the
   node).

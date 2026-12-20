@@ -43,7 +43,7 @@ Priority:
 | Optional save auditing and change history | done | P2 | Per-tree audit mode, draft snapshots with conflict checks, JSON diffs, filtered HTML/CSV/PDF report; share bundles opt in |
 | Graph view with fit, pan, zoom and selection | done | P0 | Per-rank layered layout and long-edge routing |
 | Watch list with filter and sort | done | P0 | Virtualized table |
-| Person inspector: profile, dates, places, notes | done | P0 | Card layout, sticky save |
+| Person inspector: profile, dates, places, notes | done | P0 | Full-width cards, merged header/profile with lifespan, fixed label grid, sticky save |
 | Add or link existing parent, spouse or child | done | P0 | Search picker, duplicate/self/cycle checks |
 | Date validation and canonical GEDCOM dates | done | P0 | GEDCOM, ISO and calendar-escape input |
 | First-or-last-name requirement on manual saves | done | P0 | Drafts may exist until named |
