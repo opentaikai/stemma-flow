@@ -191,8 +191,9 @@
 
 <style>
   .inspector {
-    width: 360px;
-    min-width: 320px;
+    width: 480px;
+    min-width: 420px;
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
     border-left: 1px solid var(--border);
@@ -219,6 +220,9 @@
     display: flex;
     gap: 4px;
     align-items: flex-start;
+  }
+  .header-actions button {
+    white-space: nowrap;
   }
   .badges {
     display: flex;
@@ -254,7 +258,7 @@
   }
   label {
     display: grid;
-    grid-template-columns: 110px 1fr;
+    grid-template-columns: 130px 1fr;
     align-items: center;
     gap: 8px;
     font-size: 0.9rem;
