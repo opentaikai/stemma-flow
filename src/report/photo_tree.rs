@@ -572,6 +572,8 @@ mod tests {
                 nodes: vec![crate::gui::layout::NodeGeom {
                     person_id: "p1".to_string(),
                     display_name: "Ada".to_string(),
+                    lifespan: None,
+                    branch_toggle: None,
                     bounds: Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(140.0, 56.0)),
                 }],
                 unions: vec![crate::gui::layout::UnionGeom {

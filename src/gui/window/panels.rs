@@ -3,7 +3,7 @@
 use crate::app::{JobOutcome, RunningJob, StatusMessage, UiStatus};
 use crate::db::maintenance::MaintenanceKind;
 use crate::gui::welcome::WelcomeAction;
-use crate::gui::{icons, tabs, welcome};
+use crate::gui::{icons, view_mode, welcome};
 use crate::i18n::{tr, tr_args, trn_args};
 use crate::model::print_profile::ReportKind;
 use eframe::Frame;
@@ -326,12 +326,6 @@ impl TreeWindow {
                         .open_url(egui::OpenUrl::same_tab(crate::gui::about::ISSUES_URL));
                 }
             });
-            if let Some(path) = self.app.active_db() {
-                let label = tr_args("menu.active_tree", &[("name", welcome::display_name(path))]);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(label).weak());
-                });
-            }
         });
         let rect = ui.max_rect();
         ui.painter().hline(
@@ -342,7 +336,7 @@ impl TreeWindow {
     }
 
     pub(super) fn workspace_toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             let can_back = self.session.history.can_back();
             let back_tint = if can_back {
                 ui.visuals().text_color()
@@ -410,7 +404,14 @@ impl TreeWindow {
                 self.toggle_selected_bookmark();
             }
             ui.separator();
-            tabs::buttons(ui, &mut self.tab);
+            let mut view = self.view;
+            if view_mode::show_buttons(ui, &mut view) {
+                self.view = view;
+            }
+            ui.separator();
+            if view_mode::right_cluster(ui) {
+                self.command_palette.open();
+            }
         });
     }
 
@@ -436,72 +437,80 @@ impl TreeWindow {
 
     pub(super) fn status_bar(&mut self, ui: &mut Ui) {
         let status = self.app.status().clone();
-        ui.horizontal(|ui| match status {
-            UiStatus::Idle => {
-                ui.label(tr("status.ready"));
-            }
-            UiStatus::Running(job) => {
-                ui.spinner();
-                ui.label(running_text(job));
-                match job {
-                    RunningJob::Importing => {
-                        if let Some(records) = self.app.import_progress() {
-                            ui.label(
-                                RichText::new(tr_args(
-                                    "running.import_progress",
-                                    &[("records", records.to_string())],
-                                ))
-                                .weak()
-                                .small(),
-                            );
-                        }
-                        if ui.button(tr("common.cancel")).clicked() {
-                            self.app.cancel_import();
-                        }
-                    }
-                    RunningJob::Exporting => {
-                        if let Some((done, total)) = self.app.export_progress() {
-                            ui.label(
-                                RichText::new(tr_args(
-                                    "running.export_progress",
-                                    &[("done", done.to_string()), ("total", total.to_string())],
-                                ))
-                                .weak()
-                                .small(),
-                            );
-                            if total > 0 {
-                                ui.add(
-                                    egui::ProgressBar::new(done as f32 / total as f32)
-                                        .desired_width(160.0),
+        ui.horizontal(|ui| {
+            match status {
+                UiStatus::Idle => {
+                    ui.label(tr("status.ready"));
+                }
+                UiStatus::Running(job) => {
+                    ui.spinner();
+                    ui.label(running_text(job));
+                    match job {
+                        RunningJob::Importing => {
+                            if let Some(records) = self.app.import_progress() {
+                                ui.label(
+                                    RichText::new(tr_args(
+                                        "running.import_progress",
+                                        &[("records", records.to_string())],
+                                    ))
+                                    .weak()
+                                    .small(),
                                 );
                             }
+                            if ui.button(tr("common.cancel")).clicked() {
+                                self.app.cancel_import();
+                            }
                         }
-                        if ui.button(tr("common.cancel")).clicked() {
-                            self.app.cancel_export();
+                        RunningJob::Exporting => {
+                            if let Some((done, total)) = self.app.export_progress() {
+                                ui.label(
+                                    RichText::new(tr_args(
+                                        "running.export_progress",
+                                        &[("done", done.to_string()), ("total", total.to_string())],
+                                    ))
+                                    .weak()
+                                    .small(),
+                                );
+                                if total > 0 {
+                                    ui.add(
+                                        egui::ProgressBar::new(done as f32 / total as f32)
+                                            .desired_width(160.0),
+                                    );
+                                }
+                            }
+                            if ui.button(tr("common.cancel")).clicked() {
+                                self.app.cancel_export();
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
+                }
+                UiStatus::Success(message) => {
+                    ui.colored_label(
+                        Color32::from_rgb(34, 197, 94),
+                        status_message_text(&message),
+                    );
+                }
+                UiStatus::Job(outcome) => {
+                    let color = if outcome.is_error() {
+                        Color32::from_rgb(239, 68, 68)
+                    } else {
+                        Color32::from_rgb(34, 197, 94)
+                    };
+                    ui.colored_label(color, job_outcome_text(&outcome));
+                }
+                UiStatus::Cancelled => {
+                    ui.colored_label(Color32::from_gray(150), tr("status.cancelled"));
+                }
+                UiStatus::Error(message) => {
+                    ui.colored_label(Color32::from_rgb(239, 68, 68), message);
                 }
             }
-            UiStatus::Success(message) => {
-                ui.colored_label(
-                    Color32::from_rgb(34, 197, 94),
-                    status_message_text(&message),
-                );
-            }
-            UiStatus::Job(outcome) => {
-                let color = if outcome.is_error() {
-                    Color32::from_rgb(239, 68, 68)
-                } else {
-                    Color32::from_rgb(34, 197, 94)
-                };
-                ui.colored_label(color, job_outcome_text(&outcome));
-            }
-            UiStatus::Cancelled => {
-                ui.colored_label(Color32::from_gray(150), tr("status.cancelled"));
-            }
-            UiStatus::Error(message) => {
-                ui.colored_label(Color32::from_rgb(239, 68, 68), message);
+            if let Some(path) = self.app.active_db() {
+                let label = tr_args("menu.active_tree", &[("name", welcome::display_name(path))]);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(label).weak());
+                });
             }
         });
     }
@@ -716,6 +725,37 @@ fn job_outcome_text(outcome: &JobOutcome) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_toolbar_fits_a_narrow_window_on_one_row() {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let mut window = super::TreeWindow::new(crate::app::StemmaApp::new(), None);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 700.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut used_right = 0.0;
+        let mut used_height = 0.0;
+        let mut output = ctx.run_ui(input, |ui| {
+            window.workspace_toolbar(ui);
+            let rect = ui.min_rect();
+            used_right = rect.right();
+            used_height = rect.height();
+        });
+        output.textures_delta.clear();
+        assert!(
+            used_right <= 900.5,
+            "toolbar must fit 900px without overflowing: {used_right}"
+        );
+        assert!(
+            used_height <= 48.0,
+            "toolbar must stay on one row: {used_height}"
+        );
+    }
 
     #[test]
     fn toolbar_icons_render_headless() {

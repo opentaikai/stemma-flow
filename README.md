@@ -29,8 +29,17 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
   report progress and can be cancelled, and export streams directly to disk.
 - **Multiple parentage:** birth, adoptive, foster, step and sealing child
   links, editable in the inspector and round-tripped through GEDCOM `PEDI`.
-- **Graph-first editing:** pan and zoom the canvas, switch between All,
-  Pedigree, Family and Descendants views, and double-click a person to edit.
+- **Graph-first editing:** pan and zoom the canvas, use the focal neighborhood
+  view (three generations by default with expandable branches) or switch to
+  All, Pedigree, Family and Descendants views, and double-click a person to
+  edit. The configured tree root is highlighted on the graph, cards show
+  lifespan years, adapt detail to zoom, and keep full names in hover
+  tooltips. A floating HUD provides zoom, fit, root-centering and
+  focus-depth controls.
+- **Organised workspace:** primary Graph, People, Map and Media tabs keep
+  reference views one click away in a grouped **More** drawer (Relationships,
+  Context, Evidence and Schema) while the graph stays mounted. `Ctrl/Cmd+K`
+  opens a command palette for jumping to any view.
 - **Evidence and research:** sources, reusable citations and a global
   Citations view with inline editing; facts and events with witnesses;
   inspector note previews and a global Notes view, tasks, groups, labels and
@@ -282,6 +291,7 @@ portal.
 
 | Shortcut | Action |
 |---|---|
+| `Ctrl/Cmd + K` | Open the command palette |
 | `Ctrl/Cmd + Shift + F` | Find Everywhere |
 | `Ctrl/Cmd + Shift + D` | Bookmark or unbookmark the selected person |
 | `Alt/Option + Left` | Navigate back |
@@ -295,6 +305,8 @@ On the graph:
 | Drag the background or middle-drag | Pan |
 | Click a person | Select |
 | Double-click a person | Open the full editor |
+| Click a `+`/`−` card control | Expand or collapse a branch |
+| HUD buttons | Zoom in/out, fit to screen, center on root, change focus depth |
 | Click empty space | Clear the selection |
 
 ## Where your data lives

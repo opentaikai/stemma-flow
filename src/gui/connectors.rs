@@ -5,6 +5,7 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke};
 use super::canvas::ViewportState;
 use super::layout::{NodeGeom, RANK_PITCH, TreeScene};
 
+#[cfg(test)]
 const LINE_COLOR: Color32 = Color32::from_gray(140);
 /// Small clearance used when a long edge has to detour around a node row.
 const ROUTE_GAP: f32 = 8.0;
@@ -444,8 +445,9 @@ pub fn paint_connectors(
     cache: &ConnectorCache,
     viewport: &ViewportState,
     viewport_rect: Rect,
+    line_color: Color32,
 ) {
-    let stroke = Stroke::new((BASE_WIDTH * viewport.zoom).max(MIN_WIDTH), LINE_COLOR);
+    let stroke = Stroke::new((BASE_WIDTH * viewport.zoom).max(MIN_WIDTH), line_color);
     for cached in &cache.segments {
         if !viewport.is_visible(cached.bounds, viewport_rect) {
             continue;
@@ -618,6 +620,7 @@ mod tests {
                 &ConnectorCache::new(&scene),
                 &viewport,
                 viewport_rect,
+                LINE_COLOR,
             );
         });
         assert!(!output.shapes.is_empty(), "connectors are painted");
@@ -631,6 +634,7 @@ mod tests {
                 &ConnectorCache::new(&scene),
                 &panned,
                 viewport_rect,
+                LINE_COLOR,
             );
         });
         culled.textures_delta.clear();
@@ -660,7 +664,7 @@ mod tests {
         let viewport = ViewportState::default();
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
         let mut painted = ctx.run_ui(RawInput::default(), |ui| {
-            paint_connectors(ui.painter(), &cache, &viewport, rect);
+            paint_connectors(ui.painter(), &cache, &viewport, rect, LINE_COLOR);
         });
         assert!(!painted.shapes.is_empty());
         painted.textures_delta.clear();
@@ -670,7 +674,7 @@ mod tests {
             ..viewport
         };
         let mut culled = ctx.run_ui(RawInput::default(), |ui| {
-            paint_connectors(ui.painter(), &cache, &panned, rect);
+            paint_connectors(ui.painter(), &cache, &panned, rect, LINE_COLOR);
         });
         culled.textures_delta.clear();
         assert!(culled.shapes.is_empty(), "cached segments are culled");

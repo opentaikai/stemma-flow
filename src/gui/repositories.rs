@@ -10,6 +10,7 @@ use crate::db::repositories::{
     RepositoryDraft, RepositoryLinkDraft, RepositoryRecord, RepositorySummary,
 };
 use crate::db::sources::SourceSummary;
+use crate::gui::drawer;
 use crate::i18n::{tr, tr_args, trn};
 
 const REPOSITORY_TYPES: &[&str] = &[
@@ -96,7 +97,7 @@ pub fn draft_from_record(record: &RepositoryRecord) -> RepositoryDraft {
 /// Draws the repositories tab and returns the action the window should apply.
 pub fn show(ui: &mut Ui, state: &mut RepositoriesState) -> Option<RepositoriesEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(
             egui::TextEdit::singleline(&mut state.filter).hint_text(tr("repositories.filter_hint")),
@@ -142,123 +143,126 @@ pub fn show(ui: &mut Ui, state: &mut RepositoriesState) -> Option<RepositoriesEv
             return;
         }
         let mut sort_clicked = None;
-        TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .column(Column::auto().at_least(160.0))
-            .column(Column::auto().at_least(100.0))
-            .column(Column::remainder().at_least(160.0))
-            .column(Column::auto().at_least(70.0))
-            .column(Column::auto().at_least(120.0))
-            .header(22.0, |mut header| {
-                for column in [
-                    SortColumn::Name,
-                    SortColumn::Type,
-                    SortColumn::Address,
-                    SortColumn::Sources,
-                ] {
+        drawer::scrollable_table(ui, "repositories_table", 740.0, |ui| {
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .column(Column::auto().at_least(160.0))
+                .column(Column::auto().at_least(100.0))
+                .column(Column::remainder().at_least(160.0))
+                .column(Column::auto().at_least(70.0))
+                .column(Column::auto().at_least(120.0))
+                .header(22.0, |mut header| {
+                    for column in [
+                        SortColumn::Name,
+                        SortColumn::Type,
+                        SortColumn::Address,
+                        SortColumn::Sources,
+                    ] {
+                        header.col(|ui| {
+                            let arrow = match state.sort {
+                                Some((active, true)) if active == column => {
+                                    crate::gui::symbols::SORT_ASC
+                                }
+                                Some((active, false)) if active == column => {
+                                    crate::gui::symbols::SORT_DESC
+                                }
+                                _ => "",
+                            };
+                            let strong = state.sort.map(|(active, _)| active) == Some(column);
+                            let text = format!("{}{arrow}", tr(column.label()));
+                            let label = egui::Label::new(if strong {
+                                RichText::new(text).strong()
+                            } else {
+                                RichText::new(text)
+                            })
+                            .sense(Sense::click());
+                            if ui.add(label).clicked() {
+                                sort_clicked = Some(column);
+                            }
+                        });
+                    }
                     header.col(|ui| {
-                        let arrow = match state.sort {
-                            Some((active, true)) if active == column => {
-                                crate::gui::symbols::SORT_ASC
-                            }
-                            Some((active, false)) if active == column => {
-                                crate::gui::symbols::SORT_DESC
-                            }
-                            _ => "",
+                        ui.label(RichText::new(tr("common.actions")).strong());
+                    });
+                })
+                .body(|body| {
+                    body.rows(24.0, visible.len(), |mut row| {
+                        let Some(&index) = visible.get(row.index()) else {
+                            return;
                         };
-                        let strong = state.sort.map(|(active, _)| active) == Some(column);
-                        let text = format!("{}{arrow}", tr(column.label()));
-                        let label = egui::Label::new(if strong {
-                            RichText::new(text).strong()
-                        } else {
-                            RichText::new(text)
-                        })
-                        .sense(Sense::click());
-                        if ui.add(label).clicked() {
-                            sort_clicked = Some(column);
-                        }
-                    });
-                }
-                header.col(|ui| {
-                    ui.label(RichText::new(tr("common.actions")).strong());
-                });
-            })
-            .body(|body| {
-                body.rows(24.0, visible.len(), |mut row| {
-                    let Some(&index) = visible.get(row.index()) else {
-                        return;
-                    };
-                    let Some(repository) = state.repositories.get(index) else {
-                        return;
-                    };
-                    let selected = state.selected.as_deref() == Some(repository.id.as_str());
-                    row.set_selected(selected);
-                    row.col(|ui| {
-                        selectable_cell(ui, &repository.name, &repository.id, &mut event);
-                    });
-                    row.col(|ui| {
-                        selectable_cell(
-                            ui,
-                            repository.repository_type.as_deref().unwrap_or_default(),
-                            &repository.id,
-                            &mut event,
-                        );
-                    });
-                    row.col(|ui| {
-                        let address = repository.address.as_deref().unwrap_or_default();
-                        let first = address.lines().next().unwrap_or_default();
-                        let response =
-                            ui.add(egui::Label::new(first).sense(Sense::click()).truncate());
-                        let clicked = response.clicked();
-                        if !address.is_empty() {
-                            response.on_hover_text(address);
-                        }
-                        if clicked {
-                            event = Some(RepositoriesEvent::Select(repository.id.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        if ui
-                            .add(
-                                egui::Label::new(repository.source_count.to_string())
-                                    .sense(Sense::click()),
-                            )
-                            .clicked()
-                        {
-                            event = Some(RepositoriesEvent::Select(repository.id.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        ui.horizontal(|ui| {
-                            if ui.small_button(tr("common.edit")).clicked() {
+                        let Some(repository) = state.repositories.get(index) else {
+                            return;
+                        };
+                        let selected = state.selected.as_deref() == Some(repository.id.as_str());
+                        row.set_selected(selected);
+                        row.col(|ui| {
+                            selectable_cell(ui, &repository.name, &repository.id, &mut event);
+                        });
+                        row.col(|ui| {
+                            selectable_cell(
+                                ui,
+                                repository.repository_type.as_deref().unwrap_or_default(),
+                                &repository.id,
+                                &mut event,
+                            );
+                        });
+                        row.col(|ui| {
+                            let address = repository.address.as_deref().unwrap_or_default();
+                            let first = address.lines().next().unwrap_or_default();
+                            let response =
+                                ui.add(egui::Label::new(first).sense(Sense::click()).truncate());
+                            let clicked = response.clicked();
+                            if !address.is_empty() {
+                                response.on_hover_text(address);
+                            }
+                            if clicked {
                                 event = Some(RepositoriesEvent::Select(repository.id.clone()));
                             }
-                            ui.menu_button(tr("common.delete"), |ui| {
-                                ui.label(tr_args(
-                                    "repositories.delete_confirm",
-                                    &[("name", repository.name.clone())],
-                                ));
-                                ui.label(
-                                    RichText::new(trn(
-                                        "repositories.source_links_removed",
-                                        repository.source_count,
-                                    ))
-                                    .weak()
-                                    .small(),
-                                );
-                                if ui.button(tr("common.confirm")).clicked() {
-                                    event = Some(RepositoriesEvent::Delete(repository.id.clone()));
-                                    ui.close();
+                        });
+                        row.col(|ui| {
+                            if ui
+                                .add(
+                                    egui::Label::new(repository.source_count.to_string())
+                                        .sense(Sense::click()),
+                                )
+                                .clicked()
+                            {
+                                event = Some(RepositoriesEvent::Select(repository.id.clone()));
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.horizontal(|ui| {
+                                if ui.small_button(tr("common.edit")).clicked() {
+                                    event = Some(RepositoriesEvent::Select(repository.id.clone()));
                                 }
-                                if ui.button(tr("common.cancel")).clicked() {
-                                    ui.close();
-                                }
+                                ui.menu_button(tr("common.delete"), |ui| {
+                                    ui.label(tr_args(
+                                        "repositories.delete_confirm",
+                                        &[("name", repository.name.clone())],
+                                    ));
+                                    ui.label(
+                                        RichText::new(trn(
+                                            "repositories.source_links_removed",
+                                            repository.source_count,
+                                        ))
+                                        .weak()
+                                        .small(),
+                                    );
+                                    if ui.button(tr("common.confirm")).clicked() {
+                                        event =
+                                            Some(RepositoriesEvent::Delete(repository.id.clone()));
+                                        ui.close();
+                                    }
+                                    if ui.button(tr("common.cancel")).clicked() {
+                                        ui.close();
+                                    }
+                                });
                             });
                         });
                     });
                 });
-            });
+        });
         if let Some(column) = sort_clicked {
             toggle_sort(state, column);
         }

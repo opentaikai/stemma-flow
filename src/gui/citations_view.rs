@@ -11,6 +11,7 @@ use crate::gui::citations::{
     source_combo,
 };
 use crate::gui::date_picker::date_edit;
+use crate::gui::drawer;
 use crate::i18n::{tr, tr_args};
 use crate::model::quality::{Certainty, EvidenceQuality, InformationQuality, SourceQuality};
 use crate::model::timeline::date_sort_key;
@@ -195,7 +196,7 @@ fn quality_summary(row: &CitationListRow) -> String {
 /// Draws the Citations tab.
 pub fn show(ui: &mut Ui, state: &mut CitationsViewState) -> Option<CitationsViewEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(
             egui::TextEdit::singleline(&mut state.filter)
@@ -293,85 +294,88 @@ pub fn show(ui: &mut Ui, state: &mut CitationsViewState) -> Option<CitationsView
     ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
         let widths = column_widths(ui.available_width());
         let mut sort_clicked = None;
-        TableBuilder::new(ui)
-            .striped(true)
-            .column(Column::initial(widths.source).clip(true))
-            .column(Column::initial(widths.owner).clip(true))
-            .column(Column::initial(widths.page).clip(true))
-            .column(Column::initial(widths.date).clip(true))
-            .column(Column::remainder().clip(true))
-            .header(22.0, |mut header| {
-                for column in [
-                    CitationSort::Source,
-                    CitationSort::Owner,
-                    CitationSort::Page,
-                    CitationSort::Date,
-                    CitationSort::Quality,
-                ] {
-                    header.col(|ui| {
-                        let strong = state.sort.map(|(active, _)| active) == Some(column);
-                        let text = tr(column.label());
-                        let label = egui::Label::new(if strong {
-                            RichText::new(text).strong()
-                        } else {
-                            RichText::new(text)
-                        })
-                        .sense(Sense::click());
-                        if ui.add(label).clicked() {
-                            sort_clicked = Some(column);
-                        }
-                    });
-                }
-            })
-            .body(|body| {
-                body.rows(ROW_HEIGHT, visible.len(), |mut row| {
-                    let Some(&index) = visible.get(row.index()) else {
-                        return;
-                    };
-                    let Some(record) = state.citations.get(index) else {
-                        return;
-                    };
-                    row.set_selected(selected_id.as_deref() == Some(record.id.as_str()));
-                    row.col(|ui| {
-                        if ui
-                            .link(RichText::new(&record.source_title))
-                            .on_hover_text(&record.source_title)
-                            .clicked()
-                        {
-                            event = Some(CitationsViewEvent::OpenSource(record.source_id.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        owner_cell(ui, record, &mut event);
-                    });
-                    row.col(|ui| {
-                        let page = record.page.as_deref().unwrap_or_default();
-                        if selectable_cell(ui, page, &record.id) {
-                            new_selected = Some(record.id.clone());
-                        }
-                    });
-                    row.col(|ui| {
-                        let date = record.data_date.as_deref().unwrap_or_default();
-                        if selectable_cell(ui, date, &record.id) {
-                            new_selected = Some(record.id.clone());
-                        }
-                    });
-                    row.col(|ui| {
-                        let summary = quality_summary(record);
-                        let response = ui.add(
-                            egui::Label::new(summary.as_str())
-                                .truncate()
-                                .sense(Sense::click()),
-                        );
-                        if response.clicked() {
-                            new_selected = Some(record.id.clone());
-                        }
-                        if summary.chars().count() > 40 {
-                            response.on_hover_text(summary);
-                        }
+        drawer::scrollable_table(ui, "citations_table", 720.0, |ui| {
+            TableBuilder::new(ui)
+                .striped(true)
+                .column(Column::initial(widths.source).clip(true))
+                .column(Column::initial(widths.owner).clip(true))
+                .column(Column::initial(widths.page).clip(true))
+                .column(Column::initial(widths.date).clip(true))
+                .column(Column::remainder().clip(true))
+                .header(22.0, |mut header| {
+                    for column in [
+                        CitationSort::Source,
+                        CitationSort::Owner,
+                        CitationSort::Page,
+                        CitationSort::Date,
+                        CitationSort::Quality,
+                    ] {
+                        header.col(|ui| {
+                            let strong = state.sort.map(|(active, _)| active) == Some(column);
+                            let text = tr(column.label());
+                            let label = egui::Label::new(if strong {
+                                RichText::new(text).strong()
+                            } else {
+                                RichText::new(text)
+                            })
+                            .sense(Sense::click());
+                            if ui.add(label).clicked() {
+                                sort_clicked = Some(column);
+                            }
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(ROW_HEIGHT, visible.len(), |mut row| {
+                        let Some(&index) = visible.get(row.index()) else {
+                            return;
+                        };
+                        let Some(record) = state.citations.get(index) else {
+                            return;
+                        };
+                        row.set_selected(selected_id.as_deref() == Some(record.id.as_str()));
+                        row.col(|ui| {
+                            if ui
+                                .link(RichText::new(&record.source_title))
+                                .on_hover_text(&record.source_title)
+                                .clicked()
+                            {
+                                event =
+                                    Some(CitationsViewEvent::OpenSource(record.source_id.clone()));
+                            }
+                        });
+                        row.col(|ui| {
+                            owner_cell(ui, record, &mut event);
+                        });
+                        row.col(|ui| {
+                            let page = record.page.as_deref().unwrap_or_default();
+                            if selectable_cell(ui, page, &record.id) {
+                                new_selected = Some(record.id.clone());
+                            }
+                        });
+                        row.col(|ui| {
+                            let date = record.data_date.as_deref().unwrap_or_default();
+                            if selectable_cell(ui, date, &record.id) {
+                                new_selected = Some(record.id.clone());
+                            }
+                        });
+                        row.col(|ui| {
+                            let summary = quality_summary(record);
+                            let response = ui.add(
+                                egui::Label::new(summary.as_str())
+                                    .truncate()
+                                    .sense(Sense::click()),
+                            );
+                            if response.clicked() {
+                                new_selected = Some(record.id.clone());
+                            }
+                            if summary.chars().count() > 40 {
+                                response.on_hover_text(summary);
+                            }
+                        });
                     });
                 });
-            });
+        });
         if let Some(column) = sort_clicked {
             toggle_sort(state, column);
         }

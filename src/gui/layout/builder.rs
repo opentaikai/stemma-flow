@@ -209,6 +209,8 @@ impl<'a> LayoutBuilder<'a> {
             nodes.push(NodeGeom {
                 person_id: person.id.clone(),
                 display_name: person_display_name(person, self.surname_first),
+                lifespan: None,
+                branch_toggle: None,
                 bounds: *bounds,
             });
         }

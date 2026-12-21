@@ -4,6 +4,7 @@ use egui::{Color32, RichText, Ui};
 
 use crate::db::Person;
 use crate::db::labels::{LabelDraft, LabelMember, LabelRecord, LabelSummary};
+use crate::gui::drawer;
 use crate::i18n::{tr, tr_args};
 
 /// A label buffered for editing.
@@ -75,7 +76,7 @@ pub fn show(
     surname_first: bool,
 ) -> Option<LabelEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text(tr("labels.filter_hint")));
         if ui
@@ -95,40 +96,10 @@ pub fn show(
         }
     });
     ui.separator();
-    ui.horizontal_top(|ui| {
+    if drawer::stacks_vertically(ui) {
         ui.vertical(|ui| {
-            ui.set_width(300.0);
-            let needle = state.filter.trim().to_lowercase();
-            egui::ScrollArea::vertical()
-                .id_salt("label_list")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if state.labels.is_empty() {
-                        ui.label(RichText::new(tr("labels.empty")).weak().small());
-                    }
-                    for label in &state.labels {
-                        if !needle.is_empty() && !label.name.to_lowercase().contains(&needle) {
-                            continue;
-                        }
-                        let selected = state.selected.as_deref() == Some(label.id.as_str());
-                        let text = tr_args(
-                            "labels.list_item",
-                            &[
-                                ("name", label.name.clone()),
-                                ("count", label.member_count.to_string()),
-                            ],
-                        );
-                        ui.horizontal(|ui| {
-                            crate::gui::symbols::color_swatch(ui, color32(label.color));
-                            if ui.selectable_label(selected, text).clicked() {
-                                event = Some(LabelEvent::Select(label.id.clone()));
-                            }
-                        });
-                    }
-                });
-        });
-        ui.separator();
-        ui.vertical(|ui| {
+            label_list(ui, state, &mut event, true);
+            ui.separator();
             egui::ScrollArea::vertical()
                 .id_salt("label_editor")
                 .auto_shrink([false, false])
@@ -136,8 +107,60 @@ pub fn show(
                     label_editor(ui, state, people, surname_first, &mut event)
                 });
         });
-    });
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| label_list(ui, state, &mut event, false));
+            ui.separator();
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("label_editor")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        label_editor(ui, state, people, surname_first, &mut event)
+                    });
+            });
+        });
+    }
     event
+}
+
+fn label_list(ui: &mut Ui, state: &mut LabelsState, event: &mut Option<LabelEvent>, compact: bool) {
+    if compact {
+        ui.set_width(ui.available_width());
+    } else {
+        ui.set_width(300.0);
+    }
+    let needle = state.filter.trim().to_lowercase();
+    let mut list = egui::ScrollArea::vertical()
+        .id_salt("label_list")
+        .auto_shrink([false, false]);
+    if compact {
+        list = list.max_height(180.0);
+    }
+    list.show(ui, |ui| {
+        if state.labels.is_empty() {
+            ui.label(RichText::new(tr("labels.empty")).weak().small());
+        }
+        for label in &state.labels {
+            if !needle.is_empty() && !label.name.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let selected = state.selected.as_deref() == Some(label.id.as_str());
+            let text = tr_args(
+                "labels.list_item",
+                &[
+                    ("name", label.name.clone()),
+                    ("count", label.member_count.to_string()),
+                ],
+            );
+            ui.horizontal(|ui| {
+                crate::gui::symbols::color_swatch(ui, color32(label.color));
+                if ui.selectable_label(selected, text).clicked() {
+                    *event = Some(LabelEvent::Select(label.id.clone()));
+                }
+            });
+        }
+    });
 }
 
 fn label_editor(

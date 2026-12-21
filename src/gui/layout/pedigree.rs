@@ -134,6 +134,8 @@ pub fn build_pedigree_scene(
             nodes.push(NodeGeom {
                 person_id: person_id.to_string(),
                 display_name: person_display_name(person, surname_first),
+                lifespan: None,
+                branch_toggle: None,
                 bounds: Rect::from_min_size(Pos2::new(left, y), vec2(NODE_W, NODE_H)),
             });
         }

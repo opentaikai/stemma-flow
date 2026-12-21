@@ -9,6 +9,7 @@ use egui_extras::{Column, TableBuilder};
 use crate::db::places::{
     PlaceDraft, PlaceNameDraft, PlaceRecord, PlaceSummary, PlaceUsage, reverse_name,
 };
+use crate::gui::drawer;
 use crate::i18n::{tr, tr_args, trn};
 
 const PLACE_TYPES: &[&str] = &[
@@ -181,7 +182,7 @@ fn parse_coordinate(text: &str, limit: f64, label: &str) -> Result<Option<f64>, 
 /// Draws the places tab and returns the action the window should apply.
 pub fn show(ui: &mut Ui, state: &mut PlacesState, reverse: bool) -> Option<PlacesEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text(tr("places.filter_hint")));
         if ui
@@ -232,144 +233,146 @@ pub fn show(ui: &mut Ui, state: &mut PlacesState, reverse: bool) -> Option<Place
             return;
         }
         let mut sort_clicked = None;
-        TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .column(Column::auto().at_least(160.0))
-            .column(Column::auto().at_least(90.0))
-            .column(Column::auto().at_least(140.0))
-            .column(Column::auto().at_least(60.0))
-            .column(Column::auto().at_least(90.0))
-            .column(Column::auto().at_least(90.0))
-            .column(Column::remainder().at_least(140.0))
-            .column(Column::auto().at_least(120.0))
-            .header(22.0, |mut header| {
-                for column in [
-                    SortColumn::Name,
-                    SortColumn::Type,
-                    SortColumn::Parent,
-                    SortColumn::Events,
-                    SortColumn::Latitude,
-                    SortColumn::Longitude,
-                    SortColumn::Notes,
-                ] {
+        drawer::scrollable_table(ui, "places_table", 920.0, |ui| {
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .column(Column::auto().at_least(160.0))
+                .column(Column::auto().at_least(90.0))
+                .column(Column::auto().at_least(140.0))
+                .column(Column::auto().at_least(60.0))
+                .column(Column::auto().at_least(90.0))
+                .column(Column::auto().at_least(90.0))
+                .column(Column::remainder().at_least(140.0))
+                .column(Column::auto().at_least(120.0))
+                .header(22.0, |mut header| {
+                    for column in [
+                        SortColumn::Name,
+                        SortColumn::Type,
+                        SortColumn::Parent,
+                        SortColumn::Events,
+                        SortColumn::Latitude,
+                        SortColumn::Longitude,
+                        SortColumn::Notes,
+                    ] {
+                        header.col(|ui| {
+                            let arrow = match state.sort {
+                                Some((active, true)) if active == column => {
+                                    crate::gui::symbols::SORT_ASC
+                                }
+                                Some((active, false)) if active == column => {
+                                    crate::gui::symbols::SORT_DESC
+                                }
+                                _ => "",
+                            };
+                            let strong = state.sort.map(|(active, _)| active) == Some(column);
+                            let text = format!("{}{arrow}", tr(column.label()));
+                            let label = egui::Label::new(if strong {
+                                RichText::new(text).strong()
+                            } else {
+                                RichText::new(text)
+                            })
+                            .sense(Sense::click());
+                            if ui.add(label).clicked() {
+                                sort_clicked = Some(column);
+                            }
+                        });
+                    }
                     header.col(|ui| {
-                        let arrow = match state.sort {
-                            Some((active, true)) if active == column => {
-                                crate::gui::symbols::SORT_ASC
-                            }
-                            Some((active, false)) if active == column => {
-                                crate::gui::symbols::SORT_DESC
-                            }
-                            _ => "",
+                        ui.label(RichText::new(tr("common.actions")).strong());
+                    });
+                })
+                .body(|body| {
+                    body.rows(24.0, visible.len(), |mut row| {
+                        let Some(&index) = visible.get(row.index()) else {
+                            return;
                         };
-                        let strong = state.sort.map(|(active, _)| active) == Some(column);
-                        let text = format!("{}{arrow}", tr(column.label()));
-                        let label = egui::Label::new(if strong {
-                            RichText::new(text).strong()
-                        } else {
-                            RichText::new(text)
-                        })
-                        .sense(Sense::click());
-                        if ui.add(label).clicked() {
-                            sort_clicked = Some(column);
-                        }
-                    });
-                }
-                header.col(|ui| {
-                    ui.label(RichText::new(tr("common.actions")).strong());
-                });
-            })
-            .body(|body| {
-                body.rows(24.0, visible.len(), |mut row| {
-                    let Some(&index) = visible.get(row.index()) else {
-                        return;
-                    };
-                    let Some(place) = state.places.get(index) else {
-                        return;
-                    };
-                    let selected = state.selected.as_deref() == Some(place.id.as_str());
-                    row.set_selected(selected);
-                    row.col(|ui| {
-                        let name = display_name(place, reverse);
-                        selectable_cell(ui, &name, &place.id, &mut event);
-                    });
-                    row.col(|ui| {
-                        selectable_cell(
-                            ui,
-                            place.place_type.as_deref().unwrap_or_default(),
-                            &place.id,
-                            &mut event,
-                        );
-                    });
-                    row.col(|ui| {
-                        selectable_cell(
-                            ui,
-                            place.parent_name.as_deref().unwrap_or_default(),
-                            &place.id,
-                            &mut event,
-                        );
-                    });
-                    row.col(|ui| {
-                        if ui
-                            .add(
-                                egui::Label::new(place.event_count.to_string())
-                                    .sense(Sense::click()),
-                            )
-                            .clicked()
-                        {
-                            event = Some(PlacesEvent::Select(place.id.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        coordinate_cell(ui, place.latitude, &place.id, &mut event);
-                    });
-                    row.col(|ui| {
-                        coordinate_cell(ui, place.longitude, &place.id, &mut event);
-                    });
-                    row.col(|ui| {
-                        let notes = place.notes.as_deref().unwrap_or_default();
-                        let first = notes.lines().next().unwrap_or_default();
-                        let response =
-                            ui.add(egui::Label::new(first).sense(Sense::click()).truncate());
-                        let clicked = response.clicked();
-                        if !notes.is_empty() {
-                            response.on_hover_text(notes);
-                        }
-                        if clicked {
-                            event = Some(PlacesEvent::Select(place.id.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        ui.horizontal(|ui| {
-                            if ui.small_button(tr("common.edit")).clicked() {
+                        let Some(place) = state.places.get(index) else {
+                            return;
+                        };
+                        let selected = state.selected.as_deref() == Some(place.id.as_str());
+                        row.set_selected(selected);
+                        row.col(|ui| {
+                            let name = display_name(place, reverse);
+                            selectable_cell(ui, &name, &place.id, &mut event);
+                        });
+                        row.col(|ui| {
+                            selectable_cell(
+                                ui,
+                                place.place_type.as_deref().unwrap_or_default(),
+                                &place.id,
+                                &mut event,
+                            );
+                        });
+                        row.col(|ui| {
+                            selectable_cell(
+                                ui,
+                                place.parent_name.as_deref().unwrap_or_default(),
+                                &place.id,
+                                &mut event,
+                            );
+                        });
+                        row.col(|ui| {
+                            if ui
+                                .add(
+                                    egui::Label::new(place.event_count.to_string())
+                                        .sense(Sense::click()),
+                                )
+                                .clicked()
+                            {
                                 event = Some(PlacesEvent::Select(place.id.clone()));
                             }
-                            ui.menu_button(tr("common.delete"), |ui| {
-                                ui.label(tr_args(
-                                    "places.delete_confirm",
-                                    &[("name", place.name.clone())],
-                                ));
-                                ui.label(
-                                    RichText::new(trn(
-                                        "places.events_lose_place",
-                                        place.event_count,
-                                    ))
-                                    .weak()
-                                    .small(),
-                                );
-                                if ui.button(tr("common.confirm")).clicked() {
-                                    event = Some(PlacesEvent::Delete(place.id.clone()));
-                                    ui.close();
+                        });
+                        row.col(|ui| {
+                            coordinate_cell(ui, place.latitude, &place.id, &mut event);
+                        });
+                        row.col(|ui| {
+                            coordinate_cell(ui, place.longitude, &place.id, &mut event);
+                        });
+                        row.col(|ui| {
+                            let notes = place.notes.as_deref().unwrap_or_default();
+                            let first = notes.lines().next().unwrap_or_default();
+                            let response =
+                                ui.add(egui::Label::new(first).sense(Sense::click()).truncate());
+                            let clicked = response.clicked();
+                            if !notes.is_empty() {
+                                response.on_hover_text(notes);
+                            }
+                            if clicked {
+                                event = Some(PlacesEvent::Select(place.id.clone()));
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.horizontal(|ui| {
+                                if ui.small_button(tr("common.edit")).clicked() {
+                                    event = Some(PlacesEvent::Select(place.id.clone()));
                                 }
-                                if ui.button(tr("common.cancel")).clicked() {
-                                    ui.close();
-                                }
+                                ui.menu_button(tr("common.delete"), |ui| {
+                                    ui.label(tr_args(
+                                        "places.delete_confirm",
+                                        &[("name", place.name.clone())],
+                                    ));
+                                    ui.label(
+                                        RichText::new(trn(
+                                            "places.events_lose_place",
+                                            place.event_count,
+                                        ))
+                                        .weak()
+                                        .small(),
+                                    );
+                                    if ui.button(tr("common.confirm")).clicked() {
+                                        event = Some(PlacesEvent::Delete(place.id.clone()));
+                                        ui.close();
+                                    }
+                                    if ui.button(tr("common.cancel")).clicked() {
+                                        ui.close();
+                                    }
+                                });
                             });
                         });
                     });
                 });
-            });
+        });
         if let Some(column) = sort_clicked {
             toggle_sort(state, column);
         }

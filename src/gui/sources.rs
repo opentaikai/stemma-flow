@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::db::sources::{SourceDraft, SourceSummary};
+use crate::gui::drawer;
 use crate::i18n::{template_label, tr, tr_args, trn, trn_args};
 use crate::model::source_template::{
     FieldScope, SourceTemplate, TemplateField, gedcom_columns, render_citation, render_free_form,
@@ -48,50 +49,73 @@ pub struct SourcesState {
 /// Draws the sources tab and returns the action the window should apply.
 pub fn show(ui: &mut egui::Ui, state: &mut SourcesState) -> Option<SourcesEvent> {
     let mut event = None;
-    ui.horizontal_top(|ui| {
+    if drawer::stacks_vertically(ui) {
         ui.vertical(|ui| {
-            ui.set_width(250.0);
-            ui.label(egui::RichText::new(tr("sources.heading")).strong());
-            ui.add(
-                egui::TextEdit::singleline(&mut state.search).hint_text(tr("sources.filter_hint")),
-            );
-            if ui.button(tr("sources.new")).clicked() {
-                event = Some(SourcesEvent::New);
-            }
+            source_list(ui, state, &mut event, true);
             ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt("source_list")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if state.list.is_empty() {
-                        ui.label(egui::RichText::new(tr("sources.empty")).weak());
-                    }
-                    let needle = state.search.trim().to_lowercase();
-                    for summary in &state.list {
-                        if !needle.is_empty() && !summary.title.to_lowercase().contains(&needle) {
-                            continue;
-                        }
-                        let selected = state.selected.as_deref() == Some(summary.id.as_str());
-                        let label = format!(
-                            "{}  ({})",
-                            summary.title,
-                            trn("sources.citations", summary.citation_count)
-                        );
-                        if ui.selectable_label(selected, label).clicked() {
-                            event = Some(SourcesEvent::Select(summary.id.clone()));
-                        }
-                    }
-                });
-        });
-        ui.separator();
-        ui.vertical(|ui| {
             egui::ScrollArea::vertical()
                 .id_salt("source_editor")
                 .auto_shrink([false, false])
                 .show(ui, |ui| editor(ui, state, &mut event));
         });
-    });
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| source_list(ui, state, &mut event, false));
+            ui.separator();
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("source_editor")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| editor(ui, state, &mut event));
+            });
+        });
+    }
     event
+}
+
+fn source_list(
+    ui: &mut egui::Ui,
+    state: &mut SourcesState,
+    event: &mut Option<SourcesEvent>,
+    compact: bool,
+) {
+    if compact {
+        ui.set_width(ui.available_width());
+    } else {
+        ui.set_width(250.0);
+    }
+    ui.label(egui::RichText::new(tr("sources.heading")).strong());
+    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(tr("sources.filter_hint")));
+    if ui.button(tr("sources.new")).clicked() {
+        *event = Some(SourcesEvent::New);
+    }
+    ui.separator();
+    let mut list = egui::ScrollArea::vertical()
+        .id_salt("source_list")
+        .auto_shrink([false, false]);
+    if compact {
+        list = list.max_height(180.0);
+    }
+    list.show(ui, |ui| {
+        if state.list.is_empty() {
+            ui.label(egui::RichText::new(tr("sources.empty")).weak());
+        }
+        let needle = state.search.trim().to_lowercase();
+        for summary in &state.list {
+            if !needle.is_empty() && !summary.title.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let selected = state.selected.as_deref() == Some(summary.id.as_str());
+            let label = format!(
+                "{}  ({})",
+                summary.title,
+                trn("sources.citations", summary.citation_count)
+            );
+            if ui.selectable_label(selected, label).clicked() {
+                *event = Some(SourcesEvent::Select(summary.id.clone()));
+            }
+        }
+    });
 }
 
 fn editor(ui: &mut egui::Ui, state: &mut SourcesState, event: &mut Option<SourcesEvent>) {

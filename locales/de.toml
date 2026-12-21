@@ -586,6 +586,7 @@ create_new = "Neue Person erstellen"
 double_click_edit = "Zum Bearbeiten doppelklicken"
 
 [pedigree]
+focus = "Fokus"
 view = "Ansicht:"
 all = "Alle"
 pedigree = "Vorfahren"
@@ -2051,3 +2052,34 @@ path_required = "Geben Sie einen Pfad ein."
 source_missing = "Die GEDCOM-Datei existiert nicht."
 target_required = "Geben Sie einen Pfad für die neue Stammbaumdatenbank ein."
 target_exists = "An diesem Pfad existiert bereits eine Datei. Wählen Sie einen anderen Namen."
+
+[view_mode]
+graph = "Graph"
+more = "Mehr"
+more_active = "Mehr: {name}"
+group_relationships = "Beziehungen"
+group_context = "Kontext"
+group_evidence = "Belege"
+group_schema = "Schema"
+search = "Suche  Ctrl+K"
+search_tooltip = "Befehlspalette öffnen (Ctrl+K / Cmd+K)"
+collapse_drawer = "Schublade schließen"
+kind_mode = "Modus"
+kind_drawer = "Schublade"
+
+[command_palette]
+title = "Befehlspalette"
+hint = "Ansichten filtern…"
+empty = "Keine passenden Ansichten."
+
+[canvas]
+zoom_in = "Vergrößern"
+zoom_out = "Verkleinern"
+fit_button = "Einpassen"
+fit_to_screen = "An Bildschirm anpassen"
+center_button = "Wurzel"
+center_on_root = "Auf Wurzel zentrieren"
+focus_depth = "Tiefe:"
+all = "Alle"
+show_more = "{count} weitere Verwandte anzeigen"
+collapse_branch = "Zweig einklappen"

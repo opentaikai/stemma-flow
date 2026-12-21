@@ -19,6 +19,7 @@ pub mod family_view;
 pub mod fan_chart;
 pub mod geocode;
 pub mod graph;
+pub mod graph_focus;
 pub mod hourglass;
 pub mod lds;
 pub mod map;

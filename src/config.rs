@@ -22,15 +22,19 @@ pub enum ThemeMode {
     System,
 }
 
+/// Minimum interface font size in points.
+pub const MIN_FONT_SIZE: f32 = 10.0;
+/// Maximum interface font size in points.
+pub const MAX_FONT_SIZE: f32 = 30.0;
 /// Default interface font size in points.
-pub const DEFAULT_FONT_SIZE: f32 = 18.0;
+pub const DEFAULT_FONT_SIZE: f32 = 20.0;
 
 /// User preferences persisted to `stemma-flow/config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AppConfig {
     pub theme: ThemeMode,
-    /// Rendered font size in points; the default is 18.0 and the baseline of
+    /// Rendered font size in points; the default is 20.0 and the baseline of
     /// 14.0 maps to zoom 1.0.
     pub font_size: f32,
     /// Show comma-separated place names from largest to smallest in
@@ -253,7 +257,8 @@ impl AppConfig {
     }
 
     fn sanitize(&mut self) {
-        if !self.font_size.is_finite() || !(10.0..=24.0).contains(&self.font_size) {
+        if !self.font_size.is_finite() || !(MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&self.font_size)
+        {
             self.font_size = DEFAULT_FONT_SIZE;
         }
         if !crate::i18n::is_supported(&self.language) {
@@ -484,6 +489,12 @@ mod tests {
 
         fs::write(&path, "font_size = 20.5\n").expect("write");
         assert_eq!(AppConfig::load_from(&path).font_size, 20.5);
+
+        fs::write(&path, "font_size = 30.0\n").expect("write");
+        assert_eq!(AppConfig::load_from(&path).font_size, 30.0);
+
+        fs::write(&path, "font_size = 30.5\n").expect("write");
+        assert_eq!(AppConfig::load_from(&path).font_size, DEFAULT_FONT_SIZE);
 
         let _ = fs::remove_dir_all(&dir);
     }

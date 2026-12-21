@@ -22,6 +22,7 @@ use super::about;
 use super::advanced_search;
 use super::associations_view;
 use super::citations_view;
+use super::command_palette;
 use super::couples;
 use super::database_tools;
 use super::dataclean as dataclean_ui;
@@ -53,8 +54,8 @@ use super::semantic_check;
 use super::settings;
 use super::soundex;
 use super::sources;
-use super::tabs;
 use super::tasks;
+use super::view_mode::ViewMode;
 use super::watchlist;
 use crate::app::StemmaApp;
 use crate::app::UiStatus;
@@ -99,7 +100,8 @@ pub struct TreeWindow {
     pub(super) app: StemmaApp,
     pub(super) canvas: canvas_state::CanvasState,
     pub(super) recent: Vec<PathBuf>,
-    pub(super) tab: tabs::AppTab,
+    pub(super) view: ViewMode,
+    pub(super) command_palette: command_palette::CommandPaletteState,
     pub(super) watch: watchlist::WatchState,
     pub(super) advanced_search: advanced_search::AdvancedSearchState,
     pub(super) find: find_everywhere::FindState,
@@ -167,7 +169,8 @@ impl TreeWindow {
             app,
             canvas: canvas_state::CanvasState::default(),
             recent,
-            tab: tabs::AppTab::default(),
+            view: ViewMode::default(),
+            command_palette: command_palette::CommandPaletteState::default(),
             watch: watchlist::WatchState::default(),
             advanced_search: advanced_search::AdvancedSearchState::default(),
             find: find_everywhere::FindState::default(),
@@ -358,6 +361,15 @@ impl App for TreeWindow {
             ui.ctx().request_repaint();
         }
 
+        let palette_available = self.app.active_db().is_some() && self.large_tree.is_none();
+        if palette_available {
+            if command_palette::toggle_shortcut(ui.ctx()) {
+                self.command_palette.toggle();
+            }
+        } else {
+            self.command_palette.close();
+        }
+
         let visuals = ui.visuals();
         let system_fill = if visuals.dark_mode {
             egui::Color32::from_rgb(34, 38, 43)
@@ -380,6 +392,22 @@ impl App for TreeWindow {
             egui::Panel::top("tab_bar").show(ui, |ui| self.workspace_toolbar(ui));
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        let active_view = self.view;
+        if self.app.active_db().is_some() && self.large_tree.is_none() && active_view.is_drawer() {
+            let max_drawer_width = (ui.available_width() * 0.55).clamp(340.0, 680.0);
+            let mut expanded = true;
+            egui::Panel::right("secondary_drawer")
+                .resizable(true)
+                .min_size(320.0)
+                .default_size(420.0)
+                .max_size(max_drawer_width)
+                .show_collapsible(ui, &mut expanded, |ui| {
+                    self.secondary_drawer(ui, active_view);
+                });
+            if !expanded {
+                self.view = ViewMode::Graph;
+            }
+        }
         if self.app.active_db().is_some()
             && self.large_tree.is_none()
             && self.app.selected_person_id().is_some()
@@ -398,26 +426,30 @@ impl App for TreeWindow {
                 if self.large_tree.is_some() {
                     self.large_tree_view(ui);
                 } else {
-                    match self.tab {
-                        tabs::AppTab::Graph => self.canvas(ui),
-                        tabs::AppTab::WatchList => self.watch_list(ui),
-                        tabs::AppTab::Couples => self.couples_tab(ui),
-                        tabs::AppTab::Associations => self.associations_tab(ui),
-                        tabs::AppTab::Places => self.places_tab(ui),
-                        tabs::AppTab::Map => self.map_tab(ui),
-                        tabs::AppTab::Media => self.media_tab(ui),
-                        tabs::AppTab::Events => self.events_tab(ui),
-                        tabs::AppTab::Notes => self.notes_tab(ui),
-                        tabs::AppTab::Citations => self.citations_tab(ui),
-                        tabs::AppTab::Research => self.research_tab(ui),
-                        tabs::AppTab::FactTypes => self.fact_types_tab(ui),
-                        tabs::AppTab::Sources => self.sources_tab(ui),
-                        tabs::AppTab::Repositories => self.repositories_tab(ui),
+                    match self.view {
+                        ViewMode::Graph => self.canvas(ui),
+                        ViewMode::People => self.watch_list(ui),
+                        ViewMode::Map => self.map_tab(ui),
+                        ViewMode::Media => self.media_tab(ui),
+                        // Secondary views render in the right drawer above.
+                        ViewMode::Couples
+                        | ViewMode::Associations
+                        | ViewMode::Places
+                        | ViewMode::Events
+                        | ViewMode::Research
+                        | ViewMode::Notes
+                        | ViewMode::Citations
+                        | ViewMode::Sources
+                        | ViewMode::Repositories
+                        | ViewMode::FactTypes => self.canvas(ui),
                     }
                 }
             });
         } else {
             self.welcome(ui, frame);
+        }
+        if let Some(view) = self.command_palette.show(ui.ctx()) {
+            self.view = view;
         }
         self.show_modals(ui.ctx());
         let audit_mode_before = self.session.tree_settings.audit_mode;
@@ -580,6 +612,8 @@ mod tests {
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
         assert!(window.canvas.pending_framing, "a fresh scene wants framing");
+        window.pedigree.mode = crate::gui::pedigree::GraphMode::All;
+        window.rebuild_scene_layout();
         assert_eq!(window.canvas.scene.nodes.len(), 3);
 
         let viewport_rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
@@ -665,7 +699,9 @@ mod tests {
         );
         import_people(
             &db_two,
-            "0 HEAD\n0 @I1@ INDI\n1 NAME Anna /Berg/\n0 @I2@ INDI\n1 NAME Bo /Berg/\n0 TRLR\n",
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Anna /Berg/\n1 FAMS @F1@\n\
+             0 @I2@ INDI\n1 NAME Bo /Berg/\n1 FAMS @F1@\n\
+             0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n0 TRLR\n",
         );
 
         let mut app = StemmaApp::new();
@@ -1770,6 +1806,113 @@ mod tests {
     }
 
     #[test]
+    fn focal_graph_defaults_to_three_generations_and_expands_branches() {
+        let db_file = temp_path("db");
+        import_people(
+            &db_file,
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Root /Person/\n1 FAMS @F1@\n\
+             0 @I2@ INDI\n1 NAME Spouse /Person/\n1 FAMS @F1@\n\
+             0 @I3@ INDI\n1 NAME Child /Person/\n1 FAMC @F1@\n1 FAMS @F2@\n\
+             0 @I4@ INDI\n1 NAME ChildSpouse /Person/\n1 FAMS @F2@\n\
+             0 @I5@ INDI\n1 NAME Grandchild /Person/\n1 FAMC @F2@\n1 FAMS @F3@\n\
+             0 @I6@ INDI\n1 NAME GreatGrandchild /Person/\n1 FAMC @F3@\n1 FAMS @F4@\n\
+             0 @I7@ INDI\n1 NAME GreatGreat /Person/\n1 FAMC @F4@\n\
+             0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 CHIL @I3@\n\
+             0 @F2@ FAM\n1 HUSB @I3@\n1 WIFE @I4@\n1 CHIL @I5@\n\
+             0 @F3@ FAM\n1 HUSB @I5@\n1 CHIL @I6@\n\
+             0 @F4@ FAM\n1 HUSB @I6@\n1 CHIL @I7@\n0 TRLR\n",
+        );
+        let mut app = StemmaApp::new();
+        app.activate_tree(&db_file);
+        let mut window = TreeWindow::new(app, None);
+        let id_for = |window: &TreeWindow, given: &str| {
+            window
+                .session
+                .rows
+                .iter()
+                .find(|row| row.given_name == given)
+                .expect("person")
+                .id
+                .clone()
+        };
+        let great = id_for(&window, "GreatGrandchild");
+        let great_great = id_for(&window, "GreatGreat");
+
+        assert_eq!(window.pedigree.mode, crate::gui::pedigree::GraphMode::Focal);
+        assert_eq!(
+            window.pedigree.focal_depth,
+            crate::gui::pedigree::FocalDepth::Three
+        );
+        assert!(
+            window
+                .canvas
+                .scene
+                .nodes
+                .iter()
+                .any(|node| node.person_id == great),
+            "depth three keeps the great-grandchild"
+        );
+        assert!(
+            !window
+                .canvas
+                .scene
+                .nodes
+                .iter()
+                .any(|node| node.person_id == great_great),
+            "depth three hides the fourth generation"
+        );
+        let toggle = window
+            .canvas
+            .scene
+            .nodes
+            .iter()
+            .find(|node| node.person_id == great)
+            .and_then(|node| node.branch_toggle);
+        assert_eq!(
+            toggle,
+            Some(crate::gui::layout::BranchToggle::Expand(1)),
+            "the frontier node offers expansion"
+        );
+
+        let before = window.canvas.scene.clone();
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            window.canvas(ui);
+        });
+        output.textures_delta.clear();
+        assert_eq!(
+            window.canvas.scene, before,
+            "painting does not rebuild layout"
+        );
+
+        window.pedigree.expanded.insert(great.clone());
+        window.rebuild_scene_layout();
+        assert!(
+            window
+                .canvas
+                .scene
+                .nodes
+                .iter()
+                .any(|node| node.person_id == great_great),
+            "expanding the branch reveals the next generation"
+        );
+        let toggle = window
+            .canvas
+            .scene
+            .nodes
+            .iter()
+            .find(|node| node.person_id == great)
+            .and_then(|node| node.branch_toggle);
+        assert_eq!(
+            toggle,
+            Some(crate::gui::layout::BranchToggle::Collapse),
+            "the expanded branch can be collapsed again"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
     fn family_mode_shows_the_pinned_couple_and_direct_children() {
         let db_file = temp_path("db");
         import_people(
@@ -2131,7 +2274,7 @@ mod tests {
 
         window.open_couple_family(&family_id);
 
-        assert_eq!(window.tab, crate::gui::tabs::AppTab::Graph);
+        assert_eq!(window.view, ViewMode::Graph);
         assert_eq!(
             window.pedigree.mode,
             crate::gui::pedigree::GraphMode::Family
@@ -4430,7 +4573,7 @@ mod tests {
             owner,
             citation_source_id: None,
         });
-        assert_eq!(window.tab, tabs::AppTab::Citations);
+        assert_eq!(window.view, ViewMode::Citations);
         assert_eq!(
             window.citations_view.selected.as_deref(),
             Some(citation_id.as_str())
@@ -4439,12 +4582,12 @@ mod tests {
         window.apply_citations_view_event(
             crate::gui::citations_view::CitationsViewEvent::OpenSource(source_id.clone()),
         );
-        assert_eq!(window.tab, tabs::AppTab::Sources);
+        assert_eq!(window.view, ViewMode::Sources);
         assert_eq!(window.sources.selected.as_deref(), Some(source_id.as_str()));
 
-        window.tab = tabs::AppTab::Graph;
+        window.view = ViewMode::Graph;
         window.apply_inspector_action(InspectorAction::OpenSources, &person_id);
-        assert_eq!(window.tab, tabs::AppTab::Sources);
+        assert_eq!(window.view, ViewMode::Sources);
 
         let _ = std::fs::remove_file(&db_file);
     }
@@ -4480,7 +4623,7 @@ mod tests {
             owner: owner.clone(),
             citation_source_id: None,
         });
-        assert_eq!(window.tab, tabs::AppTab::Graph);
+        assert_eq!(window.view, ViewMode::Graph);
         assert_eq!(window.app.selected_person_id(), Some(person_id.as_str()));
 
         let place_id = window
@@ -4501,7 +4644,7 @@ mod tests {
             owner: place_owner,
             citation_source_id: None,
         });
-        assert_eq!(window.tab, tabs::AppTab::Places);
+        assert_eq!(window.view, ViewMode::Places);
         assert_eq!(window.places.selected.as_deref(), Some(place_id.as_str()));
 
         let _ = std::fs::remove_file(&db_file);
@@ -4722,10 +4865,10 @@ mod tests {
             Some("Johan Ahlberg")
         );
         window.app.set_selected_person(None);
-        window.tab = crate::gui::tabs::AppTab::Places;
+        window.view = ViewMode::Places;
         window.apply_places_event(PlacesEvent::SelectPerson(person_id.clone()));
         assert_eq!(window.app.selected_person_id(), Some(person_id.as_str()));
-        assert_eq!(window.tab, crate::gui::tabs::AppTab::Places);
+        assert_eq!(window.view, ViewMode::Places);
         window.sync_inspector_form();
         assert_eq!(window.inspector.form.given_name, "Johan");
 
@@ -4836,7 +4979,7 @@ mod tests {
             class: Some("place".to_string()),
         };
         window.use_gazetteer_hit(hit.clone());
-        assert_eq!(window.tab, tabs::AppTab::Places);
+        assert_eq!(window.view, ViewMode::Places);
         assert_eq!(window.places.draft.id.as_deref(), Some(place_id.as_str()));
         assert_eq!(window.places.draft.name, "Uppsala, Sweden");
         assert_eq!(window.places.draft.latitude, "59.858600");
@@ -4851,7 +4994,7 @@ mod tests {
         assert!(window.places.editing);
 
         window.show_gazetteer_on_map(hit.clone());
-        assert_eq!(window.tab, tabs::AppTab::Map);
+        assert_eq!(window.view, ViewMode::Map);
         assert!(!window.map.needs_fit);
         assert_eq!(window.map.zoom, 12);
         assert!((window.map.center_x - crate::model::map::lon_to_x(17.6389)).abs() < 1e-9);
@@ -4944,7 +5087,7 @@ mod tests {
         assert!(visible.contains(&uppsala));
 
         window.open_place_from_map(uppsala.clone());
-        assert_eq!(window.tab, tabs::AppTab::Places);
+        assert_eq!(window.view, ViewMode::Places);
         assert_eq!(window.places.selected.as_deref(), Some(uppsala.as_str()));
         assert_eq!(window.places.usage.len(), 1);
 
@@ -5632,7 +5775,7 @@ mod tests {
         let mut app = StemmaApp::new();
         app.activate_tree(&db_file);
         let mut window = TreeWindow::new(app, None);
-        window.tab = tabs::AppTab::WatchList;
+        window.view = ViewMode::People;
         let person_id = window.session.rows.first().expect("one person").id.clone();
 
         window.focus_person(&person_id);
@@ -5642,7 +5785,7 @@ mod tests {
             Some(person_id.as_str()),
             "the relative becomes the selection"
         );
-        assert_eq!(window.tab, tabs::AppTab::Graph, "the graph opens");
+        assert_eq!(window.view, ViewMode::Graph, "the graph opens");
         let node = window
             .canvas
             .scene

@@ -4,13 +4,22 @@ use egui::{Pos2, Rect};
 
 use crate::db::Person;
 
-use super::NAME_MAX_CHARS;
+/// Branch disclosure control drawn on a node card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchToggle {
+    /// Reveal the hidden relatives adjacent to this node.
+    Expand(usize),
+    /// Collapse this node's expanded branch.
+    Collapse,
+}
 
 /// A person node positioned in canvas space.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeGeom {
     pub person_id: String,
     pub display_name: String,
+    pub lifespan: Option<String>,
+    pub branch_toggle: Option<BranchToggle>,
     pub bounds: Rect,
 }
 
@@ -57,37 +66,15 @@ pub fn truncate_name(name: &str, max_chars: usize) -> String {
     out
 }
 
-/// Shortens an owned `name` in place, avoiding the copy [`truncate_name`]
-/// makes. `format_name` already trims every piece, so no trim is needed.
-fn truncate_owned(mut name: String, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    if name.chars().count() <= max_chars {
-        return name;
-    }
-    let cutoff = name
-        .char_indices()
-        .nth(max_chars - 1)
-        .map(|(index, _)| index)
-        .unwrap_or(name.len());
-    name.truncate(cutoff);
-    let trimmed = name.trim_end().len();
-    name.truncate(trimmed);
-    name.push('…');
-    name
-}
-
 pub(super) fn person_display_name(person: &Person, surname_first: bool) -> String {
-    let full = crate::model::name::format_name(
+    crate::model::name::format_name(
         &person.name_prefix,
         &person.given_name,
         &person.middle_name,
         &person.surname,
         &person.name_suffix,
         surname_first,
-    );
-    truncate_owned(full, NAME_MAX_CHARS)
+    )
 }
 
 #[cfg(test)]
@@ -95,21 +82,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn truncate_owned_matches_borrowed_truncation() {
-        for name in [
-            "",
-            "Elsa",
-            "Anna Maria von Rosenfelt",
-            "  padded  ",
-            "Åsa Öberg",
-        ] {
-            for max_chars in [0, 1, 2, 3, 9, 16, 100] {
-                assert_eq!(
-                    truncate_owned(name.to_string(), max_chars),
-                    truncate_name(name, max_chars),
-                    "{name:?} at {max_chars}"
-                );
-            }
-        }
+    fn person_display_name_keeps_the_full_formatted_name() {
+        let mut person = Person::new("Anna Maria", "von Rosenfelt", "F");
+        person.id = "i1".to_string();
+        assert_eq!(
+            person_display_name(&person, false),
+            "Anna Maria von Rosenfelt"
+        );
+        let mut with_middle = Person::new("Ana", "Lee", "F");
+        with_middle.id = "i2".to_string();
+        with_middle.middle_name = "Mar".to_string();
+        assert_eq!(person_display_name(&with_middle, false), "Ana Mar Lee");
     }
 }
