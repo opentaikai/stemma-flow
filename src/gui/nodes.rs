@@ -90,6 +90,23 @@ fn truncated_galley(
     painter.layout_job(job)
 }
 
+fn wrapped_name_galley(
+    painter: &Painter,
+    text: &str,
+    font_id: FontId,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_string(), font_id, color);
+    job.wrap = TextWrapping {
+        max_width: max_width.max(0.0),
+        max_rows: 2,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    painter.layout_job(job)
+}
+
 /// Paints every on-screen node: rounded card, subtle border/shadow, optional
 /// lifespan and badges, and branch controls. Off-screen nodes are culled
 /// before any text layout happens.
@@ -172,7 +189,7 @@ pub fn paint_nodes(
         let text_x = screen_rect.min.x + padding;
         let max_text_width = (screen_rect.width() - padding * 2.0 - toggle_reserve).max(0.0);
 
-        let name_galley = truncated_galley(
+        let name_galley = wrapped_name_galley(
             painter,
             &node.display_name,
             name_font.clone(),
@@ -363,6 +380,38 @@ mod tests {
         assert_eq!(node_lod(0.1), NodeLod::CardsOnly);
         assert_eq!(node_lod(0.5), NodeLod::Compact);
         assert_eq!(node_lod(1.0), NodeLod::Full);
+    }
+
+    #[test]
+    fn names_wrap_to_two_lines_and_only_then_elide() {
+        let ctx = Context::default();
+        let mut fits_two = false;
+        let mut too_long = false;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = FontId::proportional(NAME_FONT_BASE);
+            let galley = wrapped_name_galley(
+                ui.painter(),
+                "Иннокентий Александрович",
+                font.clone(),
+                Color32::BLACK,
+                96.0,
+            );
+            fits_two = galley.rows.len() == 2 && !galley.elided;
+            let galley = wrapped_name_galley(
+                ui.painter(),
+                "Иннокентий Александрович Константинович",
+                font,
+                Color32::BLACK,
+                96.0,
+            );
+            too_long = galley.rows.len() == 2 && galley.elided;
+        });
+        output.textures_delta.clear();
+        assert!(fits_two, "a long name should wrap onto two lines");
+        assert!(
+            too_long,
+            "a name exceeding two lines should elide on the second line"
+        );
     }
 
     #[test]

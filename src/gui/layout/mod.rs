@@ -27,7 +27,7 @@ use builder::LayoutBuilder;
 /// Node width in canvas units.
 pub const NODE_W: f32 = 140.0;
 /// Node height in canvas units.
-pub const NODE_H: f32 = 56.0;
+pub const NODE_H: f32 = 80.0;
 /// Separation between chain nodes that are not married to each other.
 const H_SPACING: f32 = 24.0;
 /// Union gap between spouses seated next to each other in a chain.
