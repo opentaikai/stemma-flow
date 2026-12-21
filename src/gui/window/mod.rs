@@ -348,8 +348,8 @@ impl App for TreeWindow {
                 self.toggle_selected_bookmark();
             }
         }
-        if let Some(path) = self.app.take_restored_path() {
-            self.note_recent(path, frame);
+        if self.apply_pending_recent() {
+            self.save_recent(frame);
         }
         if let Some(report) = self.app.take_new_import_report()
             && !report.warnings.is_empty()
@@ -1146,6 +1146,41 @@ mod tests {
         assert_eq!(
             restored.recent, window.recent,
             "the saved list comes back through eframe persistence"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+    }
+
+    #[test]
+    fn imported_tree_is_added_to_recent_and_persisted() {
+        let db_file = temp_path("db");
+        import_people(&db_file, "0 HEAD\n0 @I1@ INDI\n1 NAME Ada /King/\n0 TRLR\n");
+        let mut window = TreeWindow::new(StemmaApp::new(), None);
+        window.app.apply_event(JobEvent::TreeReady {
+            report: crate::gedcom::ImportReport {
+                people: 1,
+                families: 0,
+                child_links: 0,
+                events: 0,
+                citations: 0,
+                participants: 0,
+                source_version: None,
+                warnings: Vec::new(),
+            },
+            path: db_file.clone(),
+        });
+
+        assert!(window.apply_pending_recent());
+        assert_eq!(window.recent.first(), Some(&db_file));
+        assert!(!window.apply_pending_recent(), "path is consumed once");
+
+        let mut storage = MapStorage::default();
+        App::save(&mut window, &mut storage);
+        let restored = TreeWindow::new(StemmaApp::new(), Some(&storage));
+        assert_eq!(
+            restored.recent.first(),
+            Some(&db_file),
+            "the imported tree survives a restart in Recent"
         );
 
         let _ = std::fs::remove_file(&db_file);

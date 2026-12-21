@@ -437,8 +437,9 @@ impl StemmaApp {
     }
 
     fn apply_tree_ready(&mut self, report: ImportReport, path: PathBuf) -> UiStatus {
-        self.activate_tree(path);
+        self.activate_tree(path.clone());
         self.tree.mark_tree_changed();
+        self.tree.pending_recent_path = Some(path);
         let outcome = import_outcome(&report);
         self.tree.new_import_report = Some(report);
         UiStatus::Job(outcome)
@@ -455,7 +456,7 @@ impl StemmaApp {
     fn apply_restored(&mut self, path: PathBuf, report: RestoreReport) -> UiStatus {
         self.activate_tree(path.clone());
         self.tree.mark_tree_changed();
-        self.tree.restored_path = Some(path.clone());
+        self.tree.pending_recent_path = Some(path.clone());
         UiStatus::Job(JobOutcome::Restored {
             path,
             media_missing: report.media_missing,
@@ -500,9 +501,9 @@ impl StemmaApp {
         }
     }
 
-    /// Returns the path of a tree restored since the last UI pass.
-    pub(crate) fn take_restored_path(&mut self) -> Option<PathBuf> {
-        self.tree.restored_path.take()
+    /// Returns the path of a newly activated tree since the last UI pass.
+    pub(crate) fn take_pending_recent_path(&mut self) -> Option<PathBuf> {
+        self.tree.pending_recent_path.take()
     }
 
     /// Returns the latest import's report exactly once so the UI can open

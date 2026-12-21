@@ -221,6 +221,15 @@ impl TreeWindow {
         self.save_recent(frame);
     }
 
+    /// Moves a tree activated by a background job into the recent list.
+    pub(super) fn apply_pending_recent(&mut self) -> bool {
+        let Some(path) = self.app.take_pending_recent_path() else {
+            return false;
+        };
+        welcome::push_recent(&mut self.recent, path, welcome::RECENT_CAP);
+        true
+    }
+
     pub(super) fn save_recent(&mut self, frame: &mut Frame) {
         if let Some(storage) = frame.storage_mut() {
             eframe::set_value(storage, RECENT_TREES_KEY, &self.recent);

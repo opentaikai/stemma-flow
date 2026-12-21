@@ -20,7 +20,7 @@ pub(super) struct TreeContext {
     pub(super) selected_person_id: Option<String>,
     pub(super) changes: Changes,
     pub(super) new_import_report: Option<ImportReport>,
-    pub(super) restored_path: Option<PathBuf>,
+    pub(super) pending_recent_path: Option<PathBuf>,
 }
 
 impl TreeContext {
