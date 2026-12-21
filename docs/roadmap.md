@@ -41,7 +41,7 @@ Priority:
 | Deterministic GEDCOM 5.5.1 export | done | P0 | Stable row order, byte-identical repeat exports |
 | Import report with recoverable warnings | done | P1 | Status bar count plus report window |
 | Optional save auditing and change history | done | P2 | Per-tree audit mode, draft snapshots with conflict checks, JSON diffs, filtered HTML/CSV/PDF report; share bundles opt in |
-| Graph view with fit, pan, zoom and selection | done | P0 | Per-rank layered layout and long-edge routing |
+| Graph view with fit, pan, zoom and selection | done | P0 | Per-rank layered layout, long-edge routing, focal neighborhood default, card LOD, branch disclosure and floating HUD |
 | Watch list with filter and sort | done | P0 | Virtualized table |
 | Person inspector: profile, dates, places, notes | done | P0 | Full-width cards, merged header/profile with lifespan, fixed label grid, compact relationships, header actions, crisp privacy checkboxes, sticky save |
 | Add or link existing parent, spouse or child | done | P0 | Search picker, duplicate/self/cycle checks |
@@ -116,6 +116,8 @@ places, facts, alternate names and notes as first-class records.
 | Pedigree view (5 or 6 generations) | done | P0 | Dedicated bottom-centred layered DAG; root, couples and shared ancestors grouped |
 | Family view | done | P0 | Pinned root, spouse/parent family selector, direct children |
 | Descendant view (2 to 7 generations) | done | P1 | Pinned root, descendant spouses and all child families |
+| Focal neighborhood view | done | P0 | Default three-generation neighborhood around the focal/root person, expandable frontier branches, lifespan cards, zoom LOD and floating HUD; All remains available explicitly |
+| Workspace navigation and command palette | done | P2 | Graph/People/Map/Media pills, grouped More drawer for reference views, `Ctrl/Cmd+K` view palette, status-bar tree caption and 900px single-row toolbar |
 | People list view with configurable columns | done | P1 | Visibility, order, widths and extra columns |
 | Couple list view | done | P2 | Sortable/filterable pairs with Family graph navigation |
 | Association view | done | P2 | Directed sortable/filterable list with edit/delete |
