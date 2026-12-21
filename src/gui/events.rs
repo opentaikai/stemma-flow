@@ -8,6 +8,7 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::db::FamilyTree;
 use crate::db::events::EventListRow;
+use crate::gui::drawer;
 use crate::gui::inspector::person_label;
 use crate::i18n::{tr, tr_args};
 use crate::model::timeline::date_sort_key;
@@ -75,7 +76,7 @@ pub fn show(
     surname_first: bool,
 ) -> Option<EventsEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text(tr("events.filter_hint")));
         if ui
@@ -134,106 +135,108 @@ pub fn show(
     let available = ui.available_height();
     ui.allocate_ui(egui::vec2(ui.available_width(), available.max(0.0)), |ui| {
         let mut sort_clicked = None;
-        TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .column(Column::auto().at_least(100.0))
-            .column(Column::auto().at_least(150.0))
-            .column(Column::auto().at_least(110.0))
-            .column(Column::remainder().at_least(180.0))
-            .column(Column::remainder().at_least(160.0))
-            .column(Column::remainder().at_least(180.0))
-            .header(22.0, |mut header| {
-                for column in [
-                    EventSort::Category,
-                    EventSort::Event,
-                    EventSort::Date,
-                    EventSort::Owner,
-                    EventSort::Place,
-                ] {
+        drawer::scrollable_table(ui, "events_table", 900.0, |ui| {
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .column(Column::auto().at_least(100.0))
+                .column(Column::auto().at_least(150.0))
+                .column(Column::auto().at_least(110.0))
+                .column(Column::remainder().at_least(180.0))
+                .column(Column::remainder().at_least(160.0))
+                .column(Column::remainder().at_least(180.0))
+                .header(22.0, |mut header| {
+                    for column in [
+                        EventSort::Category,
+                        EventSort::Event,
+                        EventSort::Date,
+                        EventSort::Owner,
+                        EventSort::Place,
+                    ] {
+                        header.col(|ui| {
+                            let arrow = match state.sort {
+                                Some((active, true)) if active == column => {
+                                    crate::gui::symbols::SORT_ASC
+                                }
+                                Some((active, false)) if active == column => {
+                                    crate::gui::symbols::SORT_DESC
+                                }
+                                _ => "",
+                            };
+                            let strong = state.sort.map(|(active, _)| active) == Some(column);
+                            let text = format!("{}{arrow}", tr(column.label()));
+                            let label = egui::Label::new(if strong {
+                                RichText::new(text).strong()
+                            } else {
+                                RichText::new(text)
+                            })
+                            .sense(Sense::click());
+                            if ui.add(label).clicked() {
+                                sort_clicked = Some(column);
+                            }
+                        });
+                    }
                     header.col(|ui| {
-                        let arrow = match state.sort {
-                            Some((active, true)) if active == column => {
-                                crate::gui::symbols::SORT_ASC
-                            }
-                            Some((active, false)) if active == column => {
-                                crate::gui::symbols::SORT_DESC
-                            }
-                            _ => "",
+                        ui.label(RichText::new(tr("events.column_details")).strong());
+                    });
+                })
+                .body(|body| {
+                    body.rows(24.0, visible.len(), |mut row| {
+                        let Some(&index) = visible.get(row.index()) else {
+                            return;
                         };
-                        let strong = state.sort.map(|(active, _)| active) == Some(column);
-                        let text = format!("{}{arrow}", tr(column.label()));
-                        let label = egui::Label::new(if strong {
-                            RichText::new(text).strong()
-                        } else {
-                            RichText::new(text)
-                        })
-                        .sense(Sense::click());
-                        if ui.add(label).clicked() {
-                            sort_clicked = Some(column);
-                        }
-                    });
-                }
-                header.col(|ui| {
-                    ui.label(RichText::new(tr("events.column_details")).strong());
-                });
-            })
-            .body(|body| {
-                body.rows(24.0, visible.len(), |mut row| {
-                    let Some(&index) = visible.get(row.index()) else {
-                        return;
-                    };
-                    let Some(record) = state.events.get(index) else {
-                        return;
-                    };
-                    row.col(|ui| {
-                        ui.label(category_label(record));
-                    });
-                    row.col(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&record.label).strong());
-                            if record.private {
-                                ui.label(RichText::new(tr("events.private")).weak().small());
+                        let Some(record) = state.events.get(index) else {
+                            return;
+                        };
+                        row.col(|ui| {
+                            ui.label(category_label(record));
+                        });
+                        row.col(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&record.label).strong());
+                                if record.private {
+                                    ui.label(RichText::new(tr("events.private")).weak().small());
+                                }
+                            });
+                        });
+                        row.col(|ui| {
+                            let date = record
+                                .date
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|date| !date.is_empty())
+                                .unwrap_or("\u{2014}");
+                            ui.label(date);
+                        });
+                        row.col(|ui| {
+                            owner_cell(ui, tree, record, surname_first, &mut event);
+                        });
+                        row.col(|ui| {
+                            if let Some(place_id) = &record.place_id
+                                && record
+                                    .place
+                                    .as_deref()
+                                    .is_some_and(|place| !place.trim().is_empty())
+                            {
+                                let place = record.place.as_deref().unwrap_or_default();
+                                if ui.link(place).clicked() {
+                                    event = Some(EventsEvent::SelectPlace(place_id.clone()));
+                                }
+                            } else {
+                                ui.label(RichText::new("\u{2014}").weak().small());
+                            }
+                        });
+                        row.col(|ui| {
+                            let details = event_details(record);
+                            if details.is_empty() {
+                                ui.label(RichText::new("\u{2014}").weak().small());
+                            } else {
+                                ui.label(RichText::new(details).weak().small());
                             }
                         });
                     });
-                    row.col(|ui| {
-                        let date = record
-                            .date
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|date| !date.is_empty())
-                            .unwrap_or("\u{2014}");
-                        ui.label(date);
-                    });
-                    row.col(|ui| {
-                        owner_cell(ui, tree, record, surname_first, &mut event);
-                    });
-                    row.col(|ui| {
-                        if let Some(place_id) = &record.place_id
-                            && record
-                                .place
-                                .as_deref()
-                                .is_some_and(|place| !place.trim().is_empty())
-                        {
-                            let place = record.place.as_deref().unwrap_or_default();
-                            if ui.link(place).clicked() {
-                                event = Some(EventsEvent::SelectPlace(place_id.clone()));
-                            }
-                        } else {
-                            ui.label(RichText::new("\u{2014}").weak().small());
-                        }
-                    });
-                    row.col(|ui| {
-                        let details = event_details(record);
-                        if details.is_empty() {
-                            ui.label(RichText::new("\u{2014}").weak().small());
-                        } else {
-                            ui.label(RichText::new(details).weak().small());
-                        }
-                    });
                 });
-            });
+        });
         if let Some(column) = sort_clicked {
             toggle_sort(state, column);
         }

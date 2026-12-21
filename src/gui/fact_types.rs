@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 
+use crate::gui::drawer;
 use crate::i18n::{fact_label, tr, tr_args};
 use egui::{RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
@@ -77,7 +78,7 @@ pub fn draft_from_record(record: &FactTypeRecord) -> FactTypeDraft {
 /// Draws the Fact Types tab and returns the action the window should apply.
 pub fn show(ui: &mut Ui, state: &mut FactTypesState) -> Option<FactTypesEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(
             egui::TextEdit::singleline(&mut state.filter).hint_text(tr("fact_types.filter_hint")),
@@ -123,31 +124,62 @@ pub fn show(ui: &mut Ui, state: &mut FactTypesState) -> Option<FactTypesEvent> {
             return;
         }
         let mut sort_clicked = None;
-        TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .column(Column::auto().at_least(170.0))
-            .column(Column::auto().at_least(100.0))
-            .column(Column::auto().at_least(70.0))
-            .column(Column::auto().at_least(80.0))
-            .column(Column::auto().at_least(100.0))
-            .column(Column::auto().at_least(60.0))
-            .column(Column::auto().at_least(60.0))
-            .column(Column::auto().at_least(110.0))
-            .header(22.0, |mut header| {
-                for column in [SortColumn::Label, SortColumn::Category] {
+        drawer::scrollable_table(ui, "fact_types_table", 900.0, |ui| {
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .column(Column::auto().at_least(170.0))
+                .column(Column::auto().at_least(100.0))
+                .column(Column::auto().at_least(70.0))
+                .column(Column::auto().at_least(80.0))
+                .column(Column::auto().at_least(100.0))
+                .column(Column::auto().at_least(60.0))
+                .column(Column::auto().at_least(60.0))
+                .column(Column::auto().at_least(110.0))
+                .header(22.0, |mut header| {
+                    for column in [SortColumn::Label, SortColumn::Category] {
+                        header.col(|ui| {
+                            let arrow = match state.sort {
+                                Some((active, true)) if active == column => {
+                                    crate::gui::symbols::SORT_ASC
+                                }
+                                Some((active, false)) if active == column => {
+                                    crate::gui::symbols::SORT_DESC
+                                }
+                                _ => "",
+                            };
+                            let strong = state.sort.map(|(active, _)| active) == Some(column);
+                            let text = format!("{}{arrow}", tr(column.label()));
+                            let label = egui::Label::new(if strong {
+                                RichText::new(text).strong()
+                            } else {
+                                RichText::new(text)
+                            })
+                            .sense(Sense::click());
+                            if ui.add(label).clicked() {
+                                sort_clicked = Some(column);
+                            }
+                        });
+                    }
+                    for title in [
+                        tr("fact_types.column_scope"),
+                        tr("fact_types.column_kind"),
+                        tr("fact_types.column_gedcom"),
+                        tr("fact_types.column_roles"),
+                    ] {
+                        header.col(|ui| {
+                            ui.label(RichText::new(title).strong());
+                        });
+                    }
                     header.col(|ui| {
                         let arrow = match state.sort {
-                            Some((active, true)) if active == column => {
-                                crate::gui::symbols::SORT_ASC
-                            }
-                            Some((active, false)) if active == column => {
-                                crate::gui::symbols::SORT_DESC
-                            }
+                            Some((SortColumn::Events, true)) => crate::gui::symbols::SORT_ASC,
+                            Some((SortColumn::Events, false)) => crate::gui::symbols::SORT_DESC,
                             _ => "",
                         };
-                        let strong = state.sort.map(|(active, _)| active) == Some(column);
-                        let text = format!("{}{arrow}", tr(column.label()));
+                        let strong =
+                            state.sort.map(|(active, _)| active) == Some(SortColumn::Events);
+                        let text = format!("{}{arrow}", tr("fact_types.column_events"));
                         let label = egui::Label::new(if strong {
                             RichText::new(text).strong()
                         } else {
@@ -155,146 +187,129 @@ pub fn show(ui: &mut Ui, state: &mut FactTypesState) -> Option<FactTypesEvent> {
                         })
                         .sense(Sense::click());
                         if ui.add(label).clicked() {
-                            sort_clicked = Some(column);
+                            sort_clicked = Some(SortColumn::Events);
                         }
                     });
-                }
-                for title in [
-                    tr("fact_types.column_scope"),
-                    tr("fact_types.column_kind"),
-                    tr("fact_types.column_gedcom"),
-                    tr("fact_types.column_roles"),
-                ] {
                     header.col(|ui| {
-                        ui.label(RichText::new(title).strong());
+                        ui.label(RichText::new(tr("common.actions")).strong());
                     });
-                }
-                header.col(|ui| {
-                    let arrow = match state.sort {
-                        Some((SortColumn::Events, true)) => crate::gui::symbols::SORT_ASC,
-                        Some((SortColumn::Events, false)) => crate::gui::symbols::SORT_DESC,
-                        _ => "",
-                    };
-                    let strong = state.sort.map(|(active, _)| active) == Some(SortColumn::Events);
-                    let text = format!("{}{arrow}", tr("fact_types.column_events"));
-                    let label = egui::Label::new(if strong {
-                        RichText::new(text).strong()
-                    } else {
-                        RichText::new(text)
-                    })
-                    .sense(Sense::click());
-                    if ui.add(label).clicked() {
-                        sort_clicked = Some(SortColumn::Events);
-                    }
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new(tr("common.actions")).strong());
-                });
-            })
-            .body(|body| {
-                body.rows(24.0, visible.len(), |mut row| {
-                    let Some(&index) = visible.get(row.index()) else {
-                        return;
-                    };
-                    let Some(fact) = state.types.get(index) else {
-                        return;
-                    };
-                    let selected = state.selected.as_deref() == Some(fact.key.as_str());
-                    row.set_selected(selected);
-                    row.col(|ui| {
-                        ui.horizontal(|ui| {
-                            let label = fact_label(&fact.key, &fact.label);
-                            selectable_cell(ui, &label, &fact.key, &mut event);
-                            if fact.is_builtin {
-                                ui.label(RichText::new(tr("fact_types.built_in")).weak().small());
-                            }
+                })
+                .body(|body| {
+                    body.rows(24.0, visible.len(), |mut row| {
+                        let Some(&index) = visible.get(row.index()) else {
+                            return;
+                        };
+                        let Some(fact) = state.types.get(index) else {
+                            return;
+                        };
+                        let selected = state.selected.as_deref() == Some(fact.key.as_str());
+                        row.set_selected(selected);
+                        row.col(|ui| {
+                            ui.horizontal(|ui| {
+                                let label = fact_label(&fact.key, &fact.label);
+                                selectable_cell(ui, &label, &fact.key, &mut event);
+                                if fact.is_builtin {
+                                    ui.label(
+                                        RichText::new(tr("fact_types.built_in")).weak().small(),
+                                    );
+                                }
+                            });
                         });
-                    });
-                    row.col(|ui| {
-                        selectable_cell(
-                            ui,
-                            fact.category.as_deref().unwrap_or_default(),
-                            &fact.key,
-                            &mut event,
-                        );
-                    });
-                    row.col(|ui| {
-                        if ui
-                            .add(egui::Label::new(scope_label(fact.scope)).sense(Sense::click()))
-                            .clicked()
-                        {
-                            event = Some(FactTypesEvent::Select(fact.key.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        if ui
-                            .add(egui::Label::new(kind_label(fact.kind)).sense(Sense::click()))
-                            .clicked()
-                        {
-                            event = Some(FactTypesEvent::Select(fact.key.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        selectable_cell(
-                            ui,
-                            fact.gedcom_tag.as_deref().unwrap_or_default(),
-                            &fact.key,
-                            &mut event,
-                        );
-                    });
-                    row.col(|ui| {
-                        if ui
-                            .add(
-                                egui::Label::new(fact.role_count.to_string()).sense(Sense::click()),
-                            )
-                            .clicked()
-                        {
-                            event = Some(FactTypesEvent::Select(fact.key.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        if ui
-                            .add(
-                                egui::Label::new(fact.event_count.to_string())
-                                    .sense(Sense::click()),
-                            )
-                            .clicked()
-                        {
-                            event = Some(FactTypesEvent::Select(fact.key.clone()));
-                        }
-                    });
-                    row.col(|ui| {
-                        ui.horizontal(|ui| {
-                            if ui.small_button(tr("common.edit")).clicked() {
+                        row.col(|ui| {
+                            selectable_cell(
+                                ui,
+                                fact.category.as_deref().unwrap_or_default(),
+                                &fact.key,
+                                &mut event,
+                            );
+                        });
+                        row.col(|ui| {
+                            if ui
+                                .add(
+                                    egui::Label::new(scope_label(fact.scope)).sense(Sense::click()),
+                                )
+                                .clicked()
+                            {
                                 event = Some(FactTypesEvent::Select(fact.key.clone()));
                             }
-                            if !fact.is_builtin {
-                                if fact.event_count > 0 {
-                                    ui.add_enabled(false, egui::Button::new(tr("common.delete")))
-                                        .on_hover_text(tr_args(
-                                            "fact_types.delete_in_use",
-                                            &[("count", fact.event_count.to_string())],
-                                        ));
-                                } else {
-                                    ui.menu_button(tr("common.delete"), |ui| {
-                                        ui.label(tr_args(
-                                            "fact_types.delete_confirm",
-                                            &[("label", fact_label(&fact.key, &fact.label))],
-                                        ));
-                                        if ui.button(tr("common.confirm")).clicked() {
-                                            event = Some(FactTypesEvent::Delete(fact.key.clone()));
-                                            ui.close();
-                                        }
-                                        if ui.button(tr("common.cancel")).clicked() {
-                                            ui.close();
-                                        }
-                                    });
-                                }
+                        });
+                        row.col(|ui| {
+                            if ui
+                                .add(egui::Label::new(kind_label(fact.kind)).sense(Sense::click()))
+                                .clicked()
+                            {
+                                event = Some(FactTypesEvent::Select(fact.key.clone()));
                             }
+                        });
+                        row.col(|ui| {
+                            selectable_cell(
+                                ui,
+                                fact.gedcom_tag.as_deref().unwrap_or_default(),
+                                &fact.key,
+                                &mut event,
+                            );
+                        });
+                        row.col(|ui| {
+                            if ui
+                                .add(
+                                    egui::Label::new(fact.role_count.to_string())
+                                        .sense(Sense::click()),
+                                )
+                                .clicked()
+                            {
+                                event = Some(FactTypesEvent::Select(fact.key.clone()));
+                            }
+                        });
+                        row.col(|ui| {
+                            if ui
+                                .add(
+                                    egui::Label::new(fact.event_count.to_string())
+                                        .sense(Sense::click()),
+                                )
+                                .clicked()
+                            {
+                                event = Some(FactTypesEvent::Select(fact.key.clone()));
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.horizontal(|ui| {
+                                if ui.small_button(tr("common.edit")).clicked() {
+                                    event = Some(FactTypesEvent::Select(fact.key.clone()));
+                                }
+                                if !fact.is_builtin {
+                                    if fact.event_count > 0 {
+                                        ui.add_enabled(
+                                            false,
+                                            egui::Button::new(tr("common.delete")),
+                                        )
+                                        .on_hover_text(
+                                            tr_args(
+                                                "fact_types.delete_in_use",
+                                                &[("count", fact.event_count.to_string())],
+                                            ),
+                                        );
+                                    } else {
+                                        ui.menu_button(tr("common.delete"), |ui| {
+                                            ui.label(tr_args(
+                                                "fact_types.delete_confirm",
+                                                &[("label", fact_label(&fact.key, &fact.label))],
+                                            ));
+                                            if ui.button(tr("common.confirm")).clicked() {
+                                                event =
+                                                    Some(FactTypesEvent::Delete(fact.key.clone()));
+                                                ui.close();
+                                            }
+                                            if ui.button(tr("common.cancel")).clicked() {
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                }
+                            });
                         });
                     });
                 });
-            });
+        });
         if let Some(column) = sort_clicked {
             toggle_sort(state, column);
         }

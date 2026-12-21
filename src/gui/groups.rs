@@ -4,6 +4,7 @@ use egui::{RichText, Ui};
 
 use crate::db::Person;
 use crate::db::groups::{GroupDraft, GroupMember, GroupSummary};
+use crate::gui::drawer;
 use crate::gui::person_criteria::PersonCriteriaFields;
 use crate::gui::watchlist::PersonRow;
 use crate::i18n::{tr, tr_args};
@@ -104,7 +105,7 @@ pub fn show(
     rows: &[PersonRow],
 ) -> Option<GroupEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text(tr("groups.filter_hint")));
         if ui
@@ -124,42 +125,10 @@ pub fn show(
         }
     });
     ui.separator();
-    ui.horizontal_top(|ui| {
+    if drawer::stacks_vertically(ui) {
         ui.vertical(|ui| {
-            ui.set_width(300.0);
-            let needle = state.filter.trim().to_lowercase();
-            egui::ScrollArea::vertical()
-                .id_salt("group_list")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if state.groups.is_empty() {
-                        ui.label(RichText::new(tr("groups.empty")).weak().small());
-                    }
-                    for group in &state.groups {
-                        if !needle.is_empty() && !group.name.to_lowercase().contains(&needle) {
-                            continue;
-                        }
-                        let selected = state.selected.as_deref() == Some(group.id.as_str());
-                        let label = tr_args(
-                            "groups.list_item",
-                            &[
-                                ("name", group.name.clone()),
-                                ("count", group.member_count.to_string()),
-                            ],
-                        );
-                        ui.horizontal(|ui| {
-                            if let Some(color) = group.color {
-                                crate::gui::symbols::color_swatch(ui, color32(color));
-                            }
-                            if ui.selectable_label(selected, label).clicked() {
-                                event = Some(GroupEvent::Select(group.id.clone()));
-                            }
-                        });
-                    }
-                });
-        });
-        ui.separator();
-        ui.vertical(|ui| {
+            group_list(ui, state, &mut event, true);
+            ui.separator();
             egui::ScrollArea::vertical()
                 .id_salt("group_editor")
                 .auto_shrink([false, false])
@@ -167,8 +136,62 @@ pub fn show(
                     group_editor(ui, state, people, surname_first, rows, &mut event)
                 });
         });
-    });
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| group_list(ui, state, &mut event, false));
+            ui.separator();
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("group_editor")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        group_editor(ui, state, people, surname_first, rows, &mut event)
+                    });
+            });
+        });
+    }
     event
+}
+
+fn group_list(ui: &mut Ui, state: &mut GroupsState, event: &mut Option<GroupEvent>, compact: bool) {
+    if compact {
+        ui.set_width(ui.available_width());
+    } else {
+        ui.set_width(300.0);
+    }
+    let needle = state.filter.trim().to_lowercase();
+    let mut list = egui::ScrollArea::vertical()
+        .id_salt("group_list")
+        .auto_shrink([false, false]);
+    if compact {
+        list = list.max_height(180.0);
+    }
+    list.show(ui, |ui| {
+        if state.groups.is_empty() {
+            ui.label(RichText::new(tr("groups.empty")).weak().small());
+        }
+        for group in &state.groups {
+            if !needle.is_empty() && !group.name.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let selected = state.selected.as_deref() == Some(group.id.as_str());
+            let label = tr_args(
+                "groups.list_item",
+                &[
+                    ("name", group.name.clone()),
+                    ("count", group.member_count.to_string()),
+                ],
+            );
+            ui.horizontal(|ui| {
+                if let Some(color) = group.color {
+                    crate::gui::symbols::color_swatch(ui, color32(color));
+                }
+                if ui.selectable_label(selected, label).clicked() {
+                    *event = Some(GroupEvent::Select(group.id.clone()));
+                }
+            });
+        }
+    });
 }
 
 fn color32(value: u32) -> egui::Color32 {

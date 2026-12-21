@@ -6,6 +6,7 @@ use egui::{RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
 use crate::db::notes::{NoteListRow, NoteOwner, NoteOwnerKind};
+use crate::gui::drawer;
 use crate::i18n::{tr, tr_args};
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -96,7 +97,7 @@ fn column_widths(available: f32) -> NoteColumnWidths {
 /// Draws the Notes tab.
 pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text(tr("notes.filter_hint")));
         if ui
@@ -172,108 +173,111 @@ pub fn show(ui: &mut Ui, state: &mut NotesViewState) -> Option<NotesViewEvent> {
     ui.allocate_ui(egui::vec2(ui.available_width(), grid_height), |ui| {
         let widths = column_widths(ui.available_width());
         let mut sort_clicked = None;
-        TableBuilder::new(ui)
-            .striped(true)
-            .column(Column::initial(widths.kind).clip(true))
-            .column(Column::initial(widths.owner).clip(true))
-            .column(Column::remainder().clip(true))
-            .column(Column::initial(widths.updated).clip(true))
-            .column(Column::initial(widths.actions).clip(true))
-            .header(22.0, |mut header| {
-                for column in [
-                    NoteSort::Kind,
-                    NoteSort::Owner,
-                    NoteSort::Note,
-                    NoteSort::Updated,
-                ] {
+        drawer::scrollable_table(ui, "notes_table", 660.0, |ui| {
+            TableBuilder::new(ui)
+                .striped(true)
+                .column(Column::initial(widths.kind).clip(true))
+                .column(Column::initial(widths.owner).clip(true))
+                .column(Column::remainder().clip(true))
+                .column(Column::initial(widths.updated).clip(true))
+                .column(Column::initial(widths.actions).clip(true))
+                .header(22.0, |mut header| {
+                    for column in [
+                        NoteSort::Kind,
+                        NoteSort::Owner,
+                        NoteSort::Note,
+                        NoteSort::Updated,
+                    ] {
+                        header.col(|ui| {
+                            let strong = state.sort.map(|(active, _)| active) == Some(column);
+                            let text = tr(column.label());
+                            let label = egui::Label::new(if strong {
+                                RichText::new(text).strong()
+                            } else {
+                                RichText::new(text)
+                            })
+                            .sense(Sense::click());
+                            if ui.add(label).clicked() {
+                                sort_clicked = Some(column);
+                            }
+                        });
+                    }
                     header.col(|ui| {
-                        let strong = state.sort.map(|(active, _)| active) == Some(column);
-                        let text = tr(column.label());
-                        let label = egui::Label::new(if strong {
-                            RichText::new(text).strong()
-                        } else {
-                            RichText::new(text)
-                        })
-                        .sense(Sense::click());
-                        if ui.add(label).clicked() {
-                            sort_clicked = Some(column);
-                        }
+                        ui.label(RichText::new(tr("notes.column_actions")).strong());
                     });
-                }
-                header.col(|ui| {
-                    ui.label(RichText::new(tr("notes.column_actions")).strong());
-                });
-            })
-            .body(|body| {
-                body.rows(ROW_HEIGHT, visible.len(), |mut row| {
-                    let Some(&index) = visible.get(row.index()) else {
-                        return;
-                    };
-                    let Some(record) = state.notes.get(index) else {
-                        return;
-                    };
-                    row.set_selected(selected_id.as_deref() == Some(record.id.as_str()));
-                    row.col(|ui| {
-                        let response = ui.add(
-                            egui::Label::new(tr(record.owner.kind().label_key()))
-                                .sense(Sense::click()),
-                        );
-                        if response.clicked() {
-                            new_selected = Some(record.id.clone());
-                        }
-                    });
-                    row.col(|ui| {
-                        ui.horizontal(|ui| {
-                            let label = owner_display(record);
-                            if ui.link(label).clicked() {
-                                event = Some(NotesViewEvent::OpenOwner {
+                })
+                .body(|body| {
+                    body.rows(ROW_HEIGHT, visible.len(), |mut row| {
+                        let Some(&index) = visible.get(row.index()) else {
+                            return;
+                        };
+                        let Some(record) = state.notes.get(index) else {
+                            return;
+                        };
+                        row.set_selected(selected_id.as_deref() == Some(record.id.as_str()));
+                        row.col(|ui| {
+                            let response = ui.add(
+                                egui::Label::new(tr(record.owner.kind().label_key()))
+                                    .sense(Sense::click()),
+                            );
+                            if response.clicked() {
+                                new_selected = Some(record.id.clone());
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.horizontal(|ui| {
+                                let label = owner_display(record);
+                                if ui.link(label).clicked() {
+                                    event = Some(NotesViewEvent::OpenOwner {
+                                        owner: record.owner.clone(),
+                                        citation_source_id: record.citation_source_id.clone(),
+                                    });
+                                }
+                                if record.private {
+                                    ui.label(RichText::new(tr("notes.private")).weak().small());
+                                }
+                                if !record.owner_detail.trim().is_empty() {
+                                    ui.label(RichText::new(&record.owner_detail).weak().small());
+                                }
+                            });
+                        });
+                        row.col(|ui| {
+                            let first = record.body.lines().next().unwrap_or_default();
+                            let response =
+                                ui.add(egui::Label::new(first).truncate().sense(Sense::click()));
+                            if response.clicked() {
+                                new_selected = Some(record.id.clone());
+                            }
+                            if record.body.contains('\n') || record.body.chars().count() > 60 {
+                                response.on_hover_text(&record.body);
+                            }
+                        });
+                        row.col(|ui| {
+                            let updated = if record.updated_at.trim().is_empty() {
+                                "\u{2014}"
+                            } else {
+                                record.updated_at.as_str()
+                            };
+                            let response = ui.add(
+                                egui::Label::new(RichText::new(updated).weak())
+                                    .sense(Sense::click()),
+                            );
+                            if response.clicked() {
+                                new_selected = Some(record.id.clone());
+                            }
+                        });
+                        row.col(|ui| {
+                            if ui.small_button(tr("common.edit")).clicked() {
+                                event = Some(NotesViewEvent::EditNote {
                                     owner: record.owner.clone(),
-                                    citation_source_id: record.citation_source_id.clone(),
+                                    note_id: record.id.clone(),
+                                    owner_label: owner_display(record).to_string(),
                                 });
-                            }
-                            if record.private {
-                                ui.label(RichText::new(tr("notes.private")).weak().small());
-                            }
-                            if !record.owner_detail.trim().is_empty() {
-                                ui.label(RichText::new(&record.owner_detail).weak().small());
                             }
                         });
                     });
-                    row.col(|ui| {
-                        let first = record.body.lines().next().unwrap_or_default();
-                        let response =
-                            ui.add(egui::Label::new(first).truncate().sense(Sense::click()));
-                        if response.clicked() {
-                            new_selected = Some(record.id.clone());
-                        }
-                        if record.body.contains('\n') || record.body.chars().count() > 60 {
-                            response.on_hover_text(&record.body);
-                        }
-                    });
-                    row.col(|ui| {
-                        let updated = if record.updated_at.trim().is_empty() {
-                            "\u{2014}"
-                        } else {
-                            record.updated_at.as_str()
-                        };
-                        let response = ui.add(
-                            egui::Label::new(RichText::new(updated).weak()).sense(Sense::click()),
-                        );
-                        if response.clicked() {
-                            new_selected = Some(record.id.clone());
-                        }
-                    });
-                    row.col(|ui| {
-                        if ui.small_button(tr("common.edit")).clicked() {
-                            event = Some(NotesViewEvent::EditNote {
-                                owner: record.owner.clone(),
-                                note_id: record.id.clone(),
-                                owner_label: owner_display(record).to_string(),
-                            });
-                        }
-                    });
                 });
-            });
+        });
         if let Some(column) = sort_clicked {
             toggle_sort(state, column);
         }

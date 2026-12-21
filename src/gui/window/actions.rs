@@ -58,8 +58,8 @@ use crate::gui::search_replace::{self as search_replace_ui, SearchReplaceEvent};
 use crate::gui::semantic_check::{self as semantic_check_ui, SemanticCheckEvent};
 use crate::gui::soundex;
 use crate::gui::sources::{self, SourcesEvent};
-use crate::gui::tabs;
 use crate::gui::tasks::{self as task_ui, TaskAttachOutcome, TaskAttachState, TaskEvent};
+use crate::gui::view_mode::ViewMode;
 use crate::gui::watchlist;
 use crate::gui::watchlist::WatchEvent;
 use crate::gui::welcome;
@@ -69,7 +69,7 @@ use crate::model::media_repair::MediaRepairMatch;
 use crate::model::relationship::Kinship;
 use crate::report::research_log::ResearchLogReport;
 use eframe::Frame;
-use egui::Ui;
+use egui::{Align, Layout, Ui};
 use std::path::{Path, PathBuf};
 
 use super::RECENT_TREES_KEY;
@@ -903,6 +903,41 @@ impl TreeWindow {
         }
     }
 
+    /// Renders a secondary reference view in the collapsible right drawer.
+    pub(super) fn secondary_drawer(&mut self, ui: &mut Ui, view: ViewMode) {
+        let mut collapse = false;
+        ui.horizontal(|ui| {
+            ui.heading(crate::i18n::tr(view.label_key()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .button("×")
+                    .on_hover_text(crate::i18n::tr("view_mode.collapse_drawer"))
+                    .clicked()
+                {
+                    collapse = true;
+                }
+            });
+        });
+        if collapse {
+            self.view = ViewMode::Graph;
+            return;
+        }
+        ui.separator();
+        match view {
+            ViewMode::Couples => self.couples_tab(ui),
+            ViewMode::Associations => self.associations_tab(ui),
+            ViewMode::Places => self.places_tab(ui),
+            ViewMode::Events => self.events_tab(ui),
+            ViewMode::Research => self.research_tab(ui),
+            ViewMode::Notes => self.notes_tab(ui),
+            ViewMode::Citations => self.citations_tab(ui),
+            ViewMode::Sources => self.sources_tab(ui),
+            ViewMode::Repositories => self.repositories_tab(ui),
+            ViewMode::FactTypes => self.fact_types_tab(ui),
+            ViewMode::Graph | ViewMode::People | ViewMode::Map | ViewMode::Media => {}
+        }
+    }
+
     /// Renders the Watch List tab and applies the grid's events.
     pub(super) fn watch_list(&mut self, ui: &mut Ui) {
         let events = watchlist::show(
@@ -1114,33 +1149,33 @@ impl TreeWindow {
             FindTarget::Person(id) => self.focus_person(&id),
             FindTarget::Family(id) => self.open_couple_family(&id),
             FindTarget::Place(id) => {
-                self.tab = tabs::AppTab::Places;
+                self.view = ViewMode::Places;
                 self.load_place_draft(&id);
             }
             FindTarget::Source(id) => {
-                self.tab = tabs::AppTab::Sources;
+                self.view = ViewMode::Sources;
                 self.load_source_draft(&id);
             }
             FindTarget::Repository(id) => {
-                self.tab = tabs::AppTab::Repositories;
+                self.view = ViewMode::Repositories;
                 self.load_repository_draft(&id);
             }
             FindTarget::Task(id) => {
-                self.tab = tabs::AppTab::Research;
+                self.view = ViewMode::Research;
                 self.research.tab = research_ui::ResearchTab::Tasks;
                 self.load_task_draft(&id);
             }
             FindTarget::Group(id) => {
-                self.tab = tabs::AppTab::Research;
+                self.view = ViewMode::Research;
                 self.research.tab = research_ui::ResearchTab::Groups;
                 self.load_group_draft(&id);
             }
             FindTarget::Media(id) => {
-                self.tab = tabs::AppTab::Media;
+                self.view = ViewMode::Media;
                 self.load_media_draft(&id);
             }
             FindTarget::FactType(key) => {
-                self.tab = tabs::AppTab::FactTypes;
+                self.view = ViewMode::FactTypes;
                 self.load_fact_type_draft(&key);
             }
         }
@@ -1191,7 +1226,7 @@ impl TreeWindow {
         self.pedigree.mode = pedigree::GraphMode::Family;
         self.pedigree.family_root_id = Some(root);
         self.pedigree.family_id = Some(family_id.to_string());
-        self.tab = tabs::AppTab::Graph;
+        self.view = ViewMode::Graph;
         self.rebuild_scene_layout();
         self.canvas.pending_framing = true;
     }
@@ -1418,7 +1453,7 @@ impl TreeWindow {
                 }
             },
             CitationsViewEvent::OpenSource(source_id) => {
-                self.tab = tabs::AppTab::Sources;
+                self.view = ViewMode::Sources;
                 self.load_source_draft(&source_id);
             }
             CitationsViewEvent::OpenPerson(person_id) => self.focus_person(&person_id),
@@ -1441,10 +1476,10 @@ impl TreeWindow {
                 NoteOwner::Event(id) => self.open_event_editor(&id),
                 NoteOwner::Citation(id) => {
                     self.citations_view.select(Some(&id));
-                    self.tab = tabs::AppTab::Citations;
+                    self.view = ViewMode::Citations;
                 }
                 NoteOwner::Place(id) => {
-                    self.tab = tabs::AppTab::Places;
+                    self.view = ViewMode::Places;
                     self.load_place_draft(&id);
                 }
             },
@@ -1482,7 +1517,7 @@ impl TreeWindow {
             EventsEvent::SelectPlace(place_id) => {
                 self.places.selected = Some(place_id);
                 self.places.loaded = false;
-                self.tab = tabs::AppTab::Places;
+                self.view = ViewMode::Places;
             }
         }
     }
@@ -1569,7 +1604,7 @@ impl TreeWindow {
     pub(super) fn open_place_from_map(&mut self, id: String) {
         self.places.loaded = false;
         self.places.selected = Some(id);
-        self.tab = tabs::AppTab::Places;
+        self.view = ViewMode::Places;
         self.reload_places();
     }
 
@@ -2878,7 +2913,7 @@ impl TreeWindow {
                     }
                 }
                 MediaRepairEvent::Edit(id) => {
-                    self.tab = tabs::AppTab::Media;
+                    self.view = ViewMode::Media;
                     self.media.loaded = false;
                     self.media.selected = Some(id);
                     self.reload_media();
@@ -2961,6 +2996,12 @@ impl TreeWindow {
         match self.app.set_root_person(person_id) {
             Ok(()) => {
                 self.session.tree_settings.root_person_id = person_id.map(str::to_string);
+                if self.pedigree.mode == pedigree::GraphMode::Focal {
+                    self.pedigree.focal_id = person_id.map(str::to_string);
+                    self.pedigree.expanded.clear();
+                    self.rebuild_scene_layout();
+                    self.canvas.pending_framing = true;
+                }
                 self.reload_rows();
             }
             Err(error) => self.app.set_status(super::error_status(error)),
@@ -3633,7 +3674,7 @@ impl TreeWindow {
         self.places.draft.longitude = format!("{:.6}", hit.longitude);
         self.places.editing = true;
         self.places.error = None;
-        self.tab = tabs::AppTab::Places;
+        self.view = ViewMode::Places;
     }
 
     pub(super) fn show_gazetteer_on_map(&mut self, hit: GazetteerHit) {
@@ -3642,7 +3683,7 @@ impl TreeWindow {
         self.map.loaded = false;
         self.reload_map();
         self.map.focus(hit.latitude, hit.longitude, 12);
-        self.tab = tabs::AppTab::Map;
+        self.view = ViewMode::Map;
     }
 
     pub(super) fn open_merge_dialog(&mut self, keep: Option<String>) {
@@ -3806,7 +3847,7 @@ impl TreeWindow {
     /// on its node, so a relative click always lands on the right place.
     pub(super) fn focus_person(&mut self, person_id: &str) {
         self.app.set_selected_person(Some(person_id.to_string()));
-        self.tab = tabs::AppTab::Graph;
+        self.view = ViewMode::Graph;
         if let Some(node) = self
             .canvas
             .scene
@@ -3816,6 +3857,22 @@ impl TreeWindow {
         {
             self.canvas.viewport.pan =
                 pan_centering(node.bounds.center(), self.canvas.viewport.zoom);
+            return;
+        }
+        if self.pedigree.mode == pedigree::GraphMode::Focal {
+            self.pedigree.focal_id = Some(person_id.to_string());
+            self.pedigree.expanded.clear();
+            self.rebuild_scene_layout();
+            if let Some(node) = self
+                .canvas
+                .scene
+                .nodes
+                .iter()
+                .find(|node| node.person_id == person_id)
+            {
+                self.canvas.viewport.pan =
+                    pan_centering(node.bounds.center(), self.canvas.viewport.zoom);
+            }
         }
     }
 

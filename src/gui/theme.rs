@@ -1,8 +1,50 @@
 //! Applies [`AppConfig`] to an `egui::Context` without restarting.
 
-use egui::{Context, TextStyle, ThemePreference};
+use egui::{Color32, Context, TextStyle, ThemePreference};
 
 use crate::config::AppConfig;
+
+/// Theme-aware colors used by the graph canvas and node cards.
+#[derive(Debug, Clone, Copy)]
+pub struct CanvasPalette {
+    pub background: Color32,
+    pub node_fill: Color32,
+    pub node_border: Color32,
+    pub node_shadow: Color32,
+    pub node_text: Color32,
+    pub node_muted: Color32,
+    pub connector: Color32,
+}
+
+impl CanvasPalette {
+    pub fn for_dark_mode(dark: bool) -> Self {
+        if dark {
+            Self {
+                background: Color32::from_rgb(27, 32, 38),
+                node_fill: Color32::from_rgb(255, 255, 255),
+                node_border: Color32::from_rgb(196, 204, 214),
+                node_shadow: Color32::from_rgba_unmultiplied(0, 0, 0, 96),
+                node_text: Color32::from_rgb(24, 30, 38),
+                node_muted: Color32::from_rgb(92, 103, 117),
+                connector: Color32::from_rgb(132, 145, 160),
+            }
+        } else {
+            Self {
+                background: Color32::from_rgb(233, 237, 242),
+                node_fill: Color32::from_rgb(255, 255, 255),
+                node_border: Color32::from_rgb(198, 206, 216),
+                node_shadow: Color32::from_rgba_unmultiplied(15, 23, 42, 36),
+                node_text: Color32::from_rgb(27, 33, 42),
+                node_muted: Color32::from_rgb(98, 109, 123),
+                connector: Color32::from_rgb(118, 130, 145),
+            }
+        }
+    }
+}
+
+pub fn canvas_palette(dark: bool) -> CanvasPalette {
+    CanvasPalette::for_dark_mode(dark)
+}
 
 /// The font size that maps to zoom 1.0.
 pub const BASELINE_FONT_SIZE: f32 = 14.0;

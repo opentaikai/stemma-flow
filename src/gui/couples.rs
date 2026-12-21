@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use egui::{RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
+use crate::gui::drawer;
 use crate::i18n::tr;
 use crate::model::couples::Couple;
 
@@ -125,7 +126,7 @@ fn text(left: Option<String>, right: Option<String>) -> Ordering {
 /// Draws the Couples tab and returns requested actions.
 pub fn show(ui: &mut Ui, state: &mut CouplesState, rows: &[Couple]) -> Vec<CouplesEvent> {
     let mut events = Vec::new();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         let response = ui.add(
             egui::TextEdit::singleline(&mut state.filter).hint_text(tr("couples.filter_hint")),
@@ -163,80 +164,86 @@ pub fn show(ui: &mut Ui, state: &mut CouplesState, rows: &[Couple]) -> Vec<Coupl
     }
 
     let mut sort_clicked = None;
-    TableBuilder::new(ui)
-        .striped(true)
-        .resizable(true)
-        .column(Column::auto().at_least(130.0))
-        .column(Column::auto().at_least(130.0))
-        .column(Column::auto().at_least(90.0))
-        .column(Column::auto().at_least(110.0))
-        .column(Column::auto().at_least(70.0))
-        .column(Column::auto().at_least(110.0))
-        .header(22.0, |mut header| {
-            for column in [
-                CoupleSort::Partner1,
-                CoupleSort::Partner2,
-                CoupleSort::Married,
-                CoupleSort::Place,
-                CoupleSort::Children,
-            ] {
+    drawer::scrollable_table(ui, "couples_table", 700.0, |ui| {
+        TableBuilder::new(ui)
+            .striped(true)
+            .resizable(true)
+            .column(Column::auto().at_least(130.0))
+            .column(Column::auto().at_least(130.0))
+            .column(Column::auto().at_least(90.0))
+            .column(Column::auto().at_least(110.0))
+            .column(Column::auto().at_least(70.0))
+            .column(Column::auto().at_least(110.0))
+            .header(22.0, |mut header| {
+                for column in [
+                    CoupleSort::Partner1,
+                    CoupleSort::Partner2,
+                    CoupleSort::Married,
+                    CoupleSort::Place,
+                    CoupleSort::Children,
+                ] {
+                    header.col(|ui| {
+                        let arrow = match state.sort {
+                            Some((active, true)) if active == column => {
+                                crate::gui::symbols::SORT_ASC
+                            }
+                            Some((active, false)) if active == column => {
+                                crate::gui::symbols::SORT_DESC
+                            }
+                            _ => "",
+                        };
+                        let text = format!("{}{}", tr(column.label()), arrow);
+                        let active = state.sort.map(|(active, _)| active) == Some(column);
+                        let label = egui::Label::new(if active {
+                            RichText::new(text).strong()
+                        } else {
+                            RichText::new(text)
+                        })
+                        .sense(Sense::click());
+                        if ui.add(label).clicked() {
+                            sort_clicked = Some(column);
+                        }
+                    });
+                }
                 header.col(|ui| {
-                    let arrow = match state.sort {
-                        Some((active, true)) if active == column => crate::gui::symbols::SORT_ASC,
-                        Some((active, false)) if active == column => crate::gui::symbols::SORT_DESC,
-                        _ => "",
+                    ui.label(RichText::new(tr("common.actions")).strong());
+                });
+            })
+            .body(|body| {
+                body.rows(ROW_HEIGHT, state.view.len(), |mut row| {
+                    let Some(&index) = state.view.get(row.index()) else {
+                        return;
                     };
-                    let text = format!("{}{}", tr(column.label()), arrow);
-                    let active = state.sort.map(|(active, _)| active) == Some(column);
-                    let label = egui::Label::new(if active {
-                        RichText::new(text).strong()
-                    } else {
-                        RichText::new(text)
-                    })
-                    .sense(Sense::click());
-                    if ui.add(label).clicked() {
-                        sort_clicked = Some(column);
-                    }
-                });
-            }
-            header.col(|ui| {
-                ui.label(RichText::new(tr("common.actions")).strong());
-            });
-        })
-        .body(|body| {
-            body.rows(ROW_HEIGHT, state.view.len(), |mut row| {
-                let Some(&index) = state.view.get(row.index()) else {
-                    return;
-                };
-                let Some(couple) = rows.get(index) else {
-                    return;
-                };
-                row.col(|ui| {
-                    if let Some(id) = &couple.partner1_id {
-                        clickable_person(ui, &couple.partner1_name, id, &mut events);
-                    }
-                });
-                row.col(|ui| {
-                    if let Some(id) = &couple.partner2_id {
-                        clickable_person(ui, &couple.partner2_name, id, &mut events);
-                    }
-                });
-                row.col(|ui| {
-                    ui.label(couple.marriage_date.as_deref().unwrap_or(""));
-                });
-                row.col(|ui| {
-                    ui.label(couple.marriage_place.as_deref().unwrap_or(""));
-                });
-                row.col(|ui| {
-                    ui.label(couple.child_count.to_string());
-                });
-                row.col(|ui| {
-                    if ui.button(tr("couples.open_family")).clicked() {
-                        events.push(CouplesEvent::OpenFamily(couple.family_id.clone()));
-                    }
+                    let Some(couple) = rows.get(index) else {
+                        return;
+                    };
+                    row.col(|ui| {
+                        if let Some(id) = &couple.partner1_id {
+                            clickable_person(ui, &couple.partner1_name, id, &mut events);
+                        }
+                    });
+                    row.col(|ui| {
+                        if let Some(id) = &couple.partner2_id {
+                            clickable_person(ui, &couple.partner2_name, id, &mut events);
+                        }
+                    });
+                    row.col(|ui| {
+                        ui.label(couple.marriage_date.as_deref().unwrap_or(""));
+                    });
+                    row.col(|ui| {
+                        ui.label(couple.marriage_place.as_deref().unwrap_or(""));
+                    });
+                    row.col(|ui| {
+                        ui.label(couple.child_count.to_string());
+                    });
+                    row.col(|ui| {
+                        if ui.button(tr("couples.open_family")).clicked() {
+                            events.push(CouplesEvent::OpenFamily(couple.family_id.clone()));
+                        }
+                    });
                 });
             });
-        });
+    });
     if let Some(column) = sort_clicked {
         state.toggle_sort(column);
     }

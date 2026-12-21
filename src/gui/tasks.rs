@@ -4,6 +4,7 @@ use egui::{Context, RichText, Ui, Window};
 
 use crate::db::tasks::{TaskDraft, TaskOwner, TaskStatus, TaskSummary};
 use crate::gui::date_picker::date_edit;
+use crate::gui::drawer;
 use crate::i18n::{tr, tr_args, trn};
 
 const PRIORITIES: [(Option<i64>, &str); 5] = [
@@ -147,7 +148,7 @@ pub fn filtered_tasks(state: &TasksState) -> Vec<&TaskSummary> {
 /// Draws the task list and editor.
 pub fn show(ui: &mut Ui, state: &mut TasksState) -> Option<TaskEvent> {
     let mut event = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text(tr("tasks.filter_hint")));
         if ui
@@ -205,53 +206,71 @@ pub fn show(ui: &mut Ui, state: &mut TasksState) -> Option<TaskEvent> {
         }
     });
     ui.separator();
-    ui.horizontal_top(|ui| {
+    if drawer::stacks_vertically(ui) {
         ui.vertical(|ui| {
-            ui.set_width(470.0);
-            let visible = filtered_tasks(state);
-            egui::ScrollArea::vertical()
-                .id_salt("task_log")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if visible.is_empty() {
-                        ui.label(RichText::new(tr("tasks.empty")).weak().small());
-                    }
-                    for task in visible {
-                        let selected = state.selected.as_deref() == Some(task.id.as_str());
-                        ui.horizontal(|ui| {
-                            if ui.selectable_label(selected, &task.title).clicked() {
-                                event = Some(TaskEvent::Select(task.id.clone()));
-                            }
-                            ui.label(RichText::new(task_status_label(task.status)).weak().small());
-                            if let Some(priority) = task.priority {
-                                ui.label(
-                                    RichText::new(priority_text(Some(priority))).weak().small(),
-                                );
-                            }
-                            if let Some(folder) = &task.folder {
-                                ui.label(RichText::new(folder).weak().small());
-                            }
-                            if let Some(due) = &task.due_date {
-                                ui.label(RichText::new(due).weak().small());
-                            }
-                            ui.label(
-                                RichText::new(trn("tasks.links", task.link_count))
-                                    .weak()
-                                    .small(),
-                            );
-                        });
-                    }
-                });
-        });
-        ui.separator();
-        ui.vertical(|ui| {
+            task_list(ui, state, &mut event, true);
+            ui.separator();
             egui::ScrollArea::vertical()
                 .id_salt("task_editor")
                 .auto_shrink([false, false])
                 .show(ui, |ui| task_editor(ui, state, &mut event));
         });
-    });
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| task_list(ui, state, &mut event, false));
+            ui.separator();
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("task_editor")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| task_editor(ui, state, &mut event));
+            });
+        });
+    }
     event
+}
+
+fn task_list(ui: &mut Ui, state: &mut TasksState, event: &mut Option<TaskEvent>, compact: bool) {
+    if compact {
+        ui.set_width(ui.available_width());
+    } else {
+        ui.set_width(470.0);
+    }
+    let visible = filtered_tasks(state);
+    let mut list = egui::ScrollArea::vertical()
+        .id_salt("task_log")
+        .auto_shrink([false, false]);
+    if compact {
+        list = list.max_height(180.0);
+    }
+    list.show(ui, |ui| {
+        if visible.is_empty() {
+            ui.label(RichText::new(tr("tasks.empty")).weak().small());
+        }
+        for task in visible {
+            let selected = state.selected.as_deref() == Some(task.id.as_str());
+            ui.horizontal_wrapped(|ui| {
+                if ui.selectable_label(selected, &task.title).clicked() {
+                    *event = Some(TaskEvent::Select(task.id.clone()));
+                }
+                ui.label(RichText::new(task_status_label(task.status)).weak().small());
+                if let Some(priority) = task.priority {
+                    ui.label(RichText::new(priority_text(Some(priority))).weak().small());
+                }
+                if let Some(folder) = &task.folder {
+                    ui.label(RichText::new(folder).weak().small());
+                }
+                if let Some(due) = &task.due_date {
+                    ui.label(RichText::new(due).weak().small());
+                }
+                ui.label(
+                    RichText::new(trn("tasks.links", task.link_count))
+                        .weak()
+                        .small(),
+                );
+            });
+        }
+    });
 }
 
 fn task_editor(ui: &mut Ui, state: &mut TasksState, event: &mut Option<TaskEvent>) {

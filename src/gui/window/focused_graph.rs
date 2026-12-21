@@ -7,13 +7,15 @@ use egui::{Align2, FontId, Layout, PointerButton, RichText, Sense, Ui};
 
 use crate::db::FamilyTree;
 use crate::db::focused::{FocusedMode, PersonContext};
+use crate::gui::canvas_hud::{self, HudAction};
 use crate::gui::connectors::paint_connectors;
 use crate::gui::nodes::{hit_test, paint_nodes};
+use crate::gui::theme;
 use crate::i18n::tr;
 
 use super::canvas_state::CanvasState;
 
-const PEDIGREE_GENERATIONS: [usize; 2] = [5, 6];
+const PEDIGREE_GENERATIONS: [usize; 3] = [3, 5, 6];
 const DESCENDANT_GENERATIONS: [usize; 6] = [2, 3, 4, 5, 6, 7];
 
 /// What the focused graph asks the shell to do.
@@ -51,7 +53,7 @@ impl FocusedGraphState {
             root_id,
             root_name,
             mode: FocusedMode::Pedigree,
-            generations: 5,
+            generations: 3,
             tree: FamilyTree::default(),
             canvas: CanvasState::default(),
             context: None,
@@ -76,9 +78,9 @@ fn mode_label(mode: FocusedMode) -> &'static str {
 
 fn default_generations(mode: FocusedMode) -> usize {
     match mode {
-        FocusedMode::Pedigree => 5,
+        FocusedMode::Pedigree => 3,
         FocusedMode::Family => 1,
-        FocusedMode::Descendants => 4,
+        FocusedMode::Descendants => 3,
     }
 }
 
@@ -178,9 +180,51 @@ pub(super) fn show(
         state.canvas.pending_framing = false;
     }
 
+    let palette = theme::canvas_palette(ui.visuals().dark_mode);
+    painter.rect_filled(viewport_rect, 0.0, palette.background);
+    let center_available = state
+        .canvas
+        .scene
+        .nodes
+        .iter()
+        .any(|node| node.person_id == state.root_id);
+    let hud = canvas_hud::show(ui, viewport_rect, None, center_available);
+    match hud.action {
+        Some(HudAction::ZoomIn) => {
+            state
+                .canvas
+                .viewport
+                .zoom_at(1.25, viewport_rect.center(), viewport_rect);
+        }
+        Some(HudAction::ZoomOut) => {
+            state
+                .canvas
+                .viewport
+                .zoom_at(0.8, viewport_rect.center(), viewport_rect);
+        }
+        Some(HudAction::FitToScreen) => state.canvas.fit_scene(viewport_rect),
+        Some(HudAction::CenterOnRoot) => {
+            if let Some(node) = state
+                .canvas
+                .scene
+                .nodes
+                .iter()
+                .find(|node| node.person_id == state.root_id)
+            {
+                state.canvas.viewport.pan =
+                    super::loading::pan_centering(node.bounds.center(), state.canvas.viewport.zoom);
+            }
+        }
+        Some(HudAction::FocusDepth(_)) | Some(HudAction::ShowAll) | None => {}
+    }
+    let pointer_over_hud = ui
+        .input(|input| input.pointer.hover_pos())
+        .is_some_and(|pos| hud.rect.contains(pos));
+
     let (scroll_y, pointer_pos) =
         ui.input(|input| (input.smooth_scroll_delta.y, input.pointer.hover_pos()));
     if response.hovered()
+        && !pointer_over_hud
         && let Some(cursor) = pointer_pos
     {
         state
@@ -188,23 +232,29 @@ pub(super) fn show(
             .viewport
             .apply_scroll_y(scroll_y, cursor, viewport_rect);
     }
-    if response.drag_started_by(PointerButton::Primary)
+    if !pointer_over_hud
+        && response.drag_started_by(PointerButton::Primary)
         && let Some(pos) = response.interact_pointer_pos()
     {
         let canvas_pos = state.canvas.viewport.screen_to_canvas(pos, viewport_rect);
         state.canvas.drag_started_on_node = hit_test(&state.canvas.scene, canvas_pos).is_some();
     }
     let pointer_delta = ui.input(|input| input.pointer.delta());
-    let pans = (response.dragged_by(PointerButton::Primary) && !state.canvas.drag_started_on_node)
-        || response.dragged_by(PointerButton::Middle);
+    let pans = !pointer_over_hud
+        && ((response.dragged_by(PointerButton::Primary) && !state.canvas.drag_started_on_node)
+            || response.dragged_by(PointerButton::Middle));
     if pans && pointer_delta != Vec2::ZERO {
         state.canvas.viewport.pan_by(pointer_delta);
     }
 
-    let hit = response.interact_pointer_pos().and_then(|pos| {
-        let canvas_pos = state.canvas.viewport.screen_to_canvas(pos, viewport_rect);
-        hit_test(&state.canvas.scene, canvas_pos).map(|node| node.person_id.clone())
-    });
+    let hit = if pointer_over_hud {
+        None
+    } else {
+        response.interact_pointer_pos().and_then(|pos| {
+            let canvas_pos = state.canvas.viewport.screen_to_canvas(pos, viewport_rect);
+            hit_test(&state.canvas.scene, canvas_pos).map(|node| node.person_id.clone())
+        })
+    };
     if let Some(person_id) = hit {
         if response.double_clicked() {
             let name = state
@@ -226,6 +276,7 @@ pub(super) fn show(
         &state.canvas.connectors,
         &state.canvas.viewport,
         viewport_rect,
+        palette.connector,
     );
     let badges = HashMap::new();
     paint_nodes(
@@ -235,6 +286,7 @@ pub(super) fn show(
         viewport_rect,
         state.selected.as_deref(),
         &badges,
+        &palette,
     );
     if state.canvas.scene.nodes.is_empty() && !state.loading {
         painter.text(

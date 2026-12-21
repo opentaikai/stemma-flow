@@ -17,7 +17,7 @@ mod placement;
 mod scene;
 
 pub use pedigree::build_pedigree_scene;
-pub use scene::{NodeGeom, TreeScene, UnionGeom, truncate_name};
+pub use scene::{BranchToggle, NodeGeom, TreeScene, UnionGeom, truncate_name};
 
 use egui::{Pos2, Rect};
 
@@ -45,8 +45,6 @@ pub(crate) const TRUNK_BOTTOM_MARGIN: f32 = 18.0;
 pub(crate) const TRUNK_LANE_SPACING: f32 = 12.0;
 /// Vertical gap between disconnected component boxes on the canvas grid.
 pub(crate) const COMPONENT_GAP: f32 = 120.0;
-/// Character budget for node name labels.
-const NAME_MAX_CHARS: usize = 16;
 
 /// Builds the canvas scene for `tree`.
 pub fn build_scene(tree: &FamilyTree, surname_first: bool) -> TreeScene {
@@ -112,6 +110,49 @@ pub fn relabel_scene_people(scene: &mut TreeScene, people: &[Person], surname_fi
     for node in &mut scene.nodes {
         if let Some(person) = updated.get(node.person_id.as_str()).copied() {
             node.display_name = scene::person_display_name(person, surname_first);
+        }
+    }
+}
+
+/// Formats a compact birth–death year caption from loaded vital dates.
+pub fn lifespan_text(dates: Option<&crate::db::people::VitalDates>) -> Option<String> {
+    let birth =
+        crate::model::person_search::year_of(dates.and_then(|dates| dates.birth.as_deref()));
+    let death =
+        crate::model::person_search::year_of(dates.and_then(|dates| dates.death.as_deref()));
+    match (birth, death) {
+        (Some(birth), Some(death)) => Some(format!("{birth}–{death}")),
+        (Some(year), None) => Some(crate::i18n::tr_args(
+            "inspector.lifespan_born",
+            &[("year", year.to_string())],
+        )),
+        (None, Some(year)) => Some(crate::i18n::tr_args(
+            "inspector.lifespan_died",
+            &[("year", year.to_string())],
+        )),
+        (None, None) => None,
+    }
+}
+
+/// Refreshes lifespan captions for every node in the scene.
+pub fn set_scene_lifespans(
+    scene: &mut TreeScene,
+    dates: &std::collections::HashMap<String, crate::db::people::VitalDates>,
+) {
+    for node in &mut scene.nodes {
+        node.lifespan = lifespan_text(dates.get(&node.person_id));
+    }
+}
+
+/// Refreshes lifespan captions for a changed set of people only.
+pub fn set_scene_lifespans_for(
+    scene: &mut TreeScene,
+    ids: &std::collections::BTreeSet<String>,
+    dates: &std::collections::HashMap<String, crate::db::people::VitalDates>,
+) {
+    for node in &mut scene.nodes {
+        if ids.contains(&node.person_id) {
+            node.lifespan = lifespan_text(dates.get(&node.person_id));
         }
     }
 }
@@ -590,6 +631,35 @@ mod tests {
     }
 
     #[test]
+    fn scene_lifespans_format_known_years() {
+        let dates = |birth: Option<&str>, death: Option<&str>| crate::db::people::VitalDates {
+            birth: birth.map(str::to_string),
+            death: death.map(str::to_string),
+            ..Default::default()
+        };
+        assert_eq!(
+            lifespan_text(Some(&dates(Some("12 JAN 1850"), Some("3 MAR 1920")))),
+            Some("1850–1920".to_string())
+        );
+        assert_eq!(
+            lifespan_text(Some(&dates(Some("ABT 1850"), None))),
+            Some("b. 1850".to_string())
+        );
+        assert_eq!(
+            lifespan_text(Some(&dates(None, Some("1920")))),
+            Some("d. 1920".to_string())
+        );
+        assert_eq!(lifespan_text(None), None);
+
+        let mut scene = build_scene(&fixture(), false);
+        let mut map = std::collections::HashMap::new();
+        map.insert("i1".to_string(), dates(Some("1850"), Some("1920")));
+        set_scene_lifespans(&mut scene, &map);
+        assert_eq!(node(&scene, "i1").lifespan.as_deref(), Some("1850–1920"));
+        assert_eq!(node(&scene, "i2").lifespan, None);
+    }
+
+    #[test]
     fn names_are_truncated_with_ellipsis() {
         assert_eq!(truncate_name("Elsa", 16), "Elsa");
         assert_eq!(truncate_name("", 16), "");
@@ -607,7 +677,7 @@ mod tests {
         assert_eq!(truncate_name("anything", 0), "");
         assert_eq!(
             person_display_name(&person("i1", "Anna Maria", "von Rosenfelt"), false),
-            "Anna Maria von…"
+            "Anna Maria von Rosenfelt"
         );
         let mut with_middle = person("i2", "Ana", "Lee");
         with_middle.middle_name = "Mar".to_string();

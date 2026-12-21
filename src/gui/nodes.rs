@@ -2,24 +2,62 @@
 
 use std::collections::HashMap;
 
-use egui::{Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
 
 use crate::model::person_badge::PersonBadge;
 
 use super::canvas::ViewportState;
-use super::layout::{NodeGeom, TreeScene};
+use super::layout::{BranchToggle, NodeGeom, TreeScene};
+use super::theme::CanvasPalette;
 
-const NODE_FILL: Color32 = Color32::from_gray(250);
-const NODE_BORDER: Color32 = Color32::from_gray(200);
-const NODE_TEXT: Color32 = Color32::from_gray(30);
 const SELECTED_BORDER: Color32 = Color32::from_rgb(59, 130, 246);
-const CORNER: CornerRadius = CornerRadius::same(6);
+const CORNER: CornerRadius = CornerRadius::same(8);
 const SELECTION_WIDTH: f32 = 2.0;
 const BORDER_WIDTH: f32 = 1.0;
 const NAME_FONT_BASE: f32 = 13.0;
 const NAME_FONT_MIN: f32 = 7.0;
 const NAME_FONT_MAX: f32 = 24.0;
-const TEXT_PADDING: f32 = 8.0;
+const LIFESPAN_FONT_BASE: f32 = 10.0;
+const TOGGLE_SIZE: f32 = 20.0;
+const TOGGLE_MARGIN: f32 = 5.0;
+
+/// Below this zoom, cards are drawn without text or badges.
+pub const LOD_CARDS_ONLY_ZOOM: f32 = 0.30;
+/// At and above this zoom, full card details are shown.
+pub const LOD_FULL_ZOOM: f32 = 0.72;
+
+/// Level of detail used when painting nodes at the current zoom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeLod {
+    CardsOnly,
+    Compact,
+    Full,
+}
+
+pub fn node_lod(zoom: f32) -> NodeLod {
+    if zoom < LOD_CARDS_ONLY_ZOOM {
+        NodeLod::CardsOnly
+    } else if zoom < LOD_FULL_ZOOM {
+        NodeLod::Compact
+    } else {
+        NodeLod::Full
+    }
+}
+
+/// Canvas-space rectangle of a node's branch disclosure control.
+pub fn toggle_rect(node: &NodeGeom) -> Option<Rect> {
+    node.branch_toggle.map(|_| {
+        let size = TOGGLE_SIZE.min(node.bounds.width() * 0.35);
+        Rect::from_min_size(
+            Pos2::new(
+                node.bounds.max.x - size - TOGGLE_MARGIN,
+                node.bounds.min.y + TOGGLE_MARGIN,
+            ),
+            vec2(size, size),
+        )
+    })
+}
 
 /// Finds the topmost node containing `canvas_pos` (the node painted last
 /// wins) for selection clicks.
@@ -31,9 +69,30 @@ pub fn hit_test(scene: &TreeScene, canvas_pos: Pos2) -> Option<&NodeGeom> {
         .find(|node| node.bounds.contains(canvas_pos))
 }
 
-/// Paints every on-screen node: fill, border (accent stroke when selected)
-/// and the pre-truncated name. Off-screen nodes are culled first so the
-/// loop never touches invisible elements.
+/// Finds the topmost branch disclosure control containing `canvas_pos`.
+pub fn hit_test_toggle(scene: &TreeScene, canvas_pos: Pos2) -> Option<&NodeGeom> {
+    scene
+        .nodes
+        .iter()
+        .rev()
+        .find(|node| toggle_rect(node).is_some_and(|rect| rect.contains(canvas_pos)))
+}
+
+fn truncated_galley(
+    painter: &Painter,
+    text: &str,
+    font_id: FontId,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_string(), font_id, color);
+    job.wrap = TextWrapping::truncate_at_width(max_width.max(0.0));
+    painter.layout_job(job)
+}
+
+/// Paints every on-screen node: rounded card, subtle border/shadow, optional
+/// lifespan and badges, and branch controls. Off-screen nodes are culled
+/// before any text layout happens.
 pub fn paint_nodes(
     painter: &Painter,
     scene: &TreeScene,
@@ -41,16 +100,25 @@ pub fn paint_nodes(
     viewport_rect: Rect,
     selected_person_id: Option<&str>,
     badges: &HashMap<String, Vec<PersonBadge>>,
+    palette: &CanvasPalette,
 ) {
-    let font_size = (NAME_FONT_BASE * viewport.zoom).clamp(NAME_FONT_MIN, NAME_FONT_MAX);
-    let font_id = FontId::proportional(font_size);
+    let lod = node_lod(viewport.zoom);
+    let name_font =
+        FontId::proportional((NAME_FONT_BASE * viewport.zoom).clamp(NAME_FONT_MIN, NAME_FONT_MAX));
+    let lifespan_font =
+        FontId::proportional((LIFESPAN_FONT_BASE * viewport.zoom).clamp(NAME_FONT_MIN, 14.0));
     let chip_font = FontId::proportional((10.0 * viewport.zoom).clamp(8.0, 14.0));
+
     for node in &scene.nodes {
         if !viewport.is_visible(node.bounds, viewport_rect) {
             continue;
         }
         let screen_rect = viewport.screen_rect(node.bounds, viewport_rect);
-        painter.rect_filled(screen_rect, CORNER, NODE_FILL);
+        let corner = CORNER;
+
+        let shadow_rect = screen_rect.translate(vec2(0.0, (2.0 * viewport.zoom).clamp(0.5, 3.0)));
+        painter.rect_filled(shadow_rect, corner, palette.node_shadow);
+        painter.rect_filled(screen_rect, corner, palette.node_fill);
 
         let colored: Vec<&PersonBadge> = badges
             .get(&node.person_id)
@@ -58,8 +126,9 @@ pub fn paint_nodes(
             .flatten()
             .filter(|badge| badge.color.is_some())
             .collect();
-        let accent = colored.first().and_then(|badge| badge.color);
-        if let Some(color) = accent {
+        if lod != NodeLod::CardsOnly
+            && let Some(color) = colored.first().and_then(|badge| badge.color)
+        {
             let stripe = Rect::from_min_max(
                 screen_rect.min,
                 Pos2::new(
@@ -77,68 +146,123 @@ pub fn paint_nodes(
         if selected_person_id == Some(node.person_id.as_str()) {
             painter.rect_stroke(
                 screen_rect,
-                CORNER,
+                corner,
                 Stroke::new(SELECTION_WIDTH, SELECTED_BORDER),
                 StrokeKind::Outside,
             );
         } else {
             painter.rect_stroke(
                 screen_rect,
-                CORNER,
-                Stroke::new(BORDER_WIDTH, NODE_BORDER),
+                corner,
+                Stroke::new(BORDER_WIDTH, palette.node_border),
                 StrokeKind::Outside,
             );
         }
 
-        let name_y = if colored.is_empty() {
-            screen_rect.center().y
-        } else {
-            screen_rect.center().y - (8.0 * viewport.zoom).clamp(5.0, 16.0)
-        };
-        painter.text(
-            Pos2::new(screen_rect.min.x + TEXT_PADDING * viewport.zoom, name_y),
-            egui::Align2::LEFT_CENTER,
-            &node.display_name,
-            font_id.clone(),
-            NODE_TEXT,
-        );
-
-        if colored.is_empty() {
+        if lod == NodeLod::CardsOnly {
             continue;
         }
-        let chip_height = (13.0 * viewport.zoom).clamp(11.0, 20.0);
-        let chip_y = screen_rect.max.y - chip_height - (3.0 * viewport.zoom).max(1.0);
-        let mut chip_x = screen_rect.min.x + (8.0 * viewport.zoom).max(4.0);
-        let gap = (4.0 * viewport.zoom).max(2.0);
-        let mut chips: Vec<(String, u32)> = colored
-            .iter()
-            .take(2)
-            .map(|badge| {
-                (
-                    crate::gui::layout::truncate_name(&badge.name, 9),
-                    badge.color.unwrap_or(0),
-                )
-            })
-            .collect();
-        if colored.len() > 2 {
-            chips.pop();
-            chips.push((format!("+{}", colored.len() - 1), 0x6b7280));
-        }
-        for (text, color) in chips {
-            let color = crate::gui::labels::color32(color);
-            let galley = painter.layout_no_wrap(text, chip_font.clone(), text_on(color));
-            let width = galley.size().x + (6.0 * viewport.zoom).max(4.0);
-            let rect = Rect::from_min_size(Pos2::new(chip_x, chip_y), vec2(width, chip_height));
-            painter.rect_filled(rect, CornerRadius::same(3), color);
-            painter.galley(
-                Pos2::new(
-                    rect.min.x + (3.0 * viewport.zoom).max(2.0),
-                    rect.center().y - galley.size().y * 0.5,
-                ),
-                galley,
-                text_on(color),
+
+        let padding = (10.0 * viewport.zoom).clamp(4.0, 14.0);
+        let toggle_reserve = if node.branch_toggle.is_some() {
+            (24.0 * viewport.zoom).max(10.0)
+        } else {
+            0.0
+        };
+        let text_x = screen_rect.min.x + padding;
+        let max_text_width = (screen_rect.width() - padding * 2.0 - toggle_reserve).max(0.0);
+
+        let name_galley = truncated_galley(
+            painter,
+            &node.display_name,
+            name_font.clone(),
+            palette.node_text,
+            max_text_width,
+        );
+        let show_lifespan = lod == NodeLod::Full && node.lifespan.is_some();
+        let show_badges = lod == NodeLod::Full && !colored.is_empty();
+        let stacked = show_lifespan || show_badges;
+
+        let name_y = if stacked {
+            screen_rect.min.y + (7.0 * viewport.zoom).clamp(3.0, 10.0)
+        } else {
+            screen_rect.center().y - name_galley.size().y * 0.5
+        };
+        painter.galley(
+            Pos2::new(text_x, name_y),
+            name_galley.clone(),
+            palette.node_text,
+        );
+
+        if show_lifespan && let Some(lifespan) = node.lifespan.as_deref() {
+            let lifespan_galley = truncated_galley(
+                painter,
+                lifespan,
+                lifespan_font.clone(),
+                palette.node_muted,
+                max_text_width,
             );
-            chip_x += width + gap;
+            let lifespan_y = name_y + name_galley.size().y + viewport.zoom;
+            painter.galley(
+                Pos2::new(text_x, lifespan_y),
+                lifespan_galley,
+                palette.node_muted,
+            );
+        }
+
+        if show_badges {
+            let chip_height = (13.0 * viewport.zoom).clamp(11.0, 20.0);
+            let chip_y = screen_rect.max.y - chip_height - (3.0 * viewport.zoom).max(1.0);
+            let mut chip_x = screen_rect.min.x + (8.0 * viewport.zoom).max(4.0);
+            let gap = (4.0 * viewport.zoom).max(2.0);
+            let mut chips: Vec<(String, u32)> = colored
+                .iter()
+                .take(2)
+                .map(|badge| {
+                    (
+                        crate::gui::layout::truncate_name(&badge.name, 9),
+                        badge.color.unwrap_or(0),
+                    )
+                })
+                .collect();
+            if colored.len() > 2 {
+                chips.pop();
+                chips.push((format!("+{}", colored.len() - 1), 0x6b7280));
+            }
+            for (text, color) in chips {
+                let color = crate::gui::labels::color32(color);
+                let galley = painter.layout_no_wrap(text, chip_font.clone(), text_on(color));
+                let width = galley.size().x + (6.0 * viewport.zoom).max(4.0);
+                let rect = Rect::from_min_size(Pos2::new(chip_x, chip_y), vec2(width, chip_height));
+                painter.rect_filled(rect, CornerRadius::same(3), color);
+                painter.galley(
+                    Pos2::new(
+                        rect.min.x + (3.0 * viewport.zoom).max(2.0),
+                        rect.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    text_on(color),
+                );
+                chip_x += width + gap;
+            }
+        }
+
+        if let Some(toggle) = node.branch_toggle
+            && let Some(toggle_canvas) = toggle_rect(node)
+        {
+            let rect = viewport.screen_rect(toggle_canvas, viewport_rect);
+            let (fill, symbol) = match toggle {
+                BranchToggle::Expand(_) => (Color32::from_rgb(37, 99, 235), "+"),
+                BranchToggle::Collapse => (Color32::from_rgb(100, 116, 139), "−"),
+            };
+            painter.rect_filled(rect, CornerRadius::same(4), fill);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                symbol,
+                FontId::proportional((12.0 * viewport.zoom).clamp(8.0, 16.0)),
+                Color32::WHITE,
+            );
         }
     }
 }
@@ -162,6 +286,8 @@ mod tests {
         NodeGeom {
             person_id: id.to_string(),
             display_name: id.to_string(),
+            lifespan: None,
+            branch_toggle: None,
             bounds: Rect::from_min_size(min, size),
         }
     }
@@ -172,6 +298,10 @@ mod tests {
             unions: Vec::new(),
             bounds: Rect::from_min_size(Pos2::ZERO, vec2(0.0, 0.0)),
         }
+    }
+
+    fn palette() -> CanvasPalette {
+        CanvasPalette::for_dark_mode(false)
     }
 
     #[test]
@@ -216,6 +346,26 @@ mod tests {
     }
 
     #[test]
+    fn branch_toggle_hit_test_finds_the_disclosure_control() {
+        let mut branch = node("a", Pos2::ZERO, vec2(140.0, 64.0));
+        branch.branch_toggle = Some(BranchToggle::Expand(3));
+        let scene = scene(vec![branch]);
+        let rect = toggle_rect(&scene.nodes[0]).expect("toggle rect");
+        assert_eq!(
+            hit_test_toggle(&scene, rect.center()).map(|node| node.person_id.as_str()),
+            Some("a")
+        );
+        assert!(hit_test_toggle(&scene, Pos2::new(20.0, 30.0)).is_none());
+    }
+
+    #[test]
+    fn lod_simplifies_cards_when_zoomed_far_out() {
+        assert_eq!(node_lod(0.1), NodeLod::CardsOnly);
+        assert_eq!(node_lod(0.5), NodeLod::Compact);
+        assert_eq!(node_lod(1.0), NodeLod::Full);
+    }
+
+    #[test]
     fn paint_nodes_draws_coloured_badges() {
         use crate::model::person_badge::{BadgeKind, PersonBadge};
 
@@ -247,6 +397,7 @@ mod tests {
                 viewport_rect,
                 None,
                 &badges,
+                &palette(),
             );
         });
         output.textures_delta.clear();
@@ -268,6 +419,7 @@ mod tests {
                 viewport_rect,
                 Some("a"),
                 &HashMap::new(),
+                &palette(),
             );
         });
         assert!(!on_screen.shapes.is_empty(), "visible node is painted");
@@ -283,6 +435,7 @@ mod tests {
                 viewport_rect,
                 None,
                 &HashMap::new(),
+                &palette(),
             );
         });
         culled.textures_delta.clear();

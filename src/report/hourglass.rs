@@ -959,16 +959,22 @@ mod tests {
                     NodeGeom {
                         person_id: "root".to_string(),
                         display_name: "Ada King".to_string(),
+                        lifespan: None,
+                        branch_toggle: None,
                         bounds: Rect::from_min_size(Pos2::new(100.0, 100.0), vec2(140.0, 56.0)),
                     },
                     NodeGeom {
                         person_id: "father".to_string(),
                         display_name: "John Stone".to_string(),
+                        lifespan: None,
+                        branch_toggle: None,
                         bounds: Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(140.0, 56.0)),
                     },
                     NodeGeom {
                         person_id: "child".to_string(),
                         display_name: "Bea Stone".to_string(),
+                        lifespan: None,
+                        branch_toggle: None,
                         bounds: Rect::from_min_size(Pos2::new(200.0, 250.0), vec2(140.0, 56.0)),
                     },
                 ],
@@ -1011,6 +1017,8 @@ mod tests {
         let node = |id: &str, x: f32, y: f32| NodeGeom {
             person_id: id.to_string(),
             display_name: id.to_string(),
+            lifespan: None,
+            branch_toggle: None,
             bounds: Rect::from_min_size(Pos2::new(x, y), vec2(140.0, 56.0)),
         };
         CombinedChartReport {
@@ -1177,11 +1185,15 @@ mod tests {
         chart.scene.nodes.push(NodeGeom {
             person_id: "blocker".to_string(),
             display_name: "Blocker".to_string(),
+            lifespan: None,
+            branch_toggle: None,
             bounds: Rect::from_min_size(Pos2::new(800.0, 242.0), vec2(140.0, 56.0)),
         });
         chart.scene.nodes.push(NodeGeom {
             person_id: "child3".to_string(),
             display_name: "Child Three".to_string(),
+            lifespan: None,
+            branch_toggle: None,
             bounds: Rect::from_min_size(Pos2::new(800.0, 400.0), vec2(140.0, 56.0)),
         });
         chart.scene.unions[0]

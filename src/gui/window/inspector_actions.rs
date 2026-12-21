@@ -14,7 +14,7 @@ use crate::gui::inspector::RelationKind;
 use crate::gui::inspector::RelationOutcome;
 use crate::gui::notes::{self as notes_dialog, NotesOutcome};
 use crate::gui::person_editor::{EditorPrompt, PersonEditor};
-use crate::gui::tabs;
+use crate::gui::view_mode::ViewMode;
 use egui::Ui;
 
 use super::TreeWindow;
@@ -294,15 +294,15 @@ impl TreeWindow {
                 }
             }
             InspectorAction::OpenGroups => {
-                self.tab = crate::gui::tabs::AppTab::Research;
+                self.view = ViewMode::Research;
                 self.research.tab = crate::gui::research::ResearchTab::Groups;
             }
             InspectorAction::OpenLabels => {
-                self.tab = crate::gui::tabs::AppTab::Research;
+                self.view = ViewMode::Research;
                 self.research.tab = crate::gui::research::ResearchTab::Labels;
             }
             InspectorAction::OpenSources => {
-                self.tab = crate::gui::tabs::AppTab::Sources;
+                self.view = ViewMode::Sources;
             }
             InspectorAction::ToggleBookmark => self.toggle_bookmark(&person_id),
             InspectorAction::Focus(target) => self.focus_person(&target),
@@ -687,15 +687,15 @@ impl TreeWindow {
             InspectorAction::ClearRoot => self.set_root_person(None),
             InspectorAction::SwitchEditor(target) => self.open_person_editor(&target),
             InspectorAction::OpenGroups => {
-                self.tab = tabs::AppTab::Research;
+                self.view = ViewMode::Research;
                 self.research.tab = crate::gui::research::ResearchTab::Groups;
             }
             InspectorAction::OpenLabels => {
-                self.tab = tabs::AppTab::Research;
+                self.view = ViewMode::Research;
                 self.research.tab = crate::gui::research::ResearchTab::Labels;
             }
             InspectorAction::OpenSources => {
-                self.tab = tabs::AppTab::Sources;
+                self.view = ViewMode::Sources;
             }
             InspectorAction::ToggleBookmark => self.toggle_bookmark(person_id),
             InspectorAction::Focus(target) => self.focus_person(&target),

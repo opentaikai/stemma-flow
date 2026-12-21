@@ -6,6 +6,7 @@ use egui::{RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
 use crate::db::associations::AssociationViewRow;
+use crate::gui::drawer;
 use crate::i18n::tr;
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -108,7 +109,7 @@ pub fn show(
     rows: &[AssociationViewRow],
 ) -> Vec<AssociationViewEvent> {
     let mut events = Vec::new();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("common.filter"));
         let response = ui.add(
             egui::TextEdit::singleline(&mut state.filter).hint_text(tr("associations.filter_hint")),
@@ -146,91 +147,98 @@ pub fn show(
     }
 
     let mut sort_clicked = None;
-    TableBuilder::new(ui)
-        .striped(true)
-        .resizable(true)
-        .column(Column::auto().at_least(130.0))
-        .column(Column::auto().at_least(130.0))
-        .column(Column::auto().at_least(110.0))
-        .column(Column::auto().at_least(150.0))
-        .header(22.0, |mut header| {
-            for column in [
-                AssociationSort::From,
-                AssociationSort::Associate,
-                AssociationSort::Relationship,
-            ] {
+    drawer::scrollable_table(ui, "associations_table", 700.0, |ui| {
+        TableBuilder::new(ui)
+            .striped(true)
+            .resizable(true)
+            .column(Column::auto().at_least(130.0))
+            .column(Column::auto().at_least(130.0))
+            .column(Column::auto().at_least(110.0))
+            .column(Column::auto().at_least(150.0))
+            .header(22.0, |mut header| {
+                for column in [
+                    AssociationSort::From,
+                    AssociationSort::Associate,
+                    AssociationSort::Relationship,
+                ] {
+                    header.col(|ui| {
+                        let arrow = match state.sort {
+                            Some((active, true)) if active == column => {
+                                crate::gui::symbols::SORT_ASC
+                            }
+                            Some((active, false)) if active == column => {
+                                crate::gui::symbols::SORT_DESC
+                            }
+                            _ => "",
+                        };
+                        let text = format!("{}{}", tr(column.label()), arrow);
+                        let active = state.sort.map(|(active, _)| active) == Some(column);
+                        let label = egui::Label::new(if active {
+                            RichText::new(text).strong()
+                        } else {
+                            RichText::new(text)
+                        })
+                        .sense(Sense::click());
+                        if ui.add(label).clicked() {
+                            sort_clicked = Some(column);
+                        }
+                    });
+                }
                 header.col(|ui| {
-                    let arrow = match state.sort {
-                        Some((active, true)) if active == column => crate::gui::symbols::SORT_ASC,
-                        Some((active, false)) if active == column => crate::gui::symbols::SORT_DESC,
-                        _ => "",
+                    ui.label(RichText::new(tr("common.actions")).strong());
+                });
+            })
+            .body(|body| {
+                body.rows(ROW_HEIGHT, state.view.len(), |mut row| {
+                    let Some(&index) = state.view.get(row.index()) else {
+                        return;
                     };
-                    let text = format!("{}{}", tr(column.label()), arrow);
-                    let active = state.sort.map(|(active, _)| active) == Some(column);
-                    let label = egui::Label::new(if active {
-                        RichText::new(text).strong()
-                    } else {
-                        RichText::new(text)
-                    })
-                    .sense(Sense::click());
-                    if ui.add(label).clicked() {
-                        sort_clicked = Some(column);
-                    }
-                });
-            }
-            header.col(|ui| {
-                ui.label(RichText::new(tr("common.actions")).strong());
-            });
-        })
-        .body(|body| {
-            body.rows(ROW_HEIGHT, state.view.len(), |mut row| {
-                let Some(&index) = state.view.get(row.index()) else {
-                    return;
-                };
-                let Some(association) = rows.get(index) else {
-                    return;
-                };
-                row.col(|ui| {
-                    clickable_person(
-                        ui,
-                        &association.person_name,
-                        &association.person_id,
-                        &mut events,
-                    );
-                });
-                row.col(|ui| {
-                    clickable_person(
-                        ui,
-                        &association.associate_name,
-                        &association.associate_id,
-                        &mut events,
-                    );
-                });
-                row.col(|ui| {
-                    ui.label(&association.relationship);
-                });
-                row.col(|ui| {
-                    ui.horizontal(|ui| {
-                        if ui.small_button(tr("common.edit")).clicked() {
-                            events.push(AssociationViewEvent::EditAssociation(
-                                association.id.clone(),
-                            ));
-                        }
-                        if state.pending_delete.as_deref() == Some(association.id.as_str()) {
-                            if ui.small_button(tr("people.confirm")).clicked() {
-                                state.pending_delete = None;
-                                events.push(AssociationViewEvent::Delete(association.id.clone()));
+                    let Some(association) = rows.get(index) else {
+                        return;
+                    };
+                    row.col(|ui| {
+                        clickable_person(
+                            ui,
+                            &association.person_name,
+                            &association.person_id,
+                            &mut events,
+                        );
+                    });
+                    row.col(|ui| {
+                        clickable_person(
+                            ui,
+                            &association.associate_name,
+                            &association.associate_id,
+                            &mut events,
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.label(&association.relationship);
+                    });
+                    row.col(|ui| {
+                        ui.horizontal(|ui| {
+                            if ui.small_button(tr("common.edit")).clicked() {
+                                events.push(AssociationViewEvent::EditAssociation(
+                                    association.id.clone(),
+                                ));
                             }
-                            if ui.small_button(tr("common.cancel")).clicked() {
-                                state.pending_delete = None;
+                            if state.pending_delete.as_deref() == Some(association.id.as_str()) {
+                                if ui.small_button(tr("people.confirm")).clicked() {
+                                    state.pending_delete = None;
+                                    events
+                                        .push(AssociationViewEvent::Delete(association.id.clone()));
+                                }
+                                if ui.small_button(tr("common.cancel")).clicked() {
+                                    state.pending_delete = None;
+                                }
+                            } else if ui.small_button(tr("common.delete")).clicked() {
+                                state.pending_delete = Some(association.id.clone());
                             }
-                        } else if ui.small_button(tr("common.delete")).clicked() {
-                            state.pending_delete = Some(association.id.clone());
-                        }
+                        });
                     });
                 });
             });
-        });
+    });
     if let Some(column) = sort_clicked {
         state.toggle_sort(column);
     }

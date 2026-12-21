@@ -1,5 +1,7 @@
 //! Graph mode controls for the ancestor-focused pedigree chart.
 
+use std::collections::BTreeSet;
+
 use egui::Ui;
 
 use crate::i18n::tr;
@@ -8,10 +10,40 @@ use crate::i18n::tr;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GraphMode {
     #[default]
+    Focal,
     All,
     Pedigree,
     Family,
     Descendants,
+}
+
+/// Number of generations shown around the focal person in Focal mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FocalDepth {
+    Two,
+    #[default]
+    Three,
+    Four,
+}
+
+impl FocalDepth {
+    pub const OPTIONS: [Self; 3] = [Self::Two, Self::Three, Self::Four];
+
+    pub fn levels(self) -> usize {
+        match self {
+            Self::Two => 2,
+            Self::Three => 3,
+            Self::Four => 4,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Two => "2",
+            Self::Three => "3",
+            Self::Four => "4",
+        }
+    }
 }
 
 /// Ancestor levels including the root person.
@@ -35,6 +67,9 @@ impl PedigreeGenerations {
 #[derive(Debug, Default)]
 pub struct PedigreeState {
     pub mode: GraphMode,
+    pub focal_id: Option<String>,
+    pub focal_depth: FocalDepth,
+    pub expanded: BTreeSet<String>,
     pub root_id: Option<String>,
     pub generations: PedigreeGenerations,
     pub family_root_id: Option<String>,
@@ -79,26 +114,38 @@ impl DescendantGenerations {
     }
 }
 
+/// Root captions for every graph mode.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GraphRootLabels<'a> {
+    pub focal: Option<&'a str>,
+    pub pedigree: Option<&'a str>,
+    pub family: Option<&'a str>,
+    pub descendant: Option<&'a str>,
+}
+
 /// Draws the graph-mode toolbar; returns true when the scene must rebuild.
 pub fn show_toolbar(
     ui: &mut Ui,
     state: &mut PedigreeState,
     selected: Option<&str>,
-    pedigree_root_label: Option<&str>,
-    family_root_label: Option<&str>,
+    roots: GraphRootLabels<'_>,
     family_options: &[(String, String)],
-    descendant_root_label: Option<&str>,
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(tr("pedigree.view"));
         let mut mode = state.mode;
+        ui.selectable_value(&mut mode, GraphMode::Focal, tr("pedigree.focus"));
         ui.selectable_value(&mut mode, GraphMode::All, tr("pedigree.all"));
         ui.selectable_value(&mut mode, GraphMode::Pedigree, tr("pedigree.pedigree"));
         ui.selectable_value(&mut mode, GraphMode::Family, tr("family.mode"));
         ui.selectable_value(&mut mode, GraphMode::Descendants, tr("descendants.mode"));
         if mode != state.mode {
             state.mode = mode;
+            state.expanded.clear();
+            if mode == GraphMode::Focal && state.focal_id.is_none() {
+                state.focal_id = selected.map(str::to_string);
+            }
             if mode == GraphMode::Pedigree && state.root_id.is_none() {
                 state.root_id = selected.map(str::to_string);
             }
@@ -111,7 +158,27 @@ pub fn show_toolbar(
             changed = true;
         }
 
-        if state.mode == GraphMode::Pedigree {
+        if state.mode == GraphMode::Focal {
+            ui.separator();
+            ui.label(tr("pedigree.root"));
+            match roots.focal {
+                Some(label) => ui.label(label),
+                None => ui.label(tr("pedigree.no_root")),
+            };
+            if ui
+                .add_enabled(
+                    selected.is_some(),
+                    egui::Button::new(tr("pedigree.set_root")),
+                )
+                .clicked()
+                && let Some(selected) = selected
+                && state.focal_id.as_deref() != Some(selected)
+            {
+                state.focal_id = Some(selected.to_string());
+                state.expanded.clear();
+                changed = true;
+            }
+        } else if state.mode == GraphMode::Pedigree {
             ui.separator();
             ui.label(tr("pedigree.generations"));
             let mut generations = state.generations;
@@ -123,7 +190,7 @@ pub fn show_toolbar(
             }
             ui.separator();
             ui.label(tr("pedigree.root"));
-            match pedigree_root_label {
+            match roots.pedigree {
                 Some(label) => ui.label(label),
                 None => ui.label(tr("pedigree.no_root")),
             };
@@ -142,7 +209,7 @@ pub fn show_toolbar(
         } else if state.mode == GraphMode::Family {
             ui.separator();
             ui.label(tr("family.root"));
-            match family_root_label {
+            match roots.family {
                 Some(label) => ui.label(label),
                 None => ui.label(tr("family.no_root")),
             };
@@ -209,7 +276,7 @@ pub fn show_toolbar(
                 });
             ui.separator();
             ui.label(tr("descendants.root"));
-            match descendant_root_label {
+            match roots.descendant {
                 Some(label) => ui.label(label),
                 None => ui.label(tr("descendants.no_root")),
             };
@@ -269,10 +336,12 @@ mod tests {
                 ui,
                 &mut state,
                 Some("p1"),
-                Some("Ada King"),
-                None,
+                GraphRootLabels {
+                    focal: Some("Ada King"),
+                    pedigree: Some("Ada King"),
+                    ..GraphRootLabels::default()
+                },
                 &[],
-                None,
             );
         });
         output.textures_delta.clear();

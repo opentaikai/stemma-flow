@@ -324,11 +324,15 @@ mod tests {
                     NodeGeom {
                         person_id: "root".to_string(),
                         display_name: "Ada King".to_string(),
+                        lifespan: None,
+                        branch_toggle: None,
                         bounds: Rect::from_min_size(Pos2::new(100.0, 100.0), vec2(140.0, 56.0)),
                     },
                     NodeGeom {
                         person_id: "father".to_string(),
                         display_name: "John Stone".to_string(),
+                        lifespan: None,
+                        branch_toggle: None,
                         bounds: Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(140.0, 56.0)),
                     },
                 ],

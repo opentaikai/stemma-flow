@@ -586,6 +586,7 @@ create_new = "Create a new person"
 double_click_edit = "Double-click to edit"
 
 [pedigree]
+focus = "Focus"
 view = "View:"
 all = "All"
 pedigree = "Pedigree"
@@ -2051,3 +2052,34 @@ path_required = "Enter a path."
 source_missing = "The GEDCOM file does not exist."
 target_required = "Enter a path for the new tree database."
 target_exists = "A file already exists at this path. Choose another name."
+
+[view_mode]
+graph = "Graph"
+more = "More"
+more_active = "More: {name}"
+group_relationships = "Relationships"
+group_context = "Context"
+group_evidence = "Evidence"
+group_schema = "Schema"
+search = "Search  Ctrl+K"
+search_tooltip = "Open command palette (Ctrl+K / Cmd+K)"
+collapse_drawer = "Close drawer"
+kind_mode = "Mode"
+kind_drawer = "Drawer"
+
+[command_palette]
+title = "Command palette"
+hint = "Filter views…"
+empty = "No matching views."
+
+[canvas]
+zoom_in = "Zoom in"
+zoom_out = "Zoom out"
+fit_button = "Fit"
+fit_to_screen = "Fit to Screen"
+center_button = "Root"
+center_on_root = "Center on Root"
+focus_depth = "Depth:"
+all = "All"
+show_more = "Show {count} more relatives"
+collapse_branch = "Collapse branch"
