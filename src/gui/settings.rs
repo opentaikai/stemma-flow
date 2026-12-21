@@ -2,7 +2,7 @@
 
 use egui::{Context, Window};
 
-use crate::config::{AppConfig, ThemeMode};
+use crate::config::{AppConfig, MAX_FONT_SIZE, MIN_FONT_SIZE, ThemeMode};
 use crate::db::settings::TreeSettings;
 use crate::gui::theme;
 use crate::i18n::{self, tr, tr_args};
@@ -59,7 +59,7 @@ pub fn show(
                     ui.horizontal(|ui| {
                         ui.label(tr("settings.font_size"));
                         let response = ui.add(
-                            egui::Slider::new(&mut config.font_size, 10.0..=24.0)
+                            egui::Slider::new(&mut config.font_size, MIN_FONT_SIZE..=MAX_FONT_SIZE)
                                 .suffix("pt")
                                 .update_while_editing(false),
                         );

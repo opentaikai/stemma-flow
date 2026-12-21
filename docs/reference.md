@@ -1390,7 +1390,8 @@ released, and its number input commits only on Enter or when focus moves
 away (Escape cancels) — so neither dragging nor typing makes the
 interface jump (one disk write per commit instead of one per drag frame).
 `src/config.rs` creates
-the file on first launch, resets insane font sizes to the 18pt default,
+the file on first launch, resets out-of-range font sizes to the 20pt default
+(valid range 10–30pt),
 and writes atomically through a temporary file plus rename. A corrupt or
 invalid-UTF-8 file is renamed to `config.toml.corrupt-<timestamp>` before
 defaults are written, and the status bar reports the backup path; if the
