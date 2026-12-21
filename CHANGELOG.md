@@ -1,3 +1,57 @@
+## [0.6.0] - 2026-12-21
+
+### Bug Fixes
+
+- *(gui)* Show full note text and fit Notes columns
+- *(gui)* Use body font size for Notes timestamps
+- *(gui)* Use body font size for notes dialog entries
+- *(gui)* Align small text with body size
+- *(gui)* Enlarge graph chip and map hover labels
+- *(gui)* Prevent inspector panel width expansion
+- *(gui)* Keep inspector content within panel width
+- *(graph)* Wrap node names on two lines
+- *(ui)* Raise default font size and slider limit
+- *(app)* Remember imported trees in recent list
+
+### Documentation
+
+- Document the global Notes view
+- Update Notes view guidance
+- Document inspector note previews
+- Document single-note edit behavior
+- Document the Citations view
+- Document readable text sizing
+- Document inspector layout
+- Document inspector relationship and card refinements
+- Document workspace and graph refresh
+- Refresh screenshots from the Bronte tree
+- Remove unused connector routing images
+
+### Features
+
+- *(db)* List notes with owning record details
+- *(i18n)* Add Notes view strings
+- *(gui)* Add the Notes category view
+- *(db)* Add paged notes record kind
+- *(i18n)* Add Notes detail prompt
+- *(gui)* Preview notes in the person inspector
+- *(gui)* Open single person note for editing directly
+- *(db)* List all citations with owners and uses
+- *(i18n)* Add Citations view strings
+- *(gui)* Add the Citations category view
+- *(db)* Add paged citations record kind
+- *(i18n)* Add inspector lifespan labels
+- *(gui)* Improve inspector card layout
+- *(gui)* Use star icon for inspector bookmark
+- *(i18n)* Add Open Sources citation label
+- *(gui)* Refine person inspector layout and actions
+- *(graph)* Add focal neighborhood model
+- *(ui)* Restructure workspace navigation and graph canvas
+- *(graph)* Highlight the family tree root
+
+### Styling
+
+- *(scripts)* Format and lint Python helpers
 ## [0.5.0] - 2026-12-14
 
 ### Bug Fixes
@@ -96,6 +150,7 @@
 ### Miscellaneous Tasks
 
 - *(i18n)* Add translation status tooling
+- Release stemma-flow version 0.5.0
 
 ### Performance
 
