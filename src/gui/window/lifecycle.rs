@@ -905,6 +905,15 @@ impl TreeWindow {
                         }
                     } else {
                         ui.label(egui::RichText::new(&node.display_name).strong());
+                        if self.session.tree_settings.root_person_id.as_deref()
+                            == Some(node.person_id.as_str())
+                        {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr("root.badge"))
+                                    .color(palette.root_accent)
+                                    .strong(),
+                            );
+                        }
                         if let Some(lifespan) = node.lifespan.as_deref() {
                             ui.label(egui::RichText::new(lifespan).weak());
                         }
@@ -925,7 +934,10 @@ impl TreeWindow {
             &self.canvas.scene,
             &self.canvas.viewport,
             viewport_rect,
-            self.app.selected_person_id(),
+            crate::gui::nodes::NodeHighlights {
+                selected: self.app.selected_person_id(),
+                root: self.session.tree_settings.root_person_id.as_deref(),
+            },
             &self.session.person_badges,
             &palette,
         );

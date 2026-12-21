@@ -14,6 +14,7 @@ pub struct CanvasPalette {
     pub node_text: Color32,
     pub node_muted: Color32,
     pub connector: Color32,
+    pub root_accent: Color32,
 }
 
 impl CanvasPalette {
@@ -27,6 +28,7 @@ impl CanvasPalette {
                 node_text: Color32::from_rgb(24, 30, 38),
                 node_muted: Color32::from_rgb(92, 103, 117),
                 connector: Color32::from_rgb(132, 145, 160),
+                root_accent: Color32::from_rgb(217, 119, 6),
             }
         } else {
             Self {
@@ -37,6 +39,7 @@ impl CanvasPalette {
                 node_text: Color32::from_rgb(27, 33, 42),
                 node_muted: Color32::from_rgb(98, 109, 123),
                 connector: Color32::from_rgb(118, 130, 145),
+                root_accent: Color32::from_rgb(217, 119, 6),
             }
         }
     }

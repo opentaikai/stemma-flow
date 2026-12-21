@@ -32,8 +32,9 @@ Runs on Linux (X11 and Wayland), macOS, and Windows.
 - **Graph-first editing:** pan and zoom the canvas, use the focal neighborhood
   view (three generations by default with expandable branches) or switch to
   All, Pedigree, Family and Descendants views, and double-click a person to
-  edit. Cards show lifespan years, adapt detail to zoom, and keep full names
-  in hover tooltips. A floating HUD provides zoom, fit, root-centering and
+  edit. The configured tree root is highlighted on the graph, cards show
+  lifespan years, adapt detail to zoom, and keep full names in hover
+  tooltips. A floating HUD provides zoom, fit, root-centering and
   focus-depth controls.
 - **Organised workspace:** primary Graph, People, Map and Media tabs keep
   reference views one click away in a grouped **More** drawer (Relationships,

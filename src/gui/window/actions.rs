@@ -438,9 +438,12 @@ impl TreeWindow {
         self.ensure_focused_graph();
         self.ensure_focused_context();
         let surname_first = self.session.tree_settings.surname_first;
+        let root_person_id = self.session.tree_settings.root_person_id.clone();
         let action = match self.large_tree.as_mut() {
             Some(state) => match state.graph.as_mut() {
-                Some(graph) => focused_graph::show(ui, graph, surname_first),
+                Some(graph) => {
+                    focused_graph::show(ui, graph, surname_first, root_person_id.as_deref())
+                }
                 None => {
                     state.view = LargeTreeView::Overview;
                     return;

@@ -89,6 +89,7 @@ pub(super) fn show(
     ui: &mut Ui,
     state: &mut FocusedGraphState,
     surname_first: bool,
+    root_person_id: Option<&str>,
 ) -> Option<FocusedGraphAction> {
     let mut action = None;
     ui.horizontal(|ui| {
@@ -284,7 +285,10 @@ pub(super) fn show(
         &state.canvas.scene,
         &state.canvas.viewport,
         viewport_rect,
-        state.selected.as_deref(),
+        crate::gui::nodes::NodeHighlights {
+            selected: state.selected.as_deref(),
+            root: root_person_id,
+        },
         &badges,
         &palette,
     );
@@ -396,7 +400,7 @@ mod tests {
         let ctx = Context::default();
         let mut state = FocusedGraphState::new("root".to_string(), "Ada Root".to_string());
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            let action = show(ui, &mut state, false);
+            let action = show(ui, &mut state, false, None);
             assert!(action.is_none());
         });
         output.textures_delta.clear();
@@ -419,7 +423,7 @@ mod tests {
             children: Vec::new(),
         });
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            let _ = show(ui, &mut state, false);
+            let _ = show(ui, &mut state, false, Some("root"));
         });
         output.textures_delta.clear();
         assert!(!output.shapes.is_empty(), "the inspector paints");

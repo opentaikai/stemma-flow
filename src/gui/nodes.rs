@@ -107,6 +107,13 @@ fn wrapped_name_galley(
     painter.layout_job(job)
 }
 
+/// Highlighted person IDs passed to the node painter.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeHighlights<'a> {
+    pub selected: Option<&'a str>,
+    pub root: Option<&'a str>,
+}
+
 /// Paints every on-screen node: rounded card, subtle border/shadow, optional
 /// lifespan and badges, and branch controls. Off-screen nodes are culled
 /// before any text layout happens.
@@ -115,7 +122,7 @@ pub fn paint_nodes(
     scene: &TreeScene,
     viewport: &ViewportState,
     viewport_rect: Rect,
-    selected_person_id: Option<&str>,
+    highlights: NodeHighlights<'_>,
     badges: &HashMap<String, Vec<PersonBadge>>,
     palette: &CanvasPalette,
 ) {
@@ -160,7 +167,7 @@ pub fn paint_nodes(
             );
         }
 
-        if selected_person_id == Some(node.person_id.as_str()) {
+        if highlights.selected == Some(node.person_id.as_str()) {
             painter.rect_stroke(
                 screen_rect,
                 corner,
@@ -173,6 +180,15 @@ pub fn paint_nodes(
                 corner,
                 Stroke::new(BORDER_WIDTH, palette.node_border),
                 StrokeKind::Outside,
+            );
+        }
+        let is_root = highlights.root == Some(node.person_id.as_str());
+        if is_root {
+            painter.rect_stroke(
+                screen_rect,
+                corner,
+                Stroke::new(2.5, palette.root_accent),
+                StrokeKind::Inside,
             );
         }
 
@@ -262,6 +278,31 @@ pub fn paint_nodes(
                 );
                 chip_x += width + gap;
             }
+        }
+
+        if is_root {
+            let root_font = FontId::proportional((10.0 * viewport.zoom).clamp(7.0, 14.0));
+            let root_galley = painter.layout_no_wrap(
+                crate::i18n::tr("root.badge").to_string(),
+                root_font,
+                Color32::from_rgb(31, 22, 4),
+            );
+            let tab_height = (16.0 * viewport.zoom).clamp(10.0, 20.0);
+            let pad_x = (5.0 * viewport.zoom).clamp(3.0, 7.0);
+            let tab_width = root_galley.size().x + pad_x * 2.0;
+            let tab_x = screen_rect.min.x + (6.0 * viewport.zoom).clamp(2.0, 8.0);
+            let tab_y = screen_rect.min.y - tab_height * 0.65;
+            let tab_rect =
+                Rect::from_min_size(Pos2::new(tab_x, tab_y), vec2(tab_width, tab_height));
+            painter.rect_filled(tab_rect, CornerRadius::same(4), palette.root_accent);
+            painter.galley(
+                Pos2::new(
+                    tab_rect.min.x + pad_x,
+                    tab_rect.center().y - root_galley.size().y * 0.5,
+                ),
+                root_galley,
+                Color32::from_rgb(31, 22, 4),
+            );
         }
 
         if let Some(toggle) = node.branch_toggle
@@ -414,6 +455,47 @@ mod tests {
         );
     }
 
+    fn paint_shape_count(zoom: f32, selected: Option<&str>, root: Option<&str>) -> usize {
+        let ctx = Context::default();
+        let scene = scene(vec![node("a", Pos2::ZERO, vec2(140.0, 80.0))]);
+        let viewport = ViewportState {
+            pan: vec2(0.0, 0.0),
+            zoom,
+        };
+        let viewport_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint_nodes(
+                ui.painter(),
+                &scene,
+                &viewport,
+                viewport_rect,
+                NodeHighlights { selected, root },
+                &HashMap::new(),
+                &palette(),
+            );
+        });
+        output.textures_delta.clear();
+        output.shapes.len()
+    }
+
+    #[test]
+    fn root_card_adds_highlight_and_survives_selection_and_low_zoom() {
+        let plain = paint_shape_count(1.0, None, None);
+        let root = paint_shape_count(1.0, None, Some("a"));
+        let selected_root = paint_shape_count(1.0, Some("a"), Some("a"));
+        assert!(root > plain, "root card paints its gold border and tab");
+        assert!(
+            selected_root > plain,
+            "a selected root keeps both selection and root styling"
+        );
+        let low_plain = paint_shape_count(0.2, None, None);
+        let low_root = paint_shape_count(0.2, None, Some("a"));
+        assert!(
+            low_root > low_plain,
+            "the root border remains visible at cards-only zoom"
+        );
+    }
+
     #[test]
     fn paint_nodes_draws_coloured_badges() {
         use crate::model::person_badge::{BadgeKind, PersonBadge};
@@ -444,7 +526,7 @@ mod tests {
                 &scene,
                 &viewport,
                 viewport_rect,
-                None,
+                NodeHighlights::default(),
                 &badges,
                 &palette(),
             );
@@ -466,7 +548,10 @@ mod tests {
                 &scene,
                 &viewport,
                 viewport_rect,
-                Some("a"),
+                NodeHighlights {
+                    selected: Some("a"),
+                    root: None,
+                },
                 &HashMap::new(),
                 &palette(),
             );
@@ -482,7 +567,7 @@ mod tests {
                 &scene,
                 &panned,
                 viewport_rect,
-                None,
+                NodeHighlights::default(),
                 &HashMap::new(),
                 &palette(),
             );
