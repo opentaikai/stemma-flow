@@ -710,6 +710,15 @@ mod tests {
             app.status(),
             UiStatus::Job(JobOutcome::Imported { people: 4, .. })
         ));
+        assert_eq!(
+            app.take_pending_recent_path(),
+            Some(PathBuf::from("/tmp/fresh.db"))
+        );
+        assert_eq!(
+            app.take_pending_recent_path(),
+            None,
+            "the imported path is consumed once"
+        );
     }
 
     #[test]
@@ -1119,11 +1128,11 @@ mod tests {
             })
         ));
         assert_eq!(
-            app.take_restored_path(),
+            app.take_pending_recent_path(),
             Some(PathBuf::from("/tmp/restored.db"))
         );
         assert_eq!(
-            app.take_restored_path(),
+            app.take_pending_recent_path(),
             None,
             "recent path is consumed once"
         );
